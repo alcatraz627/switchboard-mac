@@ -2039,6 +2039,12 @@ func probeShell() -> String {
     check("an error exit with nothing on stderr still reads as a sentence, with no exit code",
           quiet.failure == "sh stopped without saying why", quiet.failure ?? "nil")
 
+    // Turning a launchd job off must survive a login, and turning it on must undo that first.
+    let offSteps = QueueCatalog.launchSteps("com.x.job", plist: "/p.plist", on: false)
+    check("turning a job off disables it before unloading it", offSteps.map { $0[0] } == ["disable", "bootout"], "\(offSteps)")
+    let onSteps = QueueCatalog.launchSteps("com.x.job", plist: "/p.plist", on: true)
+    check("turning a job on enables it before loading it", onSteps.map { $0[0] } == ["enable", "bootstrap"], "\(onSteps)")
+
     // A helper crash reaches the owner as the group's name and the sentence, never a script name or a traceback line.
     let crash = Services.run("/bin/sh", ["-c", "echo 'RuntimeError: launchctl list failed: no answer' >&2; exit 1"])
     var named = crash; named.name = "jobs.py"

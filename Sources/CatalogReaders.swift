@@ -533,11 +533,48 @@ enum QueueCatalog {
             if let c = r["command"] as? String { details.append(("Runs", c)) }
             if let l = r["label"] as? String { details.append(("launchd label", l)) }
             let cmd = "bash ~/.claude/scripts/schedule/schedule.sh show \(name)"
+            var actions = [RowButton(label: "Copy", kind: .copy(cmd), help: "Copy: \(cmd)")]
+            // Only a job with its own launchd entry can be switched here. A timed job runs
+            // under the shared scheduler, and pausing that is a job for gcc-schedule.
+            var running: Bool? = nil
+            if when == "custom-schedule", let label = r["label"] as? String {
+                let plist = NSHomeDirectory() + "/Library/LaunchAgents/\(label).plist"
+                if FileManager.default.fileExists(atPath: plist) {
+                    let on = Services.run("/bin/launchctl", ["print", launchTarget(label)], timeout: 4).ok
+                    running = on
+                    details.append(("State", on ? "running" : "off, and stays off after a restart"))
+                    actions.insert(RowButton(label: on ? "Turn off" : "Turn on", kind: .run({
+                        setLaunchJob(label, plist: plist, on: !on)
+                    }), help: on ? "Stop \(name) now and keep it off after a restart" : "Start \(name) now and after every restart",
+                       doing: on ? "turn \(name) off" : "turn \(name) on"), at: 0)
+                }
+            }
+            let kind = when == "custom-schedule" ? "recurring" : "at " + when
             return CatalogEntry(name: name, summary: about, details: details, path: r["plist"] as? String,
-                                tag: when == "custom-schedule" ? "recurring" : "at " + when,
-                                actions: [RowButton(label: "Copy", kind: .copy(cmd), help: "Copy: \(cmd)")])
+                                tag: running == false ? "off · " + kind : kind,
+                                actions: actions, off: running == false)
         }
         .sorted { $0.name < $1.name }
+    }
+
+    static func launchTarget(_ label: String) -> String { "gui/\(getuid())/\(label)" }
+
+    /// The launchctl steps that switch a job, in order. Unloading alone would last only
+    /// until the next login, so the disabled flag is what makes "off" stay off.
+    static func launchSteps(_ label: String, plist: String, on: Bool) -> [[String]] {
+        let target = launchTarget(label)
+        return on ? [["enable", target], ["bootstrap", "gui/\(getuid())", plist]]
+                  : [["disable", target], ["bootout", target]]
+    }
+
+    static func setLaunchJob(_ label: String, plist: String, on: Bool) -> String? {
+        for step in launchSteps(label, plist: plist, on: on) {
+            _ = Services.run("/bin/launchctl", step, timeout: 6)
+        }
+        // Ask launchd rather than trust the commands: some report failure when already in that state.
+        let now = Services.run("/bin/launchctl", ["print", launchTarget(label)], timeout: 4).ok
+        Catalog.reload("queue")
+        return now == on ? nil : "launchd still has \(label) \(now ? "running" : "stopped")"
     }
 
     /// Cron duties armed by sessions. One whose session has ended cannot fire,
