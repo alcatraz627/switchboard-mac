@@ -18,6 +18,7 @@ final class KeyDrive {
     private var steps: [(String, () -> Void)] = []
     private var shot = 0
     private var trace: Any?
+    private var deaf: Any?
     private var nav: NotesNav { NotesNav.forSpace(space) }
     private let store = NotesStore.shared
 
@@ -28,6 +29,10 @@ final class KeyDrive {
             print("FAIL a notes folder is chosen in Settings; the drive only runs on a scratch state folder"); exit(1)
         }
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+        // The drive hands its keys to the window directly. Anything arriving through
+        // the event queue is a person typing elsewhere while the tests run; dropped,
+        // so it can never land in a field and fail a step.
+        deaf = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { _ in nil }
         // timers of the drive's own, under a key of their own, read when the store first loads
         TimerStore.key = "switchboard.timers.countdowns.drive"
         let seed = [SBTimer(label: "Tea", color: "green", start: Date(), fireAt: Date().addingTimeInterval(600)),
