@@ -70,8 +70,8 @@ struct SettingsTabView: View {
                     Card { SystemRowView(row: commandWatchRow, store: store) }
                 }
             }
-            if (matches("quit") || matches("restart") || matches("login") || matches("switchboard")) && on("general") {
-                group("Switchboard", note: "The app itself.", rows: [loginRow, keepScreenRow, restartRow, quitRow])
+            if (matches("quit") || matches("restart") || matches("login") || matches("switchboard") || matches("dock") || matches("app switcher") || matches("alt tab")) && on("general") {
+                group("Switchboard", note: "The app itself.", rows: [loginRow, keepScreenRow, switcherRow, restartRow, quitRow])
             }
             if prompts && on("general") {
                 group("Claude's permission prompts",
@@ -301,6 +301,20 @@ struct SettingsTabView: View {
                           })
         r.icon = "display"
         r.key = "settings-keep-screen"
+        return r
+    }
+
+    @State private var inSwitcher = DockPresence.showsInSwitcher
+    private var switcherRow: SystemRow {
+        var r = SystemRow(label: "Show in Dock and app switcher", state: inSwitcher ? .on(menuGreen) : .off,
+                          note: inSwitcher ? "on: while a Switchboard window is open" : "off: stays in the menu bar only",
+                          tip: "macOS shows the Dock icon and the app switcher entry together",
+                          action: {
+                              inSwitcher.toggle()
+                              DockPresence.showsInSwitcher = inSwitcher
+                          })
+        r.icon = "dock.rectangle"
+        r.key = "settings-switcher"
         return r
     }
 

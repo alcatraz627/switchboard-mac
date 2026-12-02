@@ -4,7 +4,7 @@
 
 - **An app icon**, in the Dock, the app switcher and Finder, drawn in `assets/icon.svg`.
 - **The standard menu bar** while a Switchboard window is open: ⌘Q quits, ⌘W closes, ⌘H hides, ⌘M minimizes, alongside the editing keys the panel already had.
-- **Session hub and transcript windows put Switchboard in the Dock and the app switchers** while they are open, and take it out when the last one closes.
+- **Session hub and transcript windows put Switchboard in the Dock and the app switchers** while they are open, and take it out when the last one closes. Settings › General › Switchboard › **Show in Dock and app switcher** turns that off.
 - `AGENTS.md`, the setup guide for working on the repo.
 - A sync with nothing new to save no longer reports a failure when the notes clone holds another tool's untracked file.
 - **Notes follow the shared spec.** Reading and writing go through one reader that passes every fixture in the mnt-sync notes spec, including `remind_persist` and `device`, titles taken from a first line, and tags written as a list.
