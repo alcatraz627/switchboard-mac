@@ -90,7 +90,7 @@ struct PolicyItem: Identifiable, Equatable {
         case "enum":
             let opts = d["options"] as? [String] ?? []
             // An on/off choice is a switch like any other, not a two-button picker.
-            if opts == ["on", "off"] { kind = .toggle(on: "on", off: "off") }
+            if Set(opts) == ["on", "off"] { kind = .toggle(on: "on", off: "off") }
             else { kind = opts.count <= 3 ? .segmented(opts) : .menu(opts) }
         case "number":
             kind = .slider(min: (d["min"] as? NSNumber)?.doubleValue ?? 0,
