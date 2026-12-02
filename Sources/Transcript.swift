@@ -181,6 +181,7 @@ enum TranscriptWindow {
         w.isReleasedWhenClosed = false
         w.center()
         w.setFrameAutosaveName("transcript-window")
+        MainActor.assumeIsolated { DockPresence.decorate(w) }
         open[sessionID] = w
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
             open[sessionID] = nil
