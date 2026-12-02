@@ -42,7 +42,7 @@ struct PolicySnooze: Equatable {
 
 struct PolicyItem: Identifiable, Equatable {
     enum Kind: Equatable {
-        case toggle                           // bool: allow / block
+        case toggle(on: String, off: String)  // bool (allow / block) or an on/off enum
         case segmented([String])              // enum of 3 or fewer
         case menu([String])                   // larger enum
         case slider(min: Double, max: Double, step: Double, unit: String)
@@ -74,7 +74,7 @@ struct PolicyItem: Identifiable, Equatable {
     /// Every value this policy can take, for the snooze menu and pickers.
     var options: [PolicyValue] {
         switch kind {
-        case .toggle: return [.text("allow"), .text("block")]
+        case .toggle(let on, let off): return [.text(on), .text(off)]
         case .segmented(let o), .menu(let o): return o.map { .text($0) }
         case .slider: return []
         }
@@ -86,10 +86,12 @@ struct PolicyItem: Identifiable, Equatable {
               let def = PolicyValue(json: d["default"]) else { return nil }
         let kind: Kind
         switch type {
-        case "bool": kind = .toggle
+        case "bool": kind = .toggle(on: "allow", off: "block")
         case "enum":
             let opts = d["options"] as? [String] ?? []
-            kind = opts.count <= 3 ? .segmented(opts) : .menu(opts)
+            // An on/off choice is a switch like any other, not a two-button picker.
+            if opts == ["on", "off"] { kind = .toggle(on: "on", off: "off") }
+            else { kind = opts.count <= 3 ? .segmented(opts) : .menu(opts) }
         case "number":
             kind = .slider(min: (d["min"] as? NSNumber)?.doubleValue ?? 0,
                            max: (d["max"] as? NSNumber)?.doubleValue ?? 100,

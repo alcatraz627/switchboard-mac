@@ -1235,8 +1235,8 @@ struct PolicyRowView: View {
     private var keyActions: RowKeyActions {
         var k = RowKeyActions()
         switch item.kind {
-        case .toggle:
-            k.toggle = { store.set(item, .text(shown == .text("allow") ? "block" : "allow")) }
+        case .toggle(let on, let off):
+            k.toggle = { store.set(item, .text(shown == .text(on) ? off : on)) }
             k.primary = k.toggle
         case .segmented(let opts), .menu(let opts):
             k.step = { by in
@@ -1328,15 +1328,17 @@ struct PolicyRowView: View {
 
     @ViewBuilder private var control: some View {
         switch item.kind {
-        case .toggle:
-            let allowed = shown == .text("allow")
+        case .toggle(let on, let off):
+            let isOn = shown == .text(on)
+            // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
+            let permission = on == "allow"
             HStack(spacing: 8) {
-                Text(allowed ? "Allowed" : "Blocked")
+                Text(permission ? (isOn ? "Allowed" : "Blocked") : (isOn ? "On" : "Off"))
                     .font(PT.caption)
-                    .foregroundStyle(allowed ? AnyShapeStyle(.secondary) : AnyShapeStyle(blockedTint))
+                    .foregroundStyle(isOn || !permission ? AnyShapeStyle(.secondary) : AnyShapeStyle(blockedTint))
                 Toggle("", isOn: Binding(
-                    get: { allowed },
-                    set: { store.set(item, .text($0 ? "allow" : "block")) }))
+                    get: { isOn },
+                    set: { store.set(item, .text($0 ? on : off)) }))
                     .toggleStyle(.switch)
                     .sbControlSize(.small)
                     .labelsHidden()
@@ -2128,7 +2130,7 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     if tab == "controls" { controls.load(devices: false) }
     // --demo-states plants one failure per tab so their look can be checked.
     if CommandLine.arguments.contains("--demo-states") {
-        if let k = store.items.first(where: { $0.kind == .toggle })?.key {
+        if let k = store.items.first(where: { if case .toggle = $0.kind { return true }; return false })?.key {
             store.failures[k] = "pol.sh: invalid value (demo failure)"
         }
         if let b = lights.bulbs.first {

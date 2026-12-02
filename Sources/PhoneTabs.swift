@@ -131,7 +131,7 @@ enum PhoneTabs {
                 var row = SystemRow(label: i.label, state: .ok, note: i.help.isEmpty ? value : "\(value) · \(i.help)")
                 row.key = i.key
                 row.phone = ["value": value]
-                if case .toggle = i.kind { row.phone["allowed"] = value == "allow" }
+                if case .toggle(let on, _) = i.kind { row.phone["allowed"] = value == on }
                 return row
             })
         }
