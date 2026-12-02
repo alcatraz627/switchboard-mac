@@ -474,10 +474,10 @@ struct AgentsTabView: View {
                     .font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
-            // Usage thresholds (the *_pct limits) live on the Usage tab, next
-            // to the bars they act on.
+            // Usage settings (the *_pct thresholds and the per-window watch
+            // switches) live on the Usage tab, next to the bars they act on.
             ForEach(store.loadedScope == store.scope ? store.groups : [], id: \.name) { g in
-                let items = g.items.filter { !($0.group == "Limits" && $0.key.hasSuffix("_pct")) }
+                let items = g.items.filter { !PolicyItem.isUsageLimit($0) }
                 if !items.isEmpty { PolicyGroupView(name: g.name, items: items, store: store) }
             }
             // Machine groups that moved here (Context). They are machine-wide, so

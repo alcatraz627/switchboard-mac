@@ -64,6 +64,13 @@ struct PolicyItem: Identifiable, Equatable {
     var id: String { key }
     var isDefault: Bool { value == defaultValue }
 
+    /// A setting about usage windows, shown on the Usage tab under the bars it acts on
+    /// instead of in the Agents list: the percentage thresholds and the switches that
+    /// say whether keep-warm and the usage warning watch the 5h and weekly windows.
+    static func isUsageLimit(_ item: PolicyItem) -> Bool {
+        item.group == "Limits" && (item.key.hasSuffix("_pct") || item.key.hasPrefix("ops.usage_watch_"))
+    }
+
     /// Every value this policy can take, for the snooze menu and pickers.
     var options: [PolicyValue] {
         switch kind {

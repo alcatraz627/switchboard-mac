@@ -286,7 +286,7 @@ struct UsageTabView: View {
             }
             // The thresholds that act on these numbers live in the policy
             // store; they render here with the same rows the Agents tab uses.
-            let limits = policy.items.filter { $0.group == "Limits" && $0.key.hasSuffix("_pct") }
+            let limits = policy.items.filter(PolicyItem.isUsageLimit)
             if !limits.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     SBGroupHeader(name: "What acts on these numbers")
