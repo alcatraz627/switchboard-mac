@@ -80,6 +80,9 @@ struct PolicyItem: Identifiable, Equatable {
         }
     }
 
+    /// The most named choices drawn side by side as a segmented picker anywhere in the app; more become a menu.
+    static let maxSegments = 3
+
     static func from(_ d: [String: Any], now: Date) -> PolicyItem? {
         guard let key = d["key"] as? String, let type = d["type"] as? String,
               let value = PolicyValue(json: d["value"]),
@@ -90,8 +93,9 @@ struct PolicyItem: Identifiable, Equatable {
         case "enum":
             let opts = d["options"] as? [String] ?? []
             // An on/off choice is a switch like any other, not a two-button picker.
+            // The check is on the set, so `["off","on"]` is the same switch as `["on","off"]`.
             if Set(opts) == ["on", "off"] { kind = .toggle(on: "on", off: "off") }
-            else { kind = opts.count <= 3 ? .segmented(opts) : .menu(opts) }
+            else { kind = opts.count <= Self.maxSegments ? .segmented(opts) : .menu(opts) }
         case "number":
             kind = .slider(min: (d["min"] as? NSNumber)?.doubleValue ?? 0,
                            max: (d["max"] as? NSNumber)?.doubleValue ?? 100,

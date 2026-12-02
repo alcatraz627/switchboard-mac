@@ -126,18 +126,10 @@ struct TagColorsEditor: View {
     }
 
     private func swatch(_ tag: String) -> some View {
-        let current = colours[tag].flatMap(TagColors.color)
-        return Menu {
-            ForEach(Array(NoteSpec.colors).sorted(), id: \.self) { name in
-                Button { set(tag, name) } label: { Label(name.capitalized, systemImage: colours[tag] == name ? "checkmark" : "circle.fill") }
-            }
-            Divider()
-            Button("No colour") { set(tag, nil) }
-        } label: {
-            Circle().fill(current ?? Color.primary.opacity(0.12)).frame(width: si(14), height: si(14))
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5))
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Choose this tag's colour")
+        // the shared eight, as the notes draw them; a hex another device wrote still shows its colour
+        let eight = NotePalette.eight.map { ($0.key, NotePalette.shared.color($0.key) ?? timerColor($0.key)) }
+        return ColorDot(selection: Binding(get: { colours[tag] }, set: { set(tag, $0) }), size: si(14),
+                        palette: eight, otherColor: TagColors.color)
     }
 
     private func set(_ tag: String, _ value: String?) {

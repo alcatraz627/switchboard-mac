@@ -1028,11 +1028,8 @@ struct NoteRow: View {
                     HStack(spacing: 6) { historyChip; saveState; Spacer(); trash }
                 }
             }
-            if d.wrappedValue.remindAt != nil, d.wrappedValue.remindRepeat == .never {
-                Toggle("Expire the note when it fires", isOn: Binding(get: { expireWithReminder }, set: { on in
-                    expireWithReminder = on
-                    d.wrappedValue.expires = on ? d.wrappedValue.remindAt : nil
-                })).toggleStyle(.checkbox).font(PT.caption)
+            if d.wrappedValue.remindAt != nil {
+                reminderSettings(d)
             }
         }
         .padding(.horizontal, PT.rowH).padding(.bottom, 10).padding(.top, 2)
@@ -1327,7 +1324,6 @@ struct NoteRow: View {
         }
         .keyRing(ringed(.reminder), radius: 11)
         if d.wrappedValue.remindAt != nil {
-            remindOnMenu(d)
             if let at = d.wrappedValue.remindAt, at <= Date(), d.wrappedValue.remindOn != "phone" {
                 // due and not dismissed: it rings now, or it was missed and stays here until dismissed
                 Button {
@@ -1348,21 +1344,36 @@ struct NoteRow: View {
             .popover(isPresented: $showComments, arrowEdge: .bottom) { CommentsPanel(note: d.wrappedValue) }
     }
 
-    /// Which device rings the reminder. The phone's choice stops macOS Reminders from getting a copy.
-    private func remindOnMenu(_ d: Binding<Note>) -> some View {
+    /// What the reminder does once it is set: which device rings it, whether it keeps ringing, and whether it takes the note with it.
+    private func reminderSettings(_ d: Binding<Note>) -> some View {
         let phone = d.wrappedValue.remindOn == "phone"
-        return Menu {
-            Button { d.wrappedValue.remindOn = nil } label: { Label("Remind on this Mac", systemImage: phone ? "desktopcomputer" : "checkmark") }
-            Button { d.wrappedValue.remindOn = "phone" } label: { Label("Remind on the phone", systemImage: phone ? "checkmark" : "iphone") }
-            Divider()
-            Button { d.wrappedValue.remindPersist.toggle() } label: {
-                Label("Keep ringing until dismissed", systemImage: d.wrappedValue.remindPersist ? "checkmark" : "bell.badge")
+        return VStack(alignment: .leading, spacing: 6) {
+            // The phone's choice stops macOS Reminders from getting a copy.
+            HStack(spacing: 8) {
+                Text("Ring on").font(PT.caption)
+                Spacer(minLength: 6)
+                DevicePicker(phone: Binding(get: { phone }, set: { d.wrappedValue.remindOn = $0 ? "phone" : nil }))
             }
-        } label: {
-            chip(icon: phone ? "iphone" : "desktopcomputer", (phone ? "Phone" : "Mac") + (d.wrappedValue.remindPersist ? ", until dismissed" : ""), set: true)
+            .help(phone ? "The phone rings this reminder; macOS Reminders gets no copy" : "This Mac rings it; choose the phone to ring it there instead")
+            switchRow("Keep ringing until dismissed", isOn: Binding(get: { d.wrappedValue.remindPersist }, set: { d.wrappedValue.remindPersist = $0 }))
+                .help("This Mac keeps its sound going until you dismiss the reminder")
+            if d.wrappedValue.remindRepeat == .never {
+                switchRow("Expire the note when it fires", isOn: Binding(get: { expireWithReminder }, set: { on in
+                    expireWithReminder = on
+                    d.wrappedValue.expires = on ? d.wrappedValue.remindAt : nil
+                }))
+            }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help(phone ? "The phone rings this reminder; macOS Reminders gets no copy" : "This Mac rings it, with a sound until you dismiss it; choose the phone to ring it there instead")
+    }
+
+    /// A caption and its switch on one line, for a two-state choice inside the note.
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(PT.caption)
+            Spacer(minLength: 6)
+            SwitchWord(on: isOn.wrappedValue)
+            Toggle("", isOn: isOn).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
+        }
     }
 
     private var saveState: some View {

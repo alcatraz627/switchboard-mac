@@ -4,7 +4,7 @@
 
 import SwiftUI
 
-/// The times Later offers, from `now`: an hour, tomorrow at nine, next Monday at nine.
+/// The fixed times from `now`: an hour, tomorrow at nine, next Monday at nine. The L key brings a note back "tomorrow morning"; the button opens the time picker instead.
 enum InboxLater {
     static func choices(now: Date = Date(), calendar: Calendar = .current) -> [(title: String, date: Date)] {
         var nine = calendar.dateComponents([.year, .month, .day], from: now); nine.hour = 9; nine.minute = 0
@@ -91,11 +91,12 @@ private struct InboxRow: View {
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
                     .help(item.isSave ? "Done: remove this save (its history stays)" : "Done: put it away under Expired")
             }
-            Menu {
-                ForEach(InboxLater.choices(), id: \.title) { c in Button(c.title) { inbox.later(item.id, until: c.date) } }
-            } label: { Image(systemName: "clock").font(.sbIcon(11)) }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().foregroundStyle(.secondary)
-                .help("Later: it comes back in the inbox at the time you pick")
+            WhenButton(title: "Bring it back to the inbox", presets: WhenPreset.long,
+                       onPick: { d, _ in inbox.later(item.id, until: d) }) {
+                Image(systemName: "clock").font(.sbIcon(11))
+            }
+            .fixedSize().foregroundStyle(.secondary)
+            .help("Later: it comes back in the inbox at the time you pick")
         }
         .padding(.horizontal, PT.rowH - 4).padding(.vertical, 6)
         .keyRing(nav.focus == .inbox(item.id))

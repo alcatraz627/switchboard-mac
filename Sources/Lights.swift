@@ -447,10 +447,13 @@ struct BulbRow: View {
                             .onTapGesture { startRename() }
                             .help("Click to rename")
                     }
-                    Text(bulb.reachable
-                         ? (bulb.on ? "\(bulb.dimming)% · \(bulb.modeText)" : "off")
-                         : (lights.bulbs.contains { $0.reachable } ? "not answering" : "not seen from here"))
-                        .font(SBStyle.caption).foregroundStyle(.secondary)
+                    // an off bulb says so beside its switch, so its line stays empty
+                    if !bulb.reachable || bulb.on {
+                        Text(bulb.reachable
+                             ? "\(bulb.dimming)% · \(bulb.modeText)"
+                             : (lights.bulbs.contains { $0.reachable } ? "not answering" : "not seen from here"))
+                            .font(SBStyle.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button { showColour.toggle(); nav.expanded = showColour ? bulb.id : nil } label: {
@@ -483,6 +486,7 @@ struct BulbRow: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .disabled(!bulb.reachable)
                 if let since = lights.pendingSince[bulb.mac] { PendingMark(since: since) }
+                if bulb.reachable { SwitchWord(on: bulb.on) }
                 Toggle("", isOn: Binding(get: { bulb.on },
                                          set: { lights.set(bulb, ["state=\($0 ? "on" : "off")"]) }))
                     .toggleStyle(.switch).sbControlSize(.small).labelsHidden()

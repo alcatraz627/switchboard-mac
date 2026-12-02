@@ -153,6 +153,7 @@ func noteColor(_ name: String) -> Color {
 
 /// The note colours as editable rows: change a colour, rename it, remove it, add another.
 struct NoteDotsEditor: View {
+    @ObservedObject var store: PolicyStore
     @ObservedObject var palette = NotePalette.shared
     @ObservedObject var notes = NotesStore.shared
     @State private var newLabel = ""
@@ -173,7 +174,7 @@ struct NoteDotsEditor: View {
                 Divider().padding(.leading, PT.rowH)
                 if customOn { addRow } else { customOffRow }
                 Divider().padding(.leading, PT.rowH)
-                customSwitchRow
+                SystemRowView(row: customSwitchRow, store: store)
             }
         }
         .task { if !notes.loaded { notes.load() } }
@@ -218,18 +219,14 @@ struct NoteDotsEditor: View {
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
     }
 
-    private var customSwitchRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "desktopcomputer").foregroundStyle(.secondary).frame(width: 22)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Add custom colours").font(PT.label)
-                Text("Mac only for now. The phone and the Pi know just the shared eight, so a custom colour is never written into a note.")
-                    .font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-            Toggle("", isOn: Binding(get: { customOn }, set: { customOn = $0; NotePalette.customOn = $0; palette.objectWillChange.send() })).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-        }
-        .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
+    private var customSwitchRow: SystemRow {
+        var r = SystemRow(label: "Add custom colours", state: customOn ? .on(menuGreen) : .off,
+                          note: "Mac only for now. The phone and the Pi know just the shared eight, so a custom colour is never written into a note.",
+                          tip: "Lets you add your own dots; a note keeps only the shared eight in its file",
+                          action: { customOn.toggle(); NotePalette.customOn = customOn; palette.objectWillChange.send() })
+        r.icon = "desktopcomputer"
+        r.key = "settings-custom-colours"
+        return r
     }
 
     private var customOffRow: some View {

@@ -471,13 +471,15 @@ struct ColorDot: View {
     var isOpen: Binding<Bool>? = nil
     /// The colours on offer: the timers' eight unless the caller brings its own.
     var palette: [(String, Color)] = timerColors
+    /// Draws a stored value the palette does not list (a hex another device wrote) instead of the empty ring.
+    var otherColor: ((String) -> Color?)? = nil
     @State private var open = false
 
     var body: some View {
         let shown = isOpen ?? $open
         Button { shown.wrappedValue.toggle() } label: {
             Group {
-                if let s = selection, let c = palette.first(where: { $0.0 == s || $0.0 == tagColorName(s) })?.1 { Circle().fill(c) }
+                if let s = selection, let c = palette.first(where: { $0.0 == s || $0.0 == tagColorName(s) })?.1 ?? otherColor?(s) { Circle().fill(c) }
                 else { Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 1.2).background(Circle().fill(Color.primary.opacity(0.06))) }
             }
             .frame(width: size, height: size)
@@ -568,26 +570,17 @@ struct ColorGrid: View {
     }
 }
 
-// ── Colour balls ────────────────────────────────────────────────────────────
+// ── Device ──────────────────────────────────────────────────────────────────
 
-/// The eight colour balls; the chosen one carries a ring. Colours are only
-/// ever shown, never named.
-struct ColorBalls: View {
-    @Binding var selection: String?
-    /// A note may have no colour: tapping the chosen ball again clears it. A timer always has one.
-    var allowNone = false
-    var size: CGFloat = 14
+/// Which device does the thing: this Mac or the phone, as the two-choice segmented picker.
+struct DevicePicker: View {
+    @Binding var phone: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
-            ForEach(timerColors, id: \.0) { name, c in
-                Circle().fill(c).frame(width: size, height: size)
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(selection == name ? 0.8 : 0), lineWidth: 2).padding(-3))
-                    .contentShape(Circle())
-                    .onTapGesture { selection = (allowNone && selection == name) ? nil : name }
-                    .accessibilityLabel(name)
-            }
+        Picker("", selection: $phone) {
+            Text("This Mac").tag(false)
+            Text("Phone").tag(true)
         }
-        .padding(3)
+        .pickerStyle(.segmented).labelsHidden().sbControlSize(.small).fixedSize()
     }
 }

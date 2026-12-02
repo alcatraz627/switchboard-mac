@@ -946,8 +946,9 @@ struct SystemRowView: View {
 
     // ── Row buttons ──
 
-    /// Every row button is an icon, like the timer beside it; its name moves
-    /// to the tooltip. One table so a new button can never come out as text.
+    /// A row button is an icon by default, like the timer beside it; its name
+    /// moves to the tooltip. One table so a new button cannot come out as text
+    /// by accident; a button that sets `words` draws its word beside the icon on purpose.
     static func symbol(for label: String) -> String {
         switch label {
         case "Copy": return "doc.on.doc"
@@ -1145,22 +1146,38 @@ struct SystemRowView: View {
         } else if let label = row.buttonLabel, let action = row.action {
             iconButton(Self.symbol(for: label), tip: "\(label): \(row.tip)", action: action)
         } else if let choices = row.choices {
-            Picker("", selection: Binding(get: { row.selected }, set: { row.onChoose?($0) })) {
-                ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .sbControlSize(.small)
-            .fixedSize()
-            .disabled(!row.enabled)
-        } else if row.isSwitch {
-            Toggle("", isOn: Binding(get: { pendingFlip?.target ?? row.isOn },
-                                     set: { flip(to: $0) }))
-                .toggleStyle(.switch)
-                .sbControlSize(.small)
+            // Up to three words sit side by side; more than that is a menu, as a policy's choices are.
+            let pick = Binding(get: { row.selected }, set: { row.onChoose?($0) })
+            if choices.count <= PolicyItem.maxSegments {
+                Picker("", selection: pick) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
+                }
+                .pickerStyle(.segmented)
                 .labelsHidden()
+                .sbControlSize(.small)
+                .fixedSize()
                 .disabled(!row.enabled)
-                .allowsHitTesting(pendingFlip == nil)
+            } else {
+                Picker("", selection: pick) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .sbControlSize(.small)
+                .fixedSize()
+                .disabled(!row.enabled)
+            }
+        } else if row.isSwitch {
+            let shown = pendingFlip?.target ?? row.isOn
+            HStack(spacing: 8) {
+                SwitchWord(on: shown)
+                Toggle("", isOn: Binding(get: { shown }, set: { flip(to: $0) }))
+                    .toggleStyle(.switch)
+                    .sbControlSize(.small)
+                    .labelsHidden()
+                    .disabled(!row.enabled)
+                    .allowsHitTesting(pendingFlip == nil)
+            }
         } else if let menu = row.menu {
             // The dropdown's own drill-down menu, popped where the click was.
             Button {
@@ -1211,6 +1228,18 @@ private struct StateBadge: View {
             label.foregroundStyle(.secondary)
                 .overlay(Capsule().strokeBorder(Color.primary.opacity(0.2)))
         }
+    }
+}
+
+/// The small word beside every switch: "On" or "Off", or "Allowed" or "Blocked" for a permission, a block tinted red.
+struct SwitchWord: View {
+    let on: Bool
+    var permission = false
+
+    var body: some View {
+        Text(permission ? (on ? "Allowed" : "Blocked") : (on ? "On" : "Off"))
+            .font(PT.caption)
+            .foregroundStyle(on || !permission ? AnyShapeStyle(.secondary) : AnyShapeStyle(blockedTint))
     }
 }
 
@@ -1333,9 +1362,7 @@ struct PolicyRowView: View {
             // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
             let permission = on == "allow"
             HStack(spacing: 8) {
-                Text(permission ? (isOn ? "Allowed" : "Blocked") : (isOn ? "On" : "Off"))
-                    .font(PT.caption)
-                    .foregroundStyle(isOn || !permission ? AnyShapeStyle(.secondary) : AnyShapeStyle(blockedTint))
+                SwitchWord(on: isOn, permission: permission)
                 Toggle("", isOn: Binding(
                     get: { isOn },
                     set: { store.set(item, .text($0 ? on : off)) }))

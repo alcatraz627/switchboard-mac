@@ -334,7 +334,7 @@ struct ControlsTabView: View {
             if let on = controls.wifiOn {
                 section("Wi-Fi") {
                     row(icon: on ? "wifi" : "wifi.slash", title: "Wi-Fi",
-                        caption: !on ? "off" : controls.ssid ?? (controls.locationAllowed ? "not connected" : "connected · name hidden by macOS"),
+                        caption: !on ? nil : controls.ssid ?? (controls.locationAllowed ? "not connected" : "connected · name hidden by macOS"),
                         captionIsName: on && controls.ssid != nil,
                         keys: ("wifi", RowKeyActions(toggle: controls.busy.contains("wifi") ? nil : {
                             if on && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
@@ -345,6 +345,7 @@ struct ControlsTabView: View {
                                 .help("macOS shows the network name only to apps with Location access")
                         }
                         if controls.busy.contains("wifi") { PendingMark(since: controls.busySince["wifi"] ?? Date()) }
+                        SwitchWord(on: on)
                         Toggle("", isOn: Binding(get: { on }, set: { new in
                             if !new && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
                             controls.setWiFi(new)
@@ -357,12 +358,13 @@ struct ControlsTabView: View {
             if let on = controls.btOn {
                 section("Bluetooth") {
                     row(icon: "dot.radiowaves.left.and.right", title: "Bluetooth",
-                        caption: !on ? "off" : controls.btListed ? "\(controls.btDevices.filter(\.connected).count) connected" : "on",
+                        caption: on && controls.btListed ? "\(controls.btDevices.filter(\.connected).count) connected" : nil,
                         keys: ("bluetooth", RowKeyActions(toggle: controls.busy.contains("bluetooth") ? nil : {
                             if on && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
                             controls.setBluetooth(!on)
                         }))) {
                         if controls.busy.contains("bluetooth") { PendingMark(since: controls.busySince["bluetooth"] ?? Date()) }
+                        SwitchWord(on: on)
                         Toggle("", isOn: Binding(get: { on }, set: { new in
                             if !new && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
                             controls.setBluetooth(new)

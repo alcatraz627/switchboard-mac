@@ -53,9 +53,7 @@ view code. Two steps turn the type into a control:
 
 The on/off rule is exact:
 
-- The check is `opts == ["on", "off"]`, in that order (Policy.swift:93).
-- `["off","on"]` falls through to a two-segment picker (Policy.swift:94).
-- Declare an on/off setting as `["on","off"]`.
+- The check is on the set, `Set(opts) == ["on", "off"]`, so either order is the switch (Policy.swift:93). The probe in `tests/fixtures/policy-probe.swift` covers both orders.
 - Declare it as a `bool` when it means allow and block.
 
 A two-option enum that is not on/off, such as `["warn","block"]`, stays a
@@ -68,7 +66,7 @@ two-segment picker. That is intended, because the choices have names.
 - **Code:** `Toggle("", isOn:)` with `.toggleStyle(.switch)`, `.sbControlSize(.small)` and `.labelsHidden()`
 - **Canonical use:** `PolicyRowView.control`, case `.toggle` (PolicyPanel.swift:1331-1345)
 - **Looks like:** a native macOS switch at the right end of the row.
-- **Caption:** a small word beside it. It reads "On" or "Off", or "Allowed" or "Blocked" for a permission. A block is tinted red (PolicyPanel.swift:1334-1338).
+- **Caption:** a small word beside it, drawn by `SwitchWord` (PolicyPanel.swift). It reads "On" or "Off", or "Allowed" or "Blocked" for a permission. A block is tinted red. Every switch carries it: policy rows, `SystemRow` switches, the Controls tab, Home bulbs and the switches in the note editor. Do not repeat the word in the row's note.
 - **Suits:** any two-state value.
 - **Keyboard:** Space flips it and Return does the same. `k.toggle` and `k.primary` are both set (PolicyPanel.swift:1238-1240).
 - **Other callers:** any `SystemRow` with an on/off state and an action draws the same switch (PolicyPanel.swift:1156-1163).
@@ -84,6 +82,7 @@ Switch variants, all the same control at a different size:
 | Panel rows | `.small` | PolicyPanel.swift:1343, :1159 |
 | Controls tab Wi-Fi and Bluetooth | `.small`, with confirm before off | Controls.swift:348, :366 |
 | Home bulb row | `.small` | Lights.swift:486 |
+| Note editor, under the reminder | `.small`, through `switchRow` | NotesView.swift (`reminderSettings`) |
 | Hover card Controls page | `.mini` | QuickPages.swift:839 |
 
 A switch that cuts a connection asks before it turns off (Controls.swift:340,
@@ -97,9 +96,10 @@ A switch that cuts a connection asks before it turns off (Controls.swift:340,
 - **Suits:** 2 or 3 named choices that fit in a row, like Ask, Allow, Block.
 - **Keyboard:** ← and → step to the previous or next segment and stop at the ends (PolicyPanel.swift:1241-1245).
 - **Other callers:**
-  - `SystemRow.choices` draws one with no count guard (PolicyPanel.swift:1147-1155). Settings uses it for Size (Settings.swift:336-344).
+  - `SystemRow.choices` draws one for up to three choices and a menu picker for more, by the same `PolicyItem.maxSegments` limit (PolicyPanel.swift, `SystemRowView.control`). Settings uses it for Size.
   - `ScopedSearch` draws All, Everywhere, One project (PolicyPanel.swift:2179-2187).
-  - `WhenPanel` draws the choice above the presets (WhenPicker.swift:165-170).
+  - `WhenPanel` draws the choice above the presets, segmented up to three and a menu for more (WhenPicker.swift). The reminder's repeat has four choices, so it is a menu.
+  - `DevicePicker` draws This Mac or Phone, the one two-device choice, on a timer and on a note's reminder (Inputs.swift).
 - **Use it when** the choices are words the owner should see side by side.
 - **Do not use it** for on/off (use the switch) or for four or more choices (use the menu).
 
@@ -110,7 +110,7 @@ A switch that cuts a connection asks before it turns off (Controls.swift:340,
 - **Looks like:** a native pop-up button showing the current choice.
 - **Suits:** 4 or more named choices, or a long list such as sounds.
 - **Keyboard:** same as segmented. ← and → step through the options (PolicyPanel.swift:1241).
-- **Other callers:** Ring sound and Ring for in Settings (Settings.swift:240, :258). These are hand-built rows, see the inconsistency list.
+- **Other callers:** a `SystemRow` with `choices` of four or more draws this picker (PolicyPanel.swift, `SystemRowView.control`). Ring sound and Ring for in Settings are such rows, so they get the row's padding, keys and Play button for free (Settings.swift, `timerSoundRow`, `ringLengthRow`). The reminder's repeat in `WhenPanel` and a policy's snooze target are menus too.
 
 ### Slider
 
@@ -144,7 +144,7 @@ A switch that cuts a connection asks before it turns off (Controls.swift:340,
 - **Presets:** `WhenPreset.short` for switches and snoozes, `.long` for notes and reminders, `.timer` for timers (WhenPicker.swift:35-42). Pass the set that fits.
 - **Typed field:** reads "90m", "3h", "tomorrow 9am", "fri 5pm" (WhenPicker.swift:201, :48).
 - **Keyboard:** the field takes focus when the popover opens. Return picks the typed time. Escape lets go of the field and a second Escape closes the popover (WhenPicker.swift:206-208, :241). In the calendar, Return is the default action for Set (WhenPicker.swift:224).
-- **Callers:** snooze menu on every policy row (PolicyPanel.swift:1398), timed flip on a switch (PolicyPanel.swift:1123), note expiry and reminder (NotesView.swift:1300, :1312), new timer (Timers.swift:411).
+- **Callers:** snooze menu on every policy row (PolicyPanel.swift:1398), timed flip on a switch (PolicyPanel.swift:1123), note expiry and reminder (NotesView.swift:1300, :1312), new timer (Timers.swift:411), Later on an inbox row (NotesInboxView.swift).
 - **Do not build** a second date or time control. The calendar is already inside this one.
 
 ### Row buttons (`RowButton`)
@@ -159,7 +159,7 @@ A system row carries up to a few small buttons. One enum describes them (Policy.
 | `.menu(items)` | A `Menu` behind an icon. An item with no action is a divider | PolicyPanel.swift:1000-1015 |
 
 - **Looks like:** an icon button, 18 by 16 points, tertiary tint (PolicyPanel.swift:988-997). The icon comes from one table so a new button cannot render as text (PolicyPanel.swift:951-986). Add your label there.
-- **`words = true`:** draws icon and word with `.sbControlSize(.small)` (PolicyPanel.swift:1025-1029). Use it only when two bare glyphs side by side would be unclear. Restart, Quit and Set remote do (Settings.swift:321, :332, :505).
+- **`words = true`:** draws icon and word with `.sbControlSize(.small)` (PolicyPanel.swift:1025-1029). Use it only when two bare glyphs side by side would be unclear. Restart, Quit and Set remote do (Settings.swift:321, :332, :505). It is a deliberate opt-in, and the comment above the icon table says so.
 - **`confirm`:** shows an `NSAlert` before a `.run` button runs (PolicyPanel.swift:1055-1062). Quit uses it (Settings.swift:331).
 - **`doneTip`:** shows a check after an action that gives no other sign it worked (Policy.swift:295).
 - **Keyboard:** Return on the row runs its first button, or its click action (PolicyPanel.swift:800).
@@ -244,12 +244,11 @@ Native segmented controls drop icons, so tab selectors are drawn. Do not use
 
 | Piece | Use | Line |
 |---|---|---|
-| `ColorDot` | A thing's one colour. A dot that opens `ColorGrid`, four wide. Arrows move, a digit picks, 0 is none, Escape closes | Inputs.swift:466-493, :496 |
-| Tag swatch `Menu` | A tag's colour in Settings | TagColorsView.swift:128-141 |
-| `ColorPicker` | Free colour for a note dot in Settings | NotePalette.swift:193, :208 |
-| Bulb swatches and hue slider | Bulb colour, eight swatches and a hue strip | Lights.swift:543-581 |
+| `ColorDot` | A thing's one colour from the shared eight: a note, a timer, a tag. A dot that opens `ColorGrid`, four wide. Arrows move, a digit picks, 0 is none, Escape closes | Inputs.swift:466-493, :496 |
+| `ColorPicker` | Free colour, for recolouring a note dot in Settings. The value is any colour, not one of the eight | NotePalette.swift:193, :208 |
+| Bulb swatches and hue slider | Bulb colour, eight swatches and a hue strip. The value is a light's colour, not a label | Lights.swift:543-581 |
 
-For a note or timer colour, use `ColorDot`.
+For a note, timer or tag colour, use `ColorDot`. The other two stay because their value is any colour, which a grid of eight cannot hold.
 
 ### Reorder
 
@@ -308,23 +307,12 @@ Bulb row keys:
 1. Is it a registry policy? Declare the type in the registry. Do not touch view code.
 2. Two states? Declare `bool`, or an enum of exactly `["on","off"]`.
 3. Not a policy but a Settings row? Build a `SystemRow` with an on/off `state` and an `action`, and give it a `key`. You get the switch, Space, pending and failure for free (Settings.swift:279-289 is a model).
-4. A pick that is not on/off? 3 or fewer: `SystemRow.choices` (Settings.swift:336). More: see the inconsistency list, there is no row kind for a menu yet.
+4. A pick that is not on/off? `SystemRow.choices` (Settings.swift, `sizeRow`). Three or fewer draw segmented, more draw a menu.
 5. Run `--snapshot` in dark and light and look (design-kit.md:105).
 
-## Inconsistencies found
 
-Controls used against the rules above. Nothing was fixed.
+## Still open
 
-1. **Checkbox for a two-state value.** `Toggle(...).toggleStyle(.checkbox)` for "Expire the note when it fires" (NotesView.swift:1032-1035). The rule is a switch.
-2. **A boolean hidden in a menu.** "Keep ringing until dismissed" is a checkmark item inside the device menu (NotesView.swift:1358).
-3. **Two named choices as a menu.** The device choice (This Mac or Phone) is a pill `Menu` in two places (Timers.swift:371-386, NotesView.swift:1352-1364). The table says 2 or 3 choices go in a segmented picker. The chip row may justify it, but it is a choice made by hand.
-4. **Segmented with four choices.** The reminder repeat passes four choices to `WhenPanel`, which draws them segmented (NotesView.swift:1313, WhenPicker.swift:165-170). The rule caps segmented at 3.
-5. **Snooze can exceed three segments.** The snooze menu passes every other option as a choice (PolicyPanel.swift:1395-1399). For a policy enum with four or more options this draws one segment per option.
-6. **`SystemRow.choices` has no count guard.** It is always segmented, whatever the count (PolicyPanel.swift:1147-1155). Only Settings Size uses it today, with 3 (Settings.swift:339).
-7. **No menu kind on `SystemRow`, so Settings hand-builds rows.** Ring sound and Ring for are plain `HStack` rows with `.menu` pickers (Settings.swift:235-265). They use `PT.rowV + 2` padding where `SystemRowView` uses `PT.rowV`, and they have no `.keyRow`, so Space and ← and → do nothing on them. They also show no pending or failure line.
-8. **Hand-built switches skip `keyRow` and pending.** The custom colours switch (NotePalette.swift:230) and the hover card switches (QuickPages.swift:839) are bare `Toggle`s. Controls tab switches do use `keyRow` (Controls.swift:339, :361).
-9. **The On/Off word appears only on policy rows.** `PolicyRowView` prints "On", "Off", "Allowed" or "Blocked" beside the switch (PolicyPanel.swift:1336). A `SystemRow` switch, the Controls tab and Lights print nothing (PolicyPanel.swift:1156, Controls.swift:348, Lights.swift:486). The state sits in the note text instead.
-10. **`Later` does not use `WhenButton`.** The notes inbox offers three fixed times in a plain `Menu` (NotesInboxView.swift:94-98, :8-16). design-kit.md:115 says `WhenButton` is for any snooze or "until". This one has no typed time or calendar.
-11. **Four ways to pick a colour, one unused.** `ColorDot`, the tag swatch `Menu`, the system `ColorPicker`, and the bulb swatches (see Colour above). `ColorBalls` is defined (Inputs.swift:575) and has no caller in `Sources/`.
-12. **The `["on","off"]` check is order sensitive.** `["off","on"]` skips the switch and draws a two-segment picker (Policy.swift:93-94). A registry author who orders it the other way hits the exact bug this doc is meant to stop.
-13. **Row button text.** The comment says every row button is an icon "so a new button can never come out as text" (PolicyPanel.swift:949-950). `words = true` is a deliberate opt-in (Policy.swift:288) and Settings uses it for four buttons (Settings.swift:321, :332, :505, :549), so the comment overstates the rule.
+Controls used against the rules above, left on purpose.
+
+- **Hover card switches are bare mini switches.** The Wi-Fi and Bluetooth switches on the hover card (QuickPages.swift, `switchItem`) have no `keyRow` and no On or Off word. The hover card is a mouse-only glance with no row focus, so there is nothing for a key to act on, and at `.mini` size a word beside each would crowd the two on one line. A switch there is disabled while its change is pending, and one that cuts a connection asks first, as on the Controls tab. Fix this only if the card ever gets row focus.

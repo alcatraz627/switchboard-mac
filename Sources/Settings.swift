@@ -154,15 +154,15 @@ struct SettingsTabView: View {
             }
             if (folder || timerSettings || dotSettings) && on("desk") {
                 group("Notes", note: "One markdown file per note, every save kept; GitHub carries the folder to the phone.", rows: [notesFolderRow, notesRemoteRow, notesCaptureRow])
-                NoteDotsEditor()
+                NoteDotsEditor(store: store)
                 TagColorsEditor()
                 VStack(alignment: .leading, spacing: 5) {
                     GroupHeader(name: "Timers")
                     note("What a timer does when it goes off.")
                     Card {
-                        timerSoundRow
+                        SystemRowView(row: timerSoundRow, store: store)
                         Divider().padding(.leading, PT.rowH)
-                        ringLengthRow
+                        SystemRowView(row: ringLengthRow, store: store)
                     }
                 }
             }
@@ -178,7 +178,7 @@ struct SettingsTabView: View {
 
     private var approvalsCardRow: SystemRow {
         var r = SystemRow(label: "Show what waits under every page", state: store.approvalsUnderEveryPage ? .on(menuGreen) : .off,
-                          note: store.approvalsUnderEveryPage ? "on" : "off", tip: "",
+                          note: "", tip: "",
                           action: { store.approvalsUnderEveryPage.toggle() })
         r.icon = "hand.raised"
         r.key = "settings-approvals-card"
@@ -232,36 +232,34 @@ struct SettingsTabView: View {
     @AppStorage(TimerStore.soundKey, store: AppDefaults.store) private var timerSound = "Glass"
 
     /// The ring sound, from every sound macOS ships, with a play button to hear it.
-    private var timerSoundRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "speaker.wave.2").font(.sbIcon(11)).foregroundStyle(.secondary).frame(width: si(16))
-            Text("Ring sound").font(PT.label)
-            Spacer()
-            Picker("", selection: Binding(get: { timerSound }, set: { timerSound = $0; TimerStore.preview($0) })) {
-                ForEach(TimerStore.sounds, id: \.self) { Text($0).tag($0) }
-            }
-            .pickerStyle(.menu).labelsHidden().fixedSize().sbControlSize(.small)
-            Button { TimerStore.preview(timerSound) } label: { Label("Play", systemImage: "play.fill") }
-                .sbControlSize(.small).help("Play \(timerSound)")
-        }
-        .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
+    private var timerSoundRow: SystemRow {
+        let sounds = TimerStore.sounds
+        var r = SystemRow(label: "Ring sound", state: .ok, note: "", tip: "Any sound macOS ships; picking one plays it")
+        r.icon = "speaker.wave.2"
+        r.key = "settings-timer-sound"
+        r.showsBadge = false
+        r.choices = sounds
+        r.selected = sounds.firstIndex(of: timerSound) ?? -1
+        r.onChoose = { i in timerSound = sounds[i]; TimerStore.preview(sounds[i]) }
+        r.buttons = [RowButton(label: "Play", kind: .run({ TimerStore.preview(timerSound); return nil }),
+                               help: "Play \(timerSound)", icon: "play.fill")]
+        return r
     }
 
     @AppStorage(TimerStore.ringKey, store: AppDefaults.store) private var ringSeconds = 0
 
     /// How long a timer rings, as a menu beside the sound's, so the two rows read alike.
-    private var ringLengthRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "bell.and.waves.left.and.right").font(.sbIcon(11)).foregroundStyle(.secondary).frame(width: si(16))
-            Text("Ring for").font(PT.label)
-            Spacer()
-            Picker("", selection: $ringSeconds) {
-                ForEach(TimerStore.ringChoices, id: \.seconds) { Text($0.title).tag($0.seconds) }
-            }
-            .pickerStyle(.menu).labelsHidden().fixedSize().sbControlSize(.small)
-            .help("How long a timer rings before it stops on its own; Until stopped ends after an hour")
-        }
-        .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
+    private var ringLengthRow: SystemRow {
+        let choices = TimerStore.ringChoices
+        var r = SystemRow(label: "Ring for", state: .ok, note: "",
+                          tip: "How long a timer rings before it stops on its own; Until stopped ends after an hour")
+        r.icon = "bell.and.waves.left.and.right"
+        r.key = "settings-timer-ring"
+        r.showsBadge = false
+        r.choices = choices.map(\.title)
+        r.selected = choices.firstIndex { $0.seconds == ringSeconds } ?? -1
+        r.onChoose = { i in ringSeconds = choices[i].seconds }
+        return r
     }
 
     // ── The app: start at login, restart, quit (owner ledger K15) ───────────
@@ -278,7 +276,7 @@ struct SettingsTabView: View {
 
     private var loginRow: SystemRow {
         var r = SystemRow(label: "Start at login", state: loginOn ? .on(menuGreen) : .off,
-                          note: loginOn ? "on" : "off", tip: "Switches the install's login item on or off; nothing is deleted",
+                          note: "", tip: "Switches the install's login item on or off; nothing is deleted",
                           action: {
                               _ = Services.run("/bin/launchctl", [loginOn ? "disable" : "enable", Self.agentTarget], timeout: 4)
                               loginOn = SettingsTabView.loginEnabled()
@@ -292,7 +290,7 @@ struct SettingsTabView: View {
 
     private var keepScreenRow: SystemRow {
         var r = SystemRow(label: "Keep Awake keeps the screen on", state: keepScreen ? .on(menuGreen) : .off,
-                          note: keepScreen ? "on: the display stays lit" : "off: the Mac stays awake, the display may sleep",
+                          note: keepScreen ? "the display stays lit" : "the Mac stays awake, the display may sleep",
                           tip: "Applies while Keep Awake is on",
                           action: {
                               keepScreen.toggle()
@@ -307,7 +305,7 @@ struct SettingsTabView: View {
     @State private var inSwitcher = DockPresence.showsInSwitcher
     private var switcherRow: SystemRow {
         var r = SystemRow(label: "Show in Dock and app switcher", state: inSwitcher ? .on(menuGreen) : .off,
-                          note: inSwitcher ? "on: while a Switchboard window is open" : "off: stays in the menu bar only",
+                          note: inSwitcher ? "while a Switchboard window is open" : "stays in the menu bar only",
                           tip: "macOS shows the Dock icon and the app switcher entry together",
                           action: {
                               inSwitcher.toggle()
@@ -377,7 +375,7 @@ struct SettingsTabView: View {
 
     private var promptsRow: SystemRow {
         var r = SystemRow(label: "Answer them in Switchboard", state: promptsOn ? .on(menuGreen) : .off,
-                          note: promptsError.map { "couldn't switch: \($0)" } ?? (promptsOn ? "on: prompts wait here first" : "off: the terminal asks, as usual"),
+                          note: promptsError.map { "couldn't switch: \($0)" } ?? (promptsOn ? "prompts wait here first" : "the terminal asks, as usual"),
                           tip: "Holds each Claude Code permission prompt for up to \(PermissionRoute.wait) s so you can answer it from Approvals.",
                           action: {
                               promptsError = PermissionRoute.set(!promptsOn)

@@ -367,21 +367,12 @@ private struct TimersList: View {
         runs.start(label: label, color: color, fireAt: fireAt, on: device, template: template)
     }
 
-    /// "Run on: This Mac" or "Phone": one choice for the next timer, its chips and templates.
-    private var runOnMenu: some View {
-        let phone = device == Runs.other
-        return Menu {
-            Button { device = Runs.me } label: { Label("This Mac", systemImage: phone ? "desktopcomputer" : "checkmark") }
-            Button { device = Runs.other } label: { Label("Phone", systemImage: phone ? "checkmark" : "iphone") }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: phone ? "iphone" : "desktopcomputer").font(.sbIcon(9.5))
-                Text("Run on: " + (phone ? "Phone" : "This Mac")).font(.sb(10.5))
-            }
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Capsule().strokeBorder(Color.primary.opacity(0.2)))
+    /// "Run on" This Mac or Phone: one choice for the next timer, its chips and templates.
+    private var runOnPicker: some View {
+        HStack(spacing: 6) {
+            Text("Run on").font(.sb(10.5)).foregroundStyle(.secondary)
+            DevicePicker(phone: Binding(get: { device == Runs.other }, set: { device = $0 ? Runs.other : Runs.me }))
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Which device runs the next timer; a phone timer waits until the phone picks it up")
     }
 
@@ -419,7 +410,7 @@ private struct TimersList: View {
                 }
                 // the run-on choice, the templates every device shares, then the last few timers, to start again in one click
                 FlowLayout(spacing: 5) {
-                    runOnMenu
+                    runOnPicker
                     ForEach(runs.templates) { t in
                         Button { start(t.label, t.color.isEmpty ? "blue" : t.color, Date().addingTimeInterval(Double(t.minutes) * 60), template: t.id) } label: {
                             HStack(spacing: 4) {

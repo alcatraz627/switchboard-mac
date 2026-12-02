@@ -133,8 +133,8 @@ func probeWhen() -> [String] {
         line("zero is not a time", WhenText.parse("0m", now: now) == nil, "a date")]
 }
 
-/// The popover's body. `choices` adds a segmented pick above (Switch to
-/// Allow / Block); `extra` adds actions below such as "Clear" or "End now".
+/// The popover's body. `choices` adds a pick above (Switch to Allow / Block):
+/// segmented for up to three, a menu for more; `extra` adds actions below such as "Clear" or "End now".
 struct WhenPanel: View {
     let title: String
     let presets: [WhenPreset]
@@ -163,10 +163,18 @@ struct WhenPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.sb(12, weight: .semibold))
             if choices.count > 1 {
-                Picker("", selection: $choice) {
-                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
+                // The same rule as every other choice: up to three side by side, more in a menu.
+                if choices.count <= PolicyItem.maxSegments {
+                    Picker("", selection: $choice) {
+                        ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
+                } else {
+                    Picker("", selection: $choice) {
+                        ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
+                    }
+                    .pickerStyle(.menu).labelsHidden().sbControlSize(.small)
                 }
-                .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(presets) { p in

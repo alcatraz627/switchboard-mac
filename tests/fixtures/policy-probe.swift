@@ -141,5 +141,16 @@ check("a clean read clears the error and the loading flag", {
 check("a multi-line complaint reads as its first sentence",
       plainErrorText("key is read-only\n  usage: see the help\n", fallback: "x") == "key is read-only")
 
+// Which control a registry type becomes: the rule in docs/dev/controls.md, in every order a registry may write it.
+func kindOf(_ type: String, _ options: [String]) -> PolicyItem.Kind? {
+    PolicyItem.from(["key": "k", "type": type, "value": options.first ?? "", "default": options.first ?? "", "options": options], now: Date())?.kind
+}
+check("an enum of on and off is the switch", kindOf("enum", ["on", "off"]) == .toggle(on: "on", off: "off"))
+check("an enum of off and on is the same switch, whichever order it is written in", kindOf("enum", ["off", "on"]) == .toggle(on: "on", off: "off"))
+check("two named choices that are not on and off stay a segmented picker", kindOf("enum", ["warn", "block"]) == .segmented(["warn", "block"]))
+check("three choices are segmented", kindOf("enum", ["ask", "allow", "block"]) == .segmented(["ask", "allow", "block"]))
+check("four choices are a menu", kindOf("enum", ["a", "b", "c", "d"]) == .menu(["a", "b", "c", "d"]))
+check("the segment limit every picker shares is three", PolicyItem.maxSegments == 3)
+
 print("policy-probe: \(pass) passed, \(fail) failed")
 exit(fail == 0 ? 0 : 1)
