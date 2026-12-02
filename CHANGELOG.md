@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **An app icon**, in the Dock, the app switcher and Finder, drawn in `assets/icon.svg`.
+- **The standard menu bar** while a Switchboard window is open: ⌘Q quits, ⌘W closes, ⌘H hides, ⌘M minimizes, alongside the editing keys the panel already had.
+- **Session hub and transcript windows put Switchboard in the Dock and the app switchers** while they are open, and take it out when the last one closes.
+- `AGENTS.md`, the setup guide for working on the repo.
 - A sync with nothing new to save no longer reports a failure when the notes clone holds another tool's untracked file.
 - **Notes follow the shared spec.** Reading and writing go through one reader that passes every fixture in the mnt-sync notes spec, including `remind_persist` and `device`, titles taken from a first line, and tags written as a list.
 - **Capture from anywhere.** ⌥⇧N opens a new note with the cursor in it, ⌥⇧L the note you edited last, and Esc returns you to the app you came from. Both can be switched off in Settings, Desk.

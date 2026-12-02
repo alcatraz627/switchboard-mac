@@ -147,8 +147,8 @@ enum TranscriptWindow {
     /// Any hub page in a window of its own, one window per key.
     static func show(url: URL, key sessionID: String, title: String, loading label: String) {
         if let w = open[sessionID] {
+            MainActor.assumeIsolated { DockPresence.windowOpened() }
             w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
             return
         }
         let frame = NSRect(x: 0, y: 0, width: 900, height: 760)
@@ -185,9 +185,11 @@ enum TranscriptWindow {
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
             open[sessionID] = nil
             navs[sessionID] = nil
+            MainActor.assumeIsolated { DockPresence.windowClosed() }
         }
+        // While a window is open the app is in the Dock and the app switchers.
+        MainActor.assumeIsolated { DockPresence.windowOpened() }
         w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }
 

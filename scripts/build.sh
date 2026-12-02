@@ -65,6 +65,8 @@ mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources/lib"
 # minos 28.0 and LaunchServices refuses to open it (-10825).
 /usr/bin/swiftc -O -target arm64-apple-macos26.0 "${SOURCES[@]}" -o "$STAGE/Contents/MacOS/$APP_NAME"
 cp -f "$ROOT"/Resources/lib/*.py "$STAGE/Contents/Resources/lib/"
+# The app icon, made from assets/icon.svg by assets/make-icon.sh.
+cp -f "$ROOT/Resources/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -79,7 +81,7 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$COMMIT</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocationWhenInUseUsageDescription</key><string>macOS shows the name of your Wi-Fi network only to apps with Location access. Switchboard uses it for that name and nothing else.</string>
   <key>NSRemindersFullAccessUsageDescription</key><string>A note can carry a reminder. Switchboard adds it to Reminders and removes it when you clear it, and touches no other reminder.</string>

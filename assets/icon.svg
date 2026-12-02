@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img">
+  <title>Switchboard</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3330"/>
+      <stop offset="1" stop-color="#161312"/>
+    </linearGradient>
+    <linearGradient id="knob" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7F1E6"/>
+      <stop offset="1" stop-color="#CFC4B2"/>
+    </linearGradient>
+    <radialGradient id="glowG"><stop offset="0" stop-color="#5BD08A"/><stop offset="1" stop-color="#5BD08A" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glowA"><stop offset="0" stop-color="#F2B544"/><stop offset="1" stop-color="#F2B544" stop-opacity="0"/></radialGradient>
+    <filter id="soft" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity=".45"/>
+    </filter>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#FFFFFF" stroke-opacity=".08"/>
+
+  <!-- a row of status bulbs: on, on, waiting -->
+  <circle cx="352" cy="252" r="56" fill="url(#glowG)" opacity=".55"/>
+  <circle cx="512" cy="252" r="56" fill="url(#glowG)" opacity=".55"/>
+  <circle cx="672" cy="252" r="56" fill="url(#glowA)" opacity=".6"/>
+  <circle cx="352" cy="252" r="22" fill="#5BD08A"/>
+  <circle cx="512" cy="252" r="22" fill="#5BD08A"/>
+  <circle cx="672" cy="252" r="22" fill="#F2B544"/>
+
+  <!-- three fader tracks -->
+  <rect x="338" y="340" width="28" height="460" rx="14" fill="#0C0A09"/>
+  <rect x="498" y="340" width="28" height="460" rx="14" fill="#0C0A09"/>
+  <rect x="658" y="340" width="28" height="460" rx="14" fill="#0C0A09"/>
+  <!-- the lit part of each track, below its knob -->
+  <rect x="344" y="520" width="16" height="274" rx="8" fill="#5BD08A" opacity=".75"/>
+  <rect x="504" y="430" width="16" height="364" rx="8" fill="#5BD08A" opacity=".75"/>
+  <rect x="664" y="640" width="16" height="154" rx="8" fill="#F2B544" opacity=".8"/>
+
+  <!-- knobs at three heights -->
+  <g filter="url(#soft)">
+    <rect x="282" y="486" width="140" height="68" rx="20" fill="url(#knob)"/>
+    <rect x="442" y="396" width="140" height="68" rx="20" fill="url(#knob)"/>
+    <rect x="602" y="606" width="140" height="68" rx="20" fill="url(#knob)"/>
+  </g>
+  <rect x="300" y="516" width="104" height="8" rx="4" fill="#8A7F6E"/>
+  <rect x="460" y="426" width="104" height="8" rx="4" fill="#8A7F6E"/>
+  <rect x="620" y="636" width="104" height="8" rx="4" fill="#8A7F6E"/>
+</svg>

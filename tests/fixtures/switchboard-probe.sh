@@ -13,7 +13,7 @@ swiftc -o "$OUT" \
     "$WORK/main.swift" \
     "$ROOT/Sources/Switchboard.swift" \
     "$ROOT/Sources/Policy.swift" \
-    "$ROOT/Sources/AppSupport.swift" "$ROOT/Sources/Catalog.swift" \
+    "$ROOT/Sources/AppSupport.swift" "$ROOT/Sources/AppMenu.swift" "$ROOT/Sources/Catalog.swift" \
     "$ROOT/Sources/DesignKit.swift" "$ROOT/Sources/Scale.swift" \
     "$ROOT/Sources/Palette.swift" 2>&1 | rg "error:" && { echo "COMPILE FAILED"; exit 1; }
 

@@ -429,23 +429,14 @@ enum HoverItem: String, CaseIterable {
     }
 }
 
-/// A menu bar app has no menu bar of its own, and macOS routes ⌘A, ⌘X, ⌘C,
-/// ⌘V and ⌘Z to text fields through the Edit menu. An Edit menu that is never
-/// shown gives every field in the panel those keys.
+/// Installs the app's menu bar. A menu bar app shows it only while one of its
+/// windows is open, but macOS routes ⌘Q, ⌘W, ⌘H and the editing keys (⌘A, ⌘X,
+/// ⌘C, ⌘V, ⌘Z) through it at all times, so every field in the panel gets them.
+/// The menu itself is the shared one in AppMenu.swift.
 enum EditMenu {
+    @MainActor
     static func install() {
-        let edit = NSMenu(title: "Edit")
-        for (title, action, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"),
-                                     ("Cut", "cut:", "x"), ("Copy", "copy:", "c"),
-                                     ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
-            edit.addItem(NSMenuItem(title: title, action: Selector(action), keyEquivalent: key))
-        }
-        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        editItem.submenu = edit
-        let main = NSMenu()
-        main.addItem(NSMenuItem(title: "Switchboard", action: nil, keyEquivalent: ""))
-        main.addItem(editItem)
-        NSApp.mainMenu = main
+        AppMenu.install(appName: "Switchboard")
     }
 }
 
