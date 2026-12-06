@@ -54,6 +54,7 @@ struct SettingsTabView: View {
         let sizes = matches("size") || matches("small") || matches("medium") || matches("large") || matches("zoom")
         let prompts = matches("permission") || matches("prompt") || matches("claude asks") || matches("approvals")
         let keys = matches("keyboard") || matches("shortcut") || matches("hotkey") || matches("keys")
+        let appRows = matches("quit") || matches("restart") || matches("login") || matches("switchboard") || matches("dock") || matches("app switcher") || matches("alt tab")
         let dotSettings = matches("colour") || matches("color") || matches("dot")
         let timerSettings = matches("timer") || matches("sound") || matches("ring") || matches("notes")
         VStack(alignment: .leading, spacing: PT.gap) {
@@ -70,7 +71,7 @@ struct SettingsTabView: View {
                     Card { SystemRowView(row: commandWatchRow, store: store) }
                 }
             }
-            if (matches("quit") || matches("restart") || matches("login") || matches("switchboard") || matches("dock") || matches("app switcher") || matches("alt tab")) && on("general") {
+            if appRows && on("general") {
                 group("Switchboard", note: "The app itself.", rows: [loginRow, keepScreenRow, switcherRow, restartRow, quitRow])
             }
             if prompts && on("general") {
@@ -166,7 +167,7 @@ struct SettingsTabView: View {
                     }
                 }
             }
-            if orderedTabs.isEmpty && hover.isEmpty && pages.isEmpty && !linger && !folder && !prompts && !sizes && !keys && !timerSettings && !dotSettings {
+            if orderedTabs.isEmpty && hover.isEmpty && pages.isEmpty && !linger && !folder && !prompts && !sizes && !keys && !timerSettings && !dotSettings && !appRows {
                 Text("Nothing in Settings matches \"\(query)\".").font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
