@@ -146,6 +146,28 @@ first, per your 2026-10-03 rule: plan, exploration and review before building.
   tolerance. The ones that run only while something rings or is dragged were
   left alone. The hover poll and the panel shape wait for a check on screen.
 
+## Where it stands, 2026-12-11 17:00
+
+You approved the kanban removal and asked for everything to be finished and
+pushed, with csync last. Done and pushed so far:
+
+- **Step 1 and the footer.** The tab footers show when each tab was read and
+  what it depends on.
+- **Step 9, the board retirement.**
+  - In `~/.claude`: board routes answer 410 and the hub opens on Waiting. The
+    decision-page tests pass, as do the tailnet test (27 of 27) and the smoke
+    test (36 of 36).
+  - In Switchboard: the Runtime row is now Decision Pages, and the Board sync
+    switch is gone.
+- **Step 3, the rows.**
+  - Rows show a name and a few words.
+  - History older than a day folds into one line, and ended cron duties fold
+    into one row.
+  - Sub-tabs keep their words, and Controls has no repeated titles.
+  - The suite passes: 129 passed, 0 failed.
+
+Steps 4 to 8 follow, then csync.
+
 ## Sources
 
 Decision page `sb-audit-20261211`. The page's item ids map to the text above:

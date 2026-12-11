@@ -1369,7 +1369,8 @@ struct PolicyRowView: View {
                 // panel whatever each control's own width is. While a change is
                 // saving, the clock's slot holds the pending mark instead.
                 Group {
-                    if let p = pendingChange { PendingMark(since: p.since) } else { snoozeMenu }
+                    if let p = pendingChange { PendingMark(since: p.since) }
+                    else if !clockInCaption { snoozeMenu }
                 }
                 .frame(width: si(18), alignment: .center)
                 control
@@ -1411,16 +1412,34 @@ struct PolicyRowView: View {
         }
     }
 
+    /// The second line under a changed value: what the default is, undo, then the timed change,
+    /// all in the idle clock's grey so the line reads as one quiet aside.
     private func resettable(_ text: String) -> some View {
         HStack(spacing: 4) {
-            Text(text).font(PT.caption).foregroundStyle(.secondary)
+            Text(text).font(PT.caption)
             Button { store.reset(item) } label: {
                 Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold))
             }
             .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
             .help(store.scopeIsProject ? "Remove this repo's override" : "Back to the default")
+            if pendingChange == nil { snoozeMenu }
         }
+        .foregroundStyle(.tertiary)
+    }
+
+    /// Whether the clock rides the "Default is" line rather than its own column.
+    private var clockInCaption: Bool {
+        if let z = item.snooze, !z.expired { return false }
+        if store.scopeIsProject { return item.source == "project" }
+        return store.hasOwnValue(item) && !item.isDefault
+    }
+
+    /// Where a timed change can go: any other named value, or for a number its default and its top.
+    private var snoozeTargets: [PolicyValue] {
+        var out = item.options
+        if case .slider(_, let hi, _, _) = item.kind { out = [item.defaultValue, .number(hi)] }
+        var seen = Set<PolicyValue>()
+        return out.filter { $0 != item.value && seen.insert($0).inserted }
     }
 
     // ── The control, chosen by the policy's declared type ──
@@ -1488,12 +1507,15 @@ struct PolicyRowView: View {
 
     // ── Timed flip: switch to another value later, keep this one until then ──
 
+    private var isNumber: Bool { if case .slider = item.kind { return true }; return false }
+    private var unitWord: String { if case .slider(_, _, _, let u) = item.kind { return u }; return "" }
+
     @ViewBuilder private var snoozeMenu: some View {
-        let targets = item.options.filter { $0 != item.value }
+        let targets = snoozeTargets
         if !targets.isEmpty {
             let active = item.snooze.map { !$0.expired } ?? false
             WhenButton(title: "Switch later, keeping \(word(item.value)) until then", presets: WhenPreset.short,
-                       choices: targets.map { "To " + word($0) },
+                       choices: targets.map { "To " + word($0) + (isNumber ? unitWord : "") },
                        extra: active ? [("Cancel the timed change", { store.cancelSnooze(item) })] : [],
                        onPick: { d, i in
                            store.snooze(item, seconds: max(60, Int(d.timeIntervalSinceNow)), then: targets[min(i, targets.count - 1)])
