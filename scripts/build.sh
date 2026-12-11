@@ -23,9 +23,11 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/Switchboard/switchboard.log"
 MODE="${1:-}"
 
-# Every Swift file in Sources/ is part of the one module, so there is no list to keep in step.
+# Every Swift file in Sources/ and the vendored ClaudeMacKit is part of the one module, so there
+# is no list to keep in step. Vendor/ is a copy of the shared kit: edit the kit, then run its
+# scripts/kit-sync.sh, never the copy.
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" -name '*.swift' | sort)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find "$ROOT/Sources" "$ROOT/Vendor/ClaudeMacKit" -name '*.swift' | sort)
 src_hash() { cat "${SOURCES[@]}" "$ROOT"/Resources/lib/*.py | shasum | cut -c1-10; }
 
 # Old builds go to the Trash where the `trash` command exists (macOS 15+, or Homebrew).

@@ -27,7 +27,7 @@ for f in Resources/lib/*.py hooks/*.py; do check "$f compiles" python3 -m py_com
 
 section "swift"
 SRCS=()
-while IFS= read -r f; do SRCS+=("$f"); done < <(find Sources -name '*.swift' | sort)
+while IFS= read -r f; do SRCS+=("$f"); done < <(find Sources Vendor/ClaudeMacKit -name '*.swift' | sort)
 BIN="$WORK/Switchboard"
 if /usr/bin/swiftc -O "${SRCS[@]}" -o "$BIN" > "$WORK/compile.log" 2>&1; then
   ok "every file in Sources/ compiles as one module"

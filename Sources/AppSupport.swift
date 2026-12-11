@@ -433,7 +433,7 @@ enum HoverItem: String, CaseIterable {
 /// Installs the app's menu bar. A menu bar app shows it only while one of its
 /// windows is open, but macOS routes ⌘Q, ⌘W, ⌘H and the editing keys (⌘A, ⌘X,
 /// ⌘C, ⌘V, ⌘Z) through it at all times, so every field in the panel gets them.
-/// The menu itself is the shared one in AppMenu.swift.
+/// The menu itself is ClaudeMacKit's AppMenu, vendored in Vendor/ClaudeMacKit.
 enum EditMenu {
     @MainActor
     static func install() {
