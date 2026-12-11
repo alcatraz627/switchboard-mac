@@ -56,14 +56,36 @@ MESH_TOKEN = os.path.expanduser("~/.config/csync/mesh.token")
 AGENT_PORT = 8790
 
 
+def tailnet_ip(peer):
+    """A tailnet peer's own IPv4 address by its machine name, or "" when it is unknown,
+    is this Mac, or is not a tailnet address."""
+    exe = shutil.which("tailscale") or next((p for p in (
+        os.path.expanduser("~/.local/bin/tailscale"), "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale") if os.path.exists(p)), None)
+    if not peer or not exe:
+        return ""
+    try:
+        theirs = subprocess.run([exe, "ip", "-4", peer], capture_output=True, text=True, timeout=5).stdout.split()
+        mine = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    ip = theirs[0] if theirs else ""
+    parts = ip.split(".")
+    # 100.64.0.0/10 is the tailnet range; anything else, or this Mac, never gets the token.
+    in_tailnet = len(parts) == 4 and parts[0] == "100" and parts[1].isdigit() and 64 <= int(parts[1]) <= 127
+    return ip if in_tailnet and ip not in mine else ""
+
+
 def peer_apps(host):
     """The apps another device's csync agent lists, as (apps, why-not): one short request with the mesh token.
 
-    The token is read here and sent to the host's agent only; it is never printed or returned."""
-    lan = str(host.get("lan") or "")
-    ip = lan.rsplit(":", 1)[0] if lan else ""
+    The token is read here and sent to the host's agent only; it is never printed or returned.
+    It goes only to the host's own tailnet address. The saved `lan` address is the relay the
+    host was invited through (often this Mac), so asking it would send the token to the wrong
+    machine and list this Mac's apps as the host's."""
+    ip = tailnet_ip(str(host.get("host") or ""))
     if not ip:
-        return None, "its address is not known"
+        return None, "its tailnet address is not known"
     try:
         token = open(MESH_TOKEN).read().strip()
     except OSError:

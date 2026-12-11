@@ -525,7 +525,8 @@ enum WhatRuns {
                   o["ev"] as? String == "run", let name = o["name"] as? String,
                   let ts = (o["ts"] as? String).flatMap(iso.date(from:)) else { continue }
             let outcome = o["outcome"] as? String ?? ""
-            // missed and unknown are not failures: nothing ran, or nothing was said
+            // only a run that says it passed reads as ok; a missed or unknown run is not claimed as a pass
+            guard outcome != "unknown", outcome != "missed" else { continue }
             out[name] = (ts, outcome != "failed", (o["exit"] as? String).flatMap(Int.init) ?? (o["exit"] as? Int))
         }
         return out

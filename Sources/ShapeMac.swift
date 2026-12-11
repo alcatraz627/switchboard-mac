@@ -90,9 +90,10 @@ enum ShapeMac {
 
     /// The runs due in the next 24 hours and the soonest one; nil when no timed job is known.
     static func nextRuns(_ groups: [SystemGroup], now: Date) -> Next? {
+        // a time already past is a run that happened or was missed, not the next one
         let timed = groups.flatMap { g in g.rows.compactMap { r -> (String, Date)? in
             (r.phone["next_run"] as? Int).map { (r.label, Date(timeIntervalSince1970: TimeInterval($0))) }
-        } }
+        } }.filter { $0.1 > now }
         guard let soonest = timed.min(by: { $0.1 < $1.1 }) else { return nil }
         let failing = groups.first { $0.title == "Failing" }?.rows.count ?? 0
         return Next(within24h: timed.filter { $0.1.timeIntervalSince(now) < 86_400 }.count, failing: failing,
@@ -165,7 +166,7 @@ struct SchedulesFocal: View {
 
     var body: some View {
         let now = Date()
-        KitFocal(mark: .head(facts.failing > 0 ? .stop : .clear), figure: .flap(facts.within24h), word: "NEXT", caption: {
+        KitFocal(mark: .head(facts.failing > 0 ? .stop : .clear), figure: .flap(facts.within24h), word: "DUE IN 24H", caption: {
             Text("\(facts.name) \u{00B7} \(ShapeMac.clock(facts.at, now: now)), in \(countdownText(to: facts.at, now: now))")
                 .font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
         })

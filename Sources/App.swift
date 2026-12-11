@@ -934,7 +934,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         if let cr = s.claudeRc {
             var info = SystemRow(label: "claude-rc (pm2)", state: cr == "online" ? .on(menuYellow) : .off,
                                  note: cr == "online" ? "also running as a pm2 app, started outside this row" : "a pm2 app, \(cr)",
-                                 tip: "The row above starts and stops Claude Remote through launchd (gcc-claude-rc). This pm2 app is separate and is not touched from here.")
+                                 tip: "The row above starts Claude Remote through launchd (gcc-claude-rc). While this pm2 copy runs, the row reads on, and turning it off stops this copy and its sessions.")
             info.key = "claude-rc-pm2"
             info.showsBadge = false
             info.noteLines = 0

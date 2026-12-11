@@ -1,6 +1,6 @@
 ---
 reader: the owner, then the agent that builds the next round
-status: ruled 12 Dec (the owner's batch is complete); building
+status: paused 12 Dec at the owner's cut, after step 4 (see "Where round 2 stopped")
 ---
 
 # Owner feedback, 12 Dec: the Signal box look is only skin deep
@@ -71,6 +71,55 @@ would have drawn the same complaint.
 - The Claude Remote row is another session's uncommitted edit in `App.swift`.
   It is live in the installed app. The Services rework absorbs it and commits
   it, naming where it came from.
+
+## Where round 2 stopped
+
+The owner cut the session on 12 Dec to resume after the weekly reset. The build
+spec is `.claude/output/20261212-sb-round2/SPEC.md`, with slices R2-1 to R2-5.
+
+| Step | State |
+|---|---|
+| 1 Codex lanes and Astra limits | Done: gcc and Switchboard, pushed |
+| 2 Spec | Done |
+| R2-1 Folding sections, summary line, focal strip, press style | Done, pushed |
+| R2-2 Services and Schedules | Done, pushed. Claude Remote starts through launchd; a pm2 copy counts as on |
+| Astra review of round 2 so far | See `.claude/output/20261212-sb-round2/astra-review.md` |
+| R2-3 Agents, Claude MCP, Hooks, Library shapes | Not started |
+| R2-4 Queue, Ledger, Machine, Remote, Lights, Timers, Saved, Approvals shapes | Not started |
+| R2-5 Notes, last raw colours, docs | Not started |
+| Real-screen pass and CPU remeasure | Not started |
+
+Interim state the owner will see: every tab other than Usage, Controls,
+Services, Schedules and the hover card has the new rows and folding sections
+but no focal strip or summary line yet. Agents' Gates and Git and PRs both start
+folded until R2-3 merges them.
+
+The astra review (`.claude/output/20261212-sb-round2/astra-review.md`, 19
+findings) was partly acted on before the cut. Fixed:
+
+- Peer apps sent the mesh token to the relay address, which is this Mac, so
+  "On RPI" listed the Mac's own apps. The token now goes only to the peer's own
+  tailnet address; the Pi's 7 real apps show.
+- The Schedules header could name a run time already past as "next".
+- A run recorded as unknown or missed showed as "ok".
+- The pm2 Claude Remote line said the row never touches it; it now says Off stops it.
+
+Open, for the next session (all in that file):
+
+- high: starting Claude Remote through launchd may reuse the previous lease and
+  working directory (`App.swift` near the Claude Remote row).
+- high: hiding Services skips `jobs.py`, so a persisted Claude Remote timer can
+  expire without restoring the switch.
+- medium: merged owners can drop Decision Pages' only mouse Stop; a listening
+  port can override a failed hub health check; tier-2 launchd servers listed
+  twice; hiding Dev servers hides One-offs; the hide-key migration drops keys the
+  phone Queue export still reads; disabled registry and launchd jobs get a next
+  run; only the first time of a multi-time launchd schedule is read; a registry
+  one-shot loses its next run; hiding Failing makes the summary say none failing;
+  an unreadable registry reads as empty.
+- low: gcc-cron failure opens Schedules; ⌥-click counts vanished sections.
+
+Reviews go to Codex sol or astra (`review-lane.py`), not Claude seats (owner, 12 Dec).
 
 ## Build order
 
