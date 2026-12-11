@@ -42,6 +42,7 @@ import socketserver
 import urllib.parse
 import zlib
 import mimetypes
+import secrets
 from html import escape as html_escape
 
 # transcript.py lives next to this file — import it so /data can parse a session
@@ -666,6 +667,8 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
         if path == "/f":
             return self._serve_local_file((qs.get("p") or [""])[0], (qs.get("rel") or [""])[0],
                                           head=bool((qs.get("head") or [""])[0]))
+        if path == "/md":
+            return self._serve_markdown((qs.get("p") or [""])[0])
         if path == "/search":
             return self._serve_search((qs.get("sid") or [""])[0], qs)
         m = SID_RE.match(path)
@@ -753,6 +756,78 @@ class HubHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body.encode("utf-8") if isinstance(body, str) else body)
+
+    def _serve_markdown(self, raw):
+        """A markdown file on this Mac, rendered as a page with its absolute path on top.
+
+        Same limits as /f: loopback clients only, sandboxed. The sandbox allows
+        scripts but no same-origin access, so the page can run the vendored
+        renderer and nothing else; raw HTML inside the file is shown as text.
+        """
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            return self._send(403, "Files open only on this Mac.", "text/plain; charset=utf-8")
+        p = os.path.realpath(os.path.expanduser(raw)) if raw else ""
+        if not p or not os.path.isfile(p):
+            return self._send(404, f"No such file: {raw}", "text/plain; charset=utf-8")
+        try:
+            text = _read_file(p)[:2 * 1024 * 1024].decode("utf-8", "replace")
+        except OSError as e:
+            return self._send(403, str(e), "text/plain; charset=utf-8")
+        nonce = secrets.token_urlsafe(12)
+        src = json.dumps(text).replace("</", "<\\/")
+        title = html_escape(p)
+        raw_link = "/f?p=" + urllib.parse.quote(p)
+        body = f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html_escape(os.path.basename(p))}</title>
+<link rel="stylesheet" href="/vendor/hub-shared.css?v=3">
+<link rel="stylesheet" href="/vendor/hljs-github.min.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/vendor/hljs-github-dark.min.css" media="(prefers-color-scheme: dark)">
+<style>
+:root{{--md-bg:#fff;--md-fg:#1f2328;--md-dim:#59636e;--md-line:#d1d9e0;--md-code:#f6f8fa;--md-link:#0969da}}
+@media (prefers-color-scheme: dark){{:root{{--md-bg:#0d1117;--md-fg:#e6edf3;--md-dim:#9198a1;--md-line:#3d444d;--md-code:#161b22;--md-link:#4493f8}}}}
+body{{margin:0;background:var(--md-bg);color:var(--md-fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
+header{{position:sticky;top:0;background:var(--md-bg);border-bottom:1px solid var(--md-line);padding:10px 24px;
+  font:12px ui-monospace,Menlo,monospace;color:var(--md-dim);display:flex;gap:16px;align-items:center}}
+header .path{{flex:1;overflow-wrap:anywhere;user-select:all;color:var(--md-fg)}}
+header a{{color:var(--md-link)}}
+main{{max-width:880px;margin:0 auto;padding:24px 24px 64px}}
+main a{{color:var(--md-link)}} main pre,main code{{background:var(--md-code);border-radius:6px}}
+main pre{{padding:12px;overflow:auto}} main code{{padding:.1em .3em;font-size:.9em}} main pre code,main pre code.hljs{{padding:0;background:transparent}}
+main table{{border-collapse:collapse}} main td,main th{{border:1px solid var(--md-line);padding:4px 10px}}
+main blockquote{{margin:0;padding:0 1em;color:var(--md-dim);border-left:3px solid var(--md-line)}}
+main hr{{border:0;border-top:1px solid var(--md-line)}}
+@media (max-width:600px){{main{{padding:16px}} header{{padding:8px 16px}}}}
+</style></head><body>
+<header><span class="path">{title}</span><a href="{raw_link}">raw</a></header>
+<main id="out"></main>
+<script type="application/json" id="src">{src}</script>
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/highlight.min.js"></script>
+<script nonce="{nonce}">
+const esc = s => String(s).replace(/[&<>"]/g, c => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}}[c]));
+marked.use({{renderer: {{html(t) {{ return esc(typeof t === "string" ? t : t.text); }}}}}});
+const out = document.getElementById("out");
+out.innerHTML = marked.parse(JSON.parse(document.getElementById("src").textContent));
+out.querySelectorAll("pre code").forEach(el => {{ try {{ hljs.highlightElement(el); }} catch (e) {{}} }});
+const base = {json.dumps(os.path.dirname(p))};
+out.querySelectorAll("a[href]").forEach(a => {{
+  const h = a.getAttribute("href");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(h) || h.startsWith("#")) return;
+  const abs = h.startsWith("/") || h.startsWith("~") ? h : base + "/" + h;
+  a.href = (/\\.(md|markdown)$/i.test(abs.split("#")[0]) ? "/md?p=" : "/f?p=") + encodeURIComponent(abs.split("#")[0]);
+}});
+</script></body></html>"""
+        csp = (f"sandbox allow-scripts allow-popups; default-src 'none'; script-src 'self' 'nonce-{nonce}'; "
+               "style-src 'self' 'unsafe-inline'; img-src 'self' data:")
+        data = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Security-Policy", csp)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def _serve_vendor(self, name):
         """The page's markdown and highlighting libraries, served from lib/vendor

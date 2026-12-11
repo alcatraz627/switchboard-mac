@@ -286,6 +286,40 @@ PY
 )
 if [[ "$HUB_FN" == "OK" ]]; then t_pass "hub serves /healthz (in-process)"; else t_fail "hub /healthz failed"; fi
 
+# /md renders a markdown file: sandboxed with scripts but no same-origin, the
+# source embedded so a </script> in the file cannot end the block, raw HTML escaped
+# by the page, 404 for a missing file.
+MD_FN=$(python3 - <<'PY' 2>/dev/null
+import importlib.util, threading, time, urllib.request, urllib.error, urllib.parse, http.server, os, tempfile
+lib = os.path.join(os.getcwd(), 'lib')
+spec = importlib.util.spec_from_file_location('hub_server', os.path.join(lib, 'hub-server.py'))
+hub = importlib.util.module_from_spec(spec); spec.loader.exec_module(hub)
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), hub.HubHandler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+time.sleep(0.2)
+port = srv.server_address[1]
+d = tempfile.mkdtemp()
+f = os.path.join(d, 'a.md')
+open(f, 'w').write('# Title\n\n</script><script>bad()</script>\n')
+ok = True
+with urllib.request.urlopen(f'http://127.0.0.1:{port}/md?p=' + urllib.parse.quote(f), timeout=10) as r:
+    body = r.read().decode()
+    csp = r.headers.get('Content-Security-Policy', '')
+    ok &= 'sandbox allow-scripts' in csp and 'allow-same-origin' not in csp and "'nonce-" in csp
+    ok &= '<\\/script><script>bad()<\\/script>' in body and '/vendor/marked.min.js' in body
+    ok &= os.path.realpath(f) in body
+try:
+    urllib.request.urlopen(f'http://127.0.0.1:{port}/md?p=' + urllib.parse.quote(f + '.nope'), timeout=10)
+    ok = False
+except urllib.error.HTTPError as e:
+    ok &= e.code == 404
+srv.shutdown()
+print('OK' if ok else 'FAIL')
+PY
+)
+if [[ "$MD_FN" == "OK" ]]; then t_pass "/md renders markdown sandboxed, escaped, 404 when missing"; else t_fail "/md route check failed"; fi
+t_grep "/md opens only for this Mac" lib/hub-server.py 'def _serve_markdown'
+
 # Palette + Settings infrastructure — single source of truth for menu colors
 # plus the Settings tab UI built on it.
 t_section "palette + settings"
