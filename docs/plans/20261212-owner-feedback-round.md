@@ -1,0 +1,121 @@
+---
+reader: the owner, then the agent that builds the next round
+status: open; the owner said more items are coming, so the list is not ruled yet
+---
+
+# Owner feedback, 12 Dec: the Signal box look is only skin deep
+
+<!-- sessions: sb-audit-4e@2026-12-12 -->
+
+## Why the redesign missed these
+
+The "surface level" look was built in by the plan, not missed in the build.
+
+1. The plan's answer 1a gave a design round to five surfaces: the hover card,
+   the panel header and navigation, Usage, Controls and Notes.
+2. Every other tab got "the shared fixes and the chosen look".
+3. The spec (section 4.6) did that by swapping three shared row views for the
+   Kit.
+4. So Agents, Runtime, Queue, Ledger and the rest changed paint, not shape. They
+   keep the same flat lists, the same order and the same weight on every row.
+
+Notes is a separate case. Its slice (7) is not built yet, so the Notes frame is
+still the old Notes. Its slice as specced only restyles strips and rows, so it
+would have drawn the same complaint.
+
+## The model that produced it, and the one that replaces it
+
+| Old assumption | What it produced | Replacement |
+|---|---|---|
+| A look is tokens and row parts; apply them and a tab is "on the look" | Agents is 60 equal rows in new colours | A look is composition. Every tab answers, in order: what is the one thing to see first, what state is it in, then the rows grouped by meaning |
+| Only mocked surfaces get composition | 12 tabs never got a focal point or a summary | Every tab gets a composition pass, mocked or not. A tab with no mock still names its focal element and its summary line in the spec |
+| Sections are fixed headers | Long tabs (Agents' 13 Git and PR gates) cannot be put away | Every section folds, and the fold is remembered per tab and section |
+| A switch's dependent rows are wired per screen | Weekly window read Off while its three thresholds stayed | One fold part (`KitFold`) for every switch with dependent rows; built this turn |
+| Each data source gets its own group | Runtime and Home list overlapping services with different names; scheduled jobs show on Runtime and on Queue | One record shape for anything that runs, from every source, then group by what the owner does with it |
+
+## The items
+
+### Yours (must)
+
+1. **Weekly window does not fold.** Fixed in code this turn, not yet seen in a
+   frame (the build collided with the slice 6 agent's edits).
+   - `Sources/KitFold.swift` is the one fold part.
+   - Usage's four switch groups (weekly, 5h, Fable, Codex) all use it.
+   - Posts on a bar now hide with their rows.
+   - Guide: `docs/dev/design-kit.md`, "Folds".
+2. **Codex: Astra limits like Fable, and two reviewer lanes.** See "Codex lanes"
+   below.
+3. **Agents is barren.** Needs the composition pass: focal summary, sections
+   that fold, rare sections folded by default.
+4. **Sections fold and stay folded.** Every `KitSection` gets a fold control,
+   remembered per `tab::section`. Distinct from Settings' "hide this section",
+   which removes it.
+5. **Notes has no new look.** Slice 7, which should be widened from restyle to
+   composition before it is built.
+6. **Runtime and Home disagree.** One superset of what runs, then a regroup,
+   possibly two tabs. See "What runs" below.
+7. **The look is surface level everywhere.** The replacement model above,
+   applied tab by tab.
+
+### Candidates (rule on these)
+
+- Queue's Scheduled and Cron duties, and Runtime's Schedules, show the same
+  jobs from two places. Fold them into one place under item 6.
+- The fold memory should also cover the hover card's sections.
+
+## Codex lanes
+
+What exists today, in `~/.claude/scripts/review-lane/review-lane.py`:
+
+- Two tiers: `normal` runs Codex `gpt-6.2-sol`, `smart` runs `gpt-6.2-astra`.
+- Neither tier sets an effort.
+
+What Codex offers now (`codex debug models`):
+
+- sol and astra at 6.2; luna only at 6 (`gpt-6-luna`).
+- Every model takes low, medium, high, xhigh and max. Sol and astra also take ultra.
+
+Your ask, reconciled onto that:
+
+| Lane | Icon | Picks | Effort |
+|---|---|---|---|
+| Quick (was `normal`) | one icon, used everywhere a quick review shows | luna, sol, astra | luna and sol always high; astra low, medium or high |
+| Premium (was `smart`) | its own icon | sol, astra | sol high, xhigh or max; astra medium, high, xhigh or max |
+
+Astra limits like Fable: a warn and a strong-warn threshold on Codex's week,
+shown under the Codex card the way Fable's sit under Heavy models.
+
+Where it lands:
+
+1. Two new policy keys per lane (model and effort) in the gcc registry.
+2. `review-lane.py` reads them instead of its hard-coded tiers.
+3. The Codex card on Usage shows both lanes with their icons.
+
+The registry and the review lane are gcc code. The stored values stay yours to set.
+
+Open: luna exists only as `gpt-6-luna`, a generation behind sol and astra.
+
+## What runs
+
+Today four places list running things, each from its own source:
+
+| Where | Lists | From |
+|---|---|---|
+| Runtime: Services | Decision pages, Session hub, ipc broker, Claude Remote, Warden | fixed rows in `App.swift` |
+| Runtime: Databases, Dev servers, Local models | brew services, pm2 and the port ledger, one-offs, Ollama | `dbservices.py`, `devservers.py`, `models.py` |
+| Runtime: Schedules, and Queue: Scheduled, Cron duties | LaunchAgents, gcc scheduler jobs, session cron duties | `jobs.py`, `CatalogReaders.swift` |
+| Home (csync, :5000) | app pages on each device, the Pi's services | `~/.config/csync/apps/*.json` |
+
+One record for all of them carries:
+
+- name, and what kind it is (page, daemon, database, dev server, one-off, model);
+- how long it lives (always on, on demand, temporary);
+- which device, its address and its state;
+- which registry owns it.
+
+A likely split into two tabs:
+
+- **Services:** what is running or can run, on every device, grouped by kind.
+- **Schedules:** what runs on a clock.
+
+Queue keeps only work waiting on someone.

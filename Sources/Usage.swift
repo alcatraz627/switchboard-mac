@@ -284,15 +284,12 @@ struct UsageTabView: View {
                     KitCard {
                         VStack(spacing: 0) {
                             policyRow("model.fable", divider: false)
-                            if isOn("model.fable") {
-                                VStack(spacing: 0) {
-                                    policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
-                                    policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
-                                }
-                                .transition(Motion.arrive)
+                            KitFold(isOn("model.fable")) {
+                                policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
+                                policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
                             }
                         }
-                        .animation(Motion.slow, value: isOn("model.fable"))
+                        .foldMotion([isOn("model.fable")])
                     }
                 }
             }
@@ -333,26 +330,25 @@ struct UsageTabView: View {
                 windowBlock(w, size: w.id == "seven_day" ? .regular : .small)
             }
             policyRow("ops.usage_watch_7d", divider: !others.isEmpty)
-            KitRule()
-            ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
-            KitRule()
-            ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
-            policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+            KitFold(isOn("ops.usage_watch_7d")) {
+                KitRule()
+                ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
+                KitRule()
+                ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
+                policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+            }
             ForEach(fiveHour) { w in
                 KitRule()
                 windowBlock(w, size: .small)
             }
             policyRow("ops.usage_watch_5h")
-            if isOn("ops.usage_watch_5h") {
-                VStack(spacing: 0) {
-                    policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
-                    policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
-                    policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
-                }
-                .transition(Motion.arrive)
+            KitFold(isOn("ops.usage_watch_5h")) {
+                policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
+                policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
+                policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
             }
         }
-        .animation(Motion.slow, value: isOn("ops.usage_watch_5h"))
+        .foldMotion([isOn("ops.usage_watch_7d"), isOn("ops.usage_watch_5h")])
     }
 
     // ── Codex ──
@@ -364,13 +360,13 @@ struct UsageTabView: View {
                 windowBlock(w, size: .small, credits: true)
             }
             policyRow("model.codex", divider: !usage.codex.isEmpty)
-            KitRule()
-            ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
-            if isOn("model.codex") {
-                policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true).transition(Motion.arrive)
+            KitFold(isOn("model.codex")) {
+                KitRule()
+                ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
+                policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
             }
         }
-        .animation(Motion.slow, value: isOn("model.codex"))
+        .foldMotion([isOn("model.codex")])
     }
 
     // ── Bars ──
@@ -386,26 +382,28 @@ struct UsageTabView: View {
 
     /// Where a window turns amber and red, and the posts that stand on its bar. Each window uses its own
     /// numbers: the 5h bar answers to the 5h sliders, never to the weekly ones.
-    private func thresholds(for w: UsageWindow) -> (warn: Int, danger: Int, posts: [KitPost]) {
+    func thresholds(for w: UsageWindow) -> (warn: Int, danger: Int, posts: [KitPost]) {
         if w.id.hasPrefix("codex") || w.id.contains(".") {
             let warn = usage.codexWarnPct
             let gate = codexGate
             var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn")]
             if w.id.hasPrefix("codex") { posts.append(KitPost(pct: gate, aspect: .stop, hold: true, name: "Seat stand-down")) }
-            return (warn, gate, posts)
+            // posts stand only while their rows are shown; the bar keeps its colour either way
+            return (warn, gate, isOn("model.codex") ? posts : [])
         }
         if w.id == "five_hour" {
             let warn = policyNumber("ops.usage5h_amber_pct") ?? 80
             let danger = policyNumber("ops.usage5h_red_pct") ?? 90
             let brake = policyNumber("ops.usage5h_brake_pct") ?? 96
-            return (warn, danger, [KitPost(pct: warn, aspect: .caution, name: "Warn"),
-                                   KitPost(pct: danger, aspect: .stop, name: "Danger"),
-                                   KitPost(pct: brake, aspect: .stop, hold: true, name: "Stand down")])
+            let posts = [KitPost(pct: warn, aspect: .caution, name: "Warn"),
+                         KitPost(pct: danger, aspect: .stop, name: "Danger"),
+                         KitPost(pct: brake, aspect: .stop, hold: true, name: "Stand down")]
+            return (warn, danger, isOn("ops.usage_watch_5h") ? posts : [])
         }
         let warn = usage.warnPct, danger = usage.dangerPct
         var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn"), KitPost(pct: danger, aspect: .stop, name: "Danger")]
         if w.id == "seven_day" { posts.append(KitPost(pct: standDown, aspect: .stop, hold: true, name: "Stand down")) }
-        return (warn, danger, posts)
+        return (warn, danger, isOn("ops.usage_watch_7d") ? posts : [])
     }
 
     // ── Policy rows ──

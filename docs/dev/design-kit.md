@@ -116,6 +116,37 @@ Use these instead of building another one; a fix to one lands everywhere.
 | `ReorderStack` | `Reorder.swift` | A list the owner can drag into order; it hands you the grip view and calls `commit` when the drag ends |
 | `Catalog.sections` | `Catalog.swift` | A read-only list with search, details, copyable paths and "Show all" (see [adding a tab](adding-a-tab.md)) |
 | `RowFailure`, `PendingMark`, `ReadingStatus` | `States.swift` | The pending and failure rules above |
+| `KitFold`, `.foldMotion` | `KitFold.swift` | Rows that only mean something while a switch is on (see Folds below) |
+
+### Folds
+
+When a switch governs other rows, those rows fold away while it is off. A
+weekly watch owns its warn, danger and stand-down rows; a model switch owns
+its thresholds. Three rules:
+
+1. Every governed row goes inside the fold, and nothing else does. A governed
+   row left outside it is the bug this part exists to stop: the switch reads
+   Off while its thresholds stay on screen.
+2. Anything drawn elsewhere that belongs to those rows hides with them. On
+   Usage, a bar's posts stand only while their threshold rows are shown, but
+   the bar keeps its colour.
+3. The card that holds the fold carries `.foldMotion` over every fold state in
+   it, so the rows under a fold slide instead of jumping.
+
+```swift
+policyRow("ops.usage_watch_5h")
+KitFold(isOn("ops.usage_watch_5h")) {
+    policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
+    policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
+}
+// on the card around it
+.foldMotion([isOn("ops.usage_watch_7d"), isOn("ops.usage_watch_5h")])
+```
+
+The fold's values are kept while it is closed, so turning the switch back on
+brings back the same numbers. Check a fold with a frame of each state: the
+switch on, the switch off (`--act usage --key <switch> --value off` against a
+scratch policy folder).
 
 The hover card is a borderless glass card under the menu bar icon.
 `Hover.swift` holds the glass and the pointer watch: the card opens after the
