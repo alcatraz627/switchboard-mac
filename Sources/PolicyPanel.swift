@@ -118,6 +118,8 @@ enum SwitchboardConcerns {
         // Settings lists every other tab, so it is built from the rest. Approvals
         // cannot be hidden: it is how a waiting push reaches you.
         let listed = tabs.filter { $0.id != "approvals" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
+        SettingsWindow.shared.store = policy
+        SettingsWindow.shared.tabs = listed
         let settings = SwitchboardConcern(id: "settings", title: "Settings", subtitle: "Panel setup", icon: Icons.tab["settings"]!,
                                           footer: "Hidden tabs and sections are not read, so they cost nothing.", footerIcon: "eye.slash",
                                           content: AnyView(SettingsTabView(store: policy, tabs: listed)),
@@ -240,6 +242,8 @@ struct PolicyPanel: View {
         // The Skills tab became Library > Skills.
         let id = (forcedTab ?? storedTab) == "skills" ? "library" : (forcedTab ?? storedTab)
         let tabs = shown
+        // Settings opens its own window; only a snapshot still draws it in the panel
+        if id == "settings" && forcedTab == nil { return tabs.first { $0.id != "approvals" && $0.id != "settings" } ?? concerns[0] }
         return tabs.first { $0.id == id } ?? tabs.first { $0.id != "approvals" } ?? concerns[0]
     }
 
@@ -353,6 +357,7 @@ struct PolicyPanel: View {
     }
 
     private func open(_ c: SwitchboardConcern) {
+        if c.id == "settings" { SettingsWindow.shared.show(); return }
         storedTab = c.id
         Visibility.rememberTab(c.id)
         c.refresh()
@@ -531,7 +536,8 @@ struct AgentsTabView: View {
                     .padding(.horizontal, 4)
             }
             if store.scopeIsProject, case .project(let root) = store.scope {
-                Text("Overrides for \(abbreviateHome(root)). A row with no override follows the Everywhere value.")
+                Text("Overrides for \((root as NSString).lastPathComponent)")
+                    .help("A row with no override follows Everywhere")
                     .font(PT.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
@@ -1920,6 +1926,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     }
 
     private func switchTab(_ tab: String) {
+        if tab == "settings" { SettingsWindow.shared.show(); return }
         guard tab != currentTab else { return }
         AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
         Visibility.rememberTab(tab)
@@ -2076,6 +2083,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // Open at once on what is already loaded, then refresh underneath. The
         // values rarely change between opens, and waiting for pol.sh first is
         // what made the click feel slow.
+        if chosen == "settings" { peek?.hide(); SettingsWindow.shared.show(); return }
         guard let b = item.button, !popover.isShown else { return }
         peek?.hide()
         // A tab asked for by name (a quick page's Open button) wins; otherwise
@@ -2268,7 +2276,12 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
     // "scopes" renders the scope picker's list on its own; a popover cannot be
     // drawn offscreen, so this is how its rows get checked.
-    let root: AnyView = tab == "scopes"
+    // "settings-window" draws the Settings window on the page --settings-section names
+    if tab == "settings-window" { SettingsWindowView.pageOverride = SettingsTabView.sectionOverride ?? "general" }
+    let listed = concerns.filter { $0.id != "approvals" && $0.id != "settings" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
+    let root: AnyView = tab == "settings-window"
+        ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: 640))
+        : tab == "scopes"
         ? AnyView(VStack(alignment: .leading, spacing: 0) {
               ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {} }
           }.padding(6).frame(width: sw(300)))

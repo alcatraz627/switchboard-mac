@@ -459,12 +459,14 @@ let lockDir = FileManager.default.homeDirectoryForCurrentUser
 try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
 let instanceLock = open(lockDir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR, 0o600)
 if instanceLock >= 0, flock(instanceLock, LOCK_EX | LOCK_NB) != 0 {
-    DistributedNotificationCenter.default().postNotificationName(showRequest, object: nil, deliverImmediately: true)
-    print("Switchboard is already running; asked it to open its panel.")
+    // --open-settings asks for the Settings window instead of the panel
+    let wantsSettings = args.contains("--open-settings")
+    DistributedNotificationCenter.default().postNotificationName(showRequest, object: wantsSettings ? "settings" : nil, deliverImmediately: true)
+    print("Switchboard is already running; asked it to open its \(wantsSettings ? "Settings window" : "panel").")
     exit(0)
 }
-DistributedNotificationCenter.default().addObserver(forName: showRequest, object: nil, queue: .main) { _ in
-    PolicyStatusController.current?.show()
+DistributedNotificationCenter.default().addObserver(forName: showRequest, object: nil, queue: .main) { n in
+    if (n.object as? String) == "settings" { SettingsWindow.shared.show() } else { PolicyStatusController.current?.show() }
 }
 
 app.delegate = delegate

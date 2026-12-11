@@ -413,11 +413,11 @@ enum HoverItem: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .approvals: return "how many pushes and asks wait, and the oldest"
-        case .problems: return "sources that failed to read, failing jobs, hooks with no event"
-        case .timers: return "up to two running timers, timed flips such as Keep Awake, and the next note reminder"
-        case .services: return "kanban, the session hub or the ipc broker when down"
-        case .iconDot: return "a dot on the menu bar icon: yellow while something waits on you, red while something is broken"
+        case .approvals: return "Pushes and asks waiting"
+        case .problems: return "Failed reads and jobs"
+        case .timers: return "Timers, timed flips, next reminder"
+        case .services: return "Services that are down"
+        case .iconDot: return "Yellow: waiting · red: broken"
         }
     }
 

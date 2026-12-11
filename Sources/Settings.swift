@@ -12,6 +12,8 @@ struct SettingsTabView: View {
     @ObservedObject var store: PolicyStore
     /// Tab ids and names in bar order, Settings itself left out.
     let tabs: [(id: String, title: String, icon: String)]
+    /// The page the Settings window shows; nil in the panel, which keeps its own sub-tab strip.
+    var page: String? = nil
 
     private var query: String { (store.queries["settings"] ?? "").trimmingCharacters(in: .whitespaces).lowercased() }
     private func matches(_ s: String) -> Bool { query.isEmpty || s.lowercased().contains(query) }
@@ -26,14 +28,14 @@ struct SettingsTabView: View {
 
     /// The Settings page's own sub-tabs; a search looks across all of them.
     static let sections: [(id: String, title: String, icon: String)] = [
-        ("general", "General", "gearshape"), ("tabs", "Tabs", "square.grid.2x2"),
+        ("general", "General", "gearshape"), ("keyboard", "Keyboard", "keyboard"), ("tabs", "Tabs", "square.grid.2x2"),
         ("hover", "Hover card", "rectangle.on.rectangle"), ("desk", "Desk", "note.text"),
     ]
     @AppStorage("switchboard.settings.section", store: AppDefaults.store) private var savedSection = "general"
     /// Set by a snapshot, so a picture never changes the owner's last sub-tab.
     static var sectionOverride: String?
     private var section: String {
-        get { Self.sectionOverride ?? savedSection }
+        get { page ?? Self.sectionOverride ?? savedSection }
         nonmutating set { Self.sectionOverride = nil; savedSection = newValue }
     }
     /// Whether a group on sub-tab `id` shows: always while searching, else only on its own sub-tab.
@@ -58,14 +60,15 @@ struct SettingsTabView: View {
         let dotSettings = matches("colour") || matches("color") || matches("dot")
         let timerSettings = matches("timer") || matches("sound") || matches("ring") || matches("notes")
         VStack(alignment: .leading, spacing: PT.gap) {
-            if query.isEmpty { sectionBar }
+            if query.isEmpty && page == nil { sectionBar }
             if sizes && on("general") {
                 group("Size", note: "How big the panel, the hover card and the menu bar icon are drawn.",
                       rows: [sizeRow])
             }
-            if keys && on("general") {
+            if keys && on("keyboard") {
                 VStack(alignment: .leading, spacing: 5) {
-                    GroupHeader(name: "Keyboard")
+                    // the window's Keyboard page already carries the title
+                    if page != "keyboard" { GroupHeader(name: "Keyboard") }
                     note("Hold ⌘ anywhere in the panel to see the keys that work there.")
                     Card { keyTable }
                     Card { SystemRowView(row: commandWatchRow, store: store) }
@@ -76,13 +79,13 @@ struct SettingsTabView: View {
             }
             if prompts && on("general") {
                 group("Claude's permission prompts",
-                      note: "When on, a prompt Claude Code would ask in the terminal waits under Claude asks in Approvals for \(PermissionRoute.wait) seconds first.",
+                      note: "When on, a prompt waits \(PermissionRoute.wait) s in Approvals before the terminal.",
                       rows: [promptsRow])
             }
             if !orderedTabs.isEmpty && on("tabs") {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        GroupHeader(name: "Tabs")
+                        if page != "tabs" { GroupHeader(name: "Tabs") }
                         Spacer()
                         if query.isEmpty && store.tabOrder != Visibility.defaultTabOrder {
                             Button("Default order") { store.tabOrder = Visibility.defaultTabOrder }
@@ -154,7 +157,7 @@ struct SettingsTabView: View {
                       rows: hover.map(hoverRow))
             }
             if (folder || timerSettings || dotSettings) && on("desk") {
-                group("Notes", note: "One markdown file per note, every save kept; GitHub carries the folder to the phone.", rows: [notesFolderRow, notesRemoteRow, notesCaptureRow])
+                group("Notes", note: "One markdown file per note. GitHub carries them to the phone.", rows: [notesFolderRow, notesRemoteRow, notesCaptureRow])
                 NoteDotsEditor(store: store)
                 TagColorsEditor()
                 VStack(alignment: .leading, spacing: 5) {
@@ -253,7 +256,7 @@ struct SettingsTabView: View {
     private var ringLengthRow: SystemRow {
         let choices = TimerStore.ringChoices
         var r = SystemRow(label: "Ring for", state: .ok, note: "",
-                          tip: "How long a timer rings before it stops on its own; Until stopped ends after an hour")
+                          tip: "How long a timer rings. Until stopped ends after 1 hour")
         r.icon = "bell.and.waves.left.and.right"
         r.key = "settings-timer-ring"
         r.showsBadge = false
@@ -277,7 +280,7 @@ struct SettingsTabView: View {
 
     private var loginRow: SystemRow {
         var r = SystemRow(label: "Start at login", state: loginOn ? .on(menuGreen) : .off,
-                          note: "", tip: "Switches the install's login item on or off; nothing is deleted",
+                          note: "", tip: "The login item, on or off",
                           action: {
                               _ = Services.run("/bin/launchctl", [loginOn ? "disable" : "enable", Self.agentTarget], timeout: 4)
                               loginOn = SettingsTabView.loginEnabled()
@@ -307,7 +310,7 @@ struct SettingsTabView: View {
     private var switcherRow: SystemRow {
         var r = SystemRow(label: "Show in Dock and app switcher", state: inSwitcher ? .on(menuGreen) : .off,
                           note: inSwitcher ? "while a Switchboard window is open" : "stays in the menu bar only",
-                          tip: "macOS shows the Dock icon and the app switcher entry together",
+                          tip: "Dock icon and app switcher go together",
                           action: {
                               inSwitcher.toggle()
                               DockPresence.showsInSwitcher = inSwitcher
@@ -361,7 +364,7 @@ struct SettingsTabView: View {
     private var commandWatchRow: SystemRow {
         var r = SystemRow(label: "⌘⌘ while another app is in front", state: watchAllowed ? .on(menuGreen) : .off,
                           note: watchAllowed ? "allowed" : "needs permission: click, then turn Switchboard on in Accessibility",
-                          tip: "macOS only lets an app hear ⌘ on its own, from anywhere, with this permission. ⌥Space works without it.",
+                          tip: "Needed for ⌘⌘ from any app. ⌥Space works without it",
                           action: {
                               HotKeys.askForCommandWatch()
                               DispatchQueue.main.asyncAfter(deadline: .now() + 2) { watchAllowed = HotKeys.commandWatchAllowed }
@@ -377,7 +380,7 @@ struct SettingsTabView: View {
     private var promptsRow: SystemRow {
         var r = SystemRow(label: "Answer them in Switchboard", state: promptsOn ? .on(menuGreen) : .off,
                           note: promptsError.map { "couldn't switch: \($0)" } ?? (promptsOn ? "prompts wait here first" : "the terminal asks, as usual"),
-                          tip: "Holds each Claude Code permission prompt for up to \(PermissionRoute.wait) s so you can answer it from Approvals.",
+                          tip: "Prompts wait \(PermissionRoute.wait) s in Approvals",
                           action: {
                               promptsError = PermissionRoute.set(!promptsOn)
                               promptsOn = PermissionRoute.isOn
@@ -502,7 +505,7 @@ struct SettingsTabView: View {
                           state: sync.problem == nil && !remote.isEmpty ? .ok : .off,
                           note: remote.isEmpty ? (sync.problem ?? "every save is still kept as a version here") : (sync.problem ?? when)
                               + (sync.conflicts > 0 ? " · \(sync.conflicts) note\(sync.conflicts == 1 ? "" : "s") with both sides" : ""),
-                          tip: "The GitHub repository for the notes, https://github.com/user/repo.git. Saves commit here; other devices' edits come in about once a minute.")
+                          tip: "The notes repository. Syncs about once a minute")
         r.key = "settings-notes-remote"
         r.showsBadge = false
         r.labelIsName = true
@@ -527,7 +530,7 @@ struct SettingsTabView: View {
         let held = HotKeys.shared.failed.filter { $0 == "⌥⇧N" || $0 == "⌥⇧L" }
         var r = SystemRow(label: "⌥⇧N new note, ⌥⇧L last note", state: captureOn && held.isEmpty ? .on(menuGreen) : .off,
                           note: HotKeys.captureNote(on: captureOn, failed: HotKeys.shared.failed),
-                          tip: "⌥⇧N opens a new note with the cursor in it, ⌥⇧L opens the note you edited last, from any app. Esc returns you to the app you were in.",
+                          tip: "⌥⇧N new note · ⌥⇧L last note · Esc goes back",
                           action: {
                               AppDefaults.store.set(!captureOn, forKey: HotKeys.captureKey)
                               captureOn = HotKeys.captureOn
