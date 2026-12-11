@@ -182,11 +182,13 @@ extension NSColor {
 // Computed vars so each access reads the current PaletteStore value. User
 // changes via the Settings tab propagate to the next render with zero plumbing.
 
-var menuGreen:     NSColor { PaletteStore.shared.color(for: .successHigh)    }
-var menuYellow:    NSColor { PaletteStore.shared.color(for: .warnMid)        }
+// The three signal colours (clear, caution, stop) come from the look, so a state reads the
+// same wherever it is drawn and follows dark and light.
+var menuGreen:     NSColor { Look.signal.aspect.clear.ns   }
+var menuYellow:    NSColor { Look.signal.aspect.caution.ns }
 var menuCyan:      NSColor { PaletteStore.shared.color(for: .accentSubagent) } // legacy alias
 var menuTeal:      NSColor { PaletteStore.shared.color(for: .accentBranch)   }
-var menuRed:       NSColor { PaletteStore.shared.color(for: .warnHigh)       }
+var menuRed:       NSColor { Look.signal.aspect.stop.ns    }
 var costColor:     NSColor { PaletteStore.shared.color(for: .metricCost)     }
 var tokensColor:   NSColor { PaletteStore.shared.color(for: .metricTokens)   }
 var memColor:      NSColor { PaletteStore.shared.color(for: .metricMemory)   }

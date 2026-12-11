@@ -6,6 +6,14 @@ import SwiftUI
 // every state, one plate for a section, one card. Colours come from `Look` and
 // nothing else, so a later look changes the values and these views stay as they are.
 
+// ── Two type roles the look adds ─────────────────────────────────────────────
+extension PT {
+    /// A section's plate: condensed capitals, a little tracking.
+    static var plate: Font { .sb(12, weight: .semibold).width(.condensed) }
+    /// A figure that should read at a glance: condensed, bold, digits that do not jitter.
+    static func figure(_ size: CGFloat) -> Font { .sb(size, weight: .bold).width(.condensed).monospacedDigit() }
+}
+
 private struct LineSpaceKey: EnvironmentKey { static let defaultValue = "" }
 extension EnvironmentValues {
     /// The space whose line colour tints this part of the panel: a switch's on colour, a section's icon.
@@ -180,8 +188,10 @@ struct KitState {
     var aspect: Aspect?
     var dim = false
     var figure = false
-    init(_ text: String, aspect: Aspect? = nil, dim: Bool = false, figure: Bool = false) {
-        self.text = text; self.aspect = aspect; self.dim = dim; self.figure = figure
+    /// Set when the word itself is the row's button (a state that is also the thing to click).
+    var action: (() -> Void)?
+    init(_ text: String, aspect: Aspect? = nil, dim: Bool = false, figure: Bool = false, action: (() -> Void)? = nil) {
+        self.text = text; self.aspect = aspect; self.dim = dim; self.figure = figure; self.action = action
     }
 }
 
@@ -196,8 +206,8 @@ struct KitFailure {
 enum RowNote {
     /// A timed change is waiting: "→ off in 2h", with a way to cancel it.
     case snoozed(text: String, cancel: () -> Void)
-    /// This repo overrides the Everywhere value: "Everywhere is On", with a way back.
-    case everywhere(text: String, reset: () -> Void)
+    /// This repo overrides the Everywhere value: "Everywhere is On", with a way back and an optional timed-change menu.
+    case everywhere(text: String, reset: () -> Void, snooze: AnyView? = nil)
     /// This repo has no value of its own.
     case follows
     /// A changed value: "Default is Off", with undo and an optional timed-change menu.
@@ -217,10 +227,11 @@ private struct RowNoteView: View {
                     .buttonStyle(.borderless).help("Cancel the timed change and keep the current value")
             }
             .font(PT.caption).foregroundStyle(look.aspect.changed.color)
-        case .everywhere(let text, let reset):
+        case .everywhere(let text, let reset, let snooze):
             quiet(text) {
                 Button(action: reset) { Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold)) }
                     .buttonStyle(.borderless).help("Remove this repo's override")
+                if let snooze { snooze }
             }
         case .follows:
             Text("Follows Everywhere").font(PT.caption).foregroundStyle(look.faint.color)
@@ -280,12 +291,56 @@ struct KitRow<Control: View, Slot: View>: View {
     let control: Control
     let slot: Slot
 
+    // Fine tuning for rows that carry free text or tools. Set through the modifiers below,
+    // so the plain rows (a switch, a slider) never mention them.
+    private var noteBelow = false
+    private var nameWraps = false
+    private var struck = false
+    private var nameDim = false
+    private var textSelectable = false
+    private var slotAlways = false
+    private var changedHelp: String?
+    private var tail: AnyView?
+    private var controlWidth: CGFloat?
+    private var controlHidden = false
+    private var slotMin: CGFloat = 0
+
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     @Environment(\.panelSpace) private var space
     @State private var hover = false
 
-    private var hasControl: Bool { !(Control.self is EmptyView.Type) }
+    private var hasControl: Bool { !controlHidden && !(Control.self is EmptyView.Type) }
+    private var hasMark: Bool { if case .none = mark { return false }; return true }
+    private var detailUnder: Bool { noteBelow || detailLines > 1 }
+
+    private func with<V>(_ path: WritableKeyPath<Self, V>, _ value: V) -> Self {
+        var copy = self
+        copy[keyPath: path] = value
+        return copy
+    }
+    /// Puts the grey detail under the name, wrapping to `detailLines` lines (0 for as many as it needs).
+    func noteUnderName() -> Self { with(\.noteBelow, true) }
+    /// Lets a long name wrap to a few lines instead of cutting its middle.
+    func wrapsName(_ on: Bool = true) -> Self { with(\.nameWraps, on) }
+    /// Draws a row that is turned off: the name struck through and the row dimmed.
+    func struckThrough(_ on: Bool = true) -> Self { with(\.struck, on) }
+    /// Greys the name, for a control that cannot be used right now.
+    func dimmedName(_ on: Bool = true) -> Self { with(\.nameDim, on) }
+    /// Lets the name and detail be selected and copied, for a row that only shows text.
+    func selectableText(_ on: Bool = true) -> Self { with(\.textSelectable, on) }
+    /// Keeps the slot's buttons visible at rest, for a button that must not hide (Approve and Deny).
+    func slotAlwaysShown(_ on: Bool = true) -> Self { with(\.slotAlways, on) }
+    /// A small dot after the name saying the value differs from its default.
+    func changedDot(_ help: String?) -> Self { with(\.changedHelp, help) }
+    /// Something always visible after the slot, such as the chevron of a row that opens.
+    func trailing<V: View>(_ view: V) -> Self { with(\.tail, AnyView(view)) }
+    /// A different width for the control column, for a choice that needs more than a switch does.
+    func controlWidth(_ w: CGFloat?) -> Self { with(\.controlWidth, w) }
+    /// A wider slot column, so every row of a card keeps its state word in one place when a few rows hold more buttons.
+    func slotMinWidth(_ w: CGFloat) -> Self { with(\.slotMin, w) }
+    /// Draws no control column although a control was passed, so the name keeps the room.
+    func withoutControl(_ none: Bool = true) -> Self { with(\.controlHidden, none) }
 
     init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
          detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
@@ -307,20 +362,29 @@ struct KitRow<Control: View, Slot: View>: View {
         if let key, let keys { laidOut(focused).keyRow(key, keys) } else { laidOut(focused) }
     }
 
+    /// A row with a wide control and no state word gives the state column's room to the control.
+    private var reservesState: Bool { state != nil || controlWidth == nil }
+
     private func laidOut(_ focused: Bool) -> some View {
         let showSlot = hover || focused
+        let markInset = hasMark ? KitCol.mark + KitCol.gap : 0
         return VStack(spacing: 0) {
             HStack(spacing: KitCol.gap) {
-                markView.frame(width: KitCol.mark)
+                if hasMark { markView.frame(width: KitCol.mark) }
                 nameColumn.frame(maxWidth: .infinity, alignment: .leading)
-                if hasControl { control.frame(width: KitCol.control, alignment: .trailing) }
-                stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1)
+                if hasControl {
+                    // a custom width is a floor: a control whose words need more takes more, and the name gives way
+                    if let w = controlWidth { control.frame(minWidth: w, alignment: .trailing) }
+                    else { control.frame(width: KitCol.control, alignment: .trailing) }
+                }
+                if reservesState { stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1) }
                 slotColumn(showSlot)
+                if let tail { tail }
             }
             .padding(.leading, KitCol.lead + (indent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: KitCol.height)
             if let below {
-                below.padding(.leading, KitCol.lead + KitCol.mark + KitCol.gap)
+                below.padding(.leading, KitCol.lead + markInset)
                     .padding(.trailing, KitCol.trail + KitCol.slot + KitCol.gap).padding(.bottom, sc(8))
             }
             if let failure {
@@ -338,13 +402,13 @@ struct KitRow<Control: View, Slot: View>: View {
     }
 
     /// The slot's column is always reserved, even when nothing is in it, so state words line up down a card.
+    /// It grows for a row with more buttons than the slot is wide.
     private func slotColumn(_ show: Bool) -> some View {
         ZStack(alignment: .trailing) {
-            Color.clear.frame(width: KitCol.slot, height: 0)
+            Color.clear.frame(width: max(KitCol.slot, slotMin), height: 0)
             if let pending { PendingMark(since: pending) }
-            else { slot.opacity(show ? 1 : 0).animation(Motion.fast, value: show) }
+            else { slot.fixedSize().opacity(show || slotAlways ? 1 : 0).animation(Motion.fast, value: show) }
         }
-        .frame(width: KitCol.slot, alignment: .trailing)
     }
 
     @ViewBuilder private var markView: some View {
@@ -354,33 +418,50 @@ struct KitRow<Control: View, Slot: View>: View {
         case .lamp(let a, let hold):
             KitLamp(aspect: a, hold: hold)
         case .none:
-            Color.clear.frame(height: 0)
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var nameText: some View {
+        let t = Text(name).font(PT.label).strikethrough(struck)
+            .foregroundStyle(struck || nameDim ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        if nameWraps {
+            t.fixedSize(horizontal: false, vertical: true).selectable(textSelectable).layoutPriority(1)
+        } else {
+            t.nameFit(name).selectable(textSelectable).layoutPriority(1)
         }
     }
 
     private var nameColumn: some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
-                Text(name).font(PT.label).nameFit(name).layoutPriority(1)
-                if let detail, detailLines <= 1 {
+                nameText
+                if let detail, !detailUnder {
                     Text(detail).font(.sb(12)).foregroundStyle(look.faint.color)
                         .lineLimit(1).truncationMode(.tail).help(detail).padding(.leading, sc(8))
                 }
+                if let changedHelp {
+                    Circle().fill(look.aspect.changed.color).frame(width: si(6), height: si(6))
+                        .padding(.leading, sc(6)).help(changedHelp)
+                }
             }
-            if let detail, detailLines > 1 {
+            if let detail, detailUnder {
                 Text(detail).font(PT.caption).foregroundStyle(look.faint.color)
-                    .lineLimit(detailLines).fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(detailLines > 0 ? detailLines : nil).fixedSize(horizontal: false, vertical: true)
+                    .selectable(textSelectable)
             }
             if let note { RowNoteView(note: note) }
         }
+        .opacity(struck ? 0.55 : 1)
         .padding(.vertical, sc(3))
     }
 
     @ViewBuilder private var stateView: some View {
         if let s = state {
             let style: Color = s.aspect.map { look.word($0).color } ?? (s.dim ? Color.secondary : Color.primary)
-            Text(s.text).font(s.figure ? PT.figure(17) : PT.label.monospacedDigit())
+            let word = Text(s.text).font(s.figure ? PT.figure(17) : PT.label.monospacedDigit())
                 .foregroundStyle(style).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            if let action = s.action { Button(action: action) { word }.buttonStyle(.plain) } else { word }
         } else {
             Color.clear.frame(width: 0, height: 0)
         }
@@ -419,6 +500,22 @@ extension KitRow where Control == EmptyView, Slot == EmptyView {
     }
 }
 
+// ── Switch ──────────────────────────────────────────────────────────────────
+
+/// The platform switch in the space's line colour. `locked` ignores clicks while a change is still saving.
+struct KitToggle: View {
+    let isOn: Binding<Bool>
+    var disabled = false
+    var locked = false
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
+
+    var body: some View {
+        Toggle("", isOn: isOn).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
+            .tint(look.line(lineSpace).color).disabled(disabled).allowsHitTesting(!locked)
+    }
+}
+
 // ── Switch row ──────────────────────────────────────────────────────────────
 
 /// A row whose control is a switch in the space's line colour, with its state in words
@@ -437,8 +534,12 @@ struct KitSwitchRow<Extra: View, Slot: View>: View {
     var failure: KitFailure?
     let extra: Extra
     let slot: Slot
-    @Environment(\.look) private var look
-    @Environment(\.lineSpace) private var lineSpace
+    private var nameWraps = false
+    private var changedHelp: String?
+    /// Lets a long name wrap to a few lines instead of cutting its middle.
+    func wrapsName(_ on: Bool = true) -> Self { var c = self; c.nameWraps = on; return c }
+    /// A small dot after the name saying the value differs from its default.
+    func changedDot(_ help: String?) -> Self { var c = self; c.changedHelp = help; return c }
 
     init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String, detail: String? = nil,
          isOn: Binding<Bool>, permission: Bool = false, pending: Date? = nil, disabled: Bool = false,
@@ -461,11 +562,11 @@ struct KitSwitchRow<Extra: View, Slot: View>: View {
                control: {
                    HStack(spacing: sc(6)) {
                        extra
-                       Toggle("", isOn: isOn).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-                           .tint(look.line(lineSpace).color).disabled(disabled)
+                       KitToggle(isOn: isOn, disabled: disabled, locked: pending != nil)
                    }
                },
                slot: { slot })
+            .wrapsName(nameWraps).changedDot(changedHelp)
     }
 }
 
@@ -503,16 +604,18 @@ extension KitSwitchRow where Extra == EmptyView, Slot == EmptyView {
 struct KitSegment<ID: Hashable>: View {
     let options: [(id: ID, label: String)]
     let selection: Binding<ID>
+    /// Keeps the width its words need, for a choice that is wider than a switch's column; off, it fills the column.
+    var natural = false
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
 
     var body: some View {
-        Picker("", selection: selection) {
+        let picker = Picker("", selection: selection) {
             ForEach(options.indices, id: \.self) { Text(options[$0].label).tag(options[$0].id) }
         }
         .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
         .tint(look.line(lineSpace).color)
-        .frame(maxWidth: .infinity)
+        if natural { picker.fixedSize() } else { picker.frame(maxWidth: .infinity) }
     }
 }
 
@@ -647,10 +750,10 @@ struct KitGallery: View {
                            note: .snoozed(text: "→ off in 2h", cancel: {}))
                     KitRule()
                     KitRow(mark: .symbol("bolt"), name: "Auto-approve reads", state: KitState("Off", dim: true),
-                           note: .defaultIs(text: "Default is On", undo: {}))
+                           note: .defaultIs(text: "Default is On", undo: {}, snooze: AnyView(Image(systemName: "clock").font(.sbIcon(11)).foregroundStyle(.secondary))))
                     KitRule()
                     KitRow(mark: .symbol("folder"), name: "Block pushes", state: KitState("On"),
-                           note: .everywhere(text: "Everywhere is Off", reset: {}))
+                           note: .everywhere(text: "Everywhere is Off", reset: {}, snooze: AnyView(Image(systemName: "clock").font(.sbIcon(11)).foregroundStyle(.secondary))))
                     KitRule()
                     KitRow(mark: .symbol("folder"), name: "Block force pushes", state: KitState("On"), note: .follows)
                 }

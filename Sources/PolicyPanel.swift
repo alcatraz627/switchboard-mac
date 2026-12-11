@@ -37,10 +37,6 @@ enum PT {
     static var slider: CGFloat  { sc(108) }
 }
 
-private let blockedTint = Color(nsColor: .systemRed)
-private let snoozeTint = Color(nsColor: .systemTeal)
-private let changedTint = Color(nsColor: .systemOrange)
-
 // ── The panel ───────────────────────────────────────────────────────────────
 
 private struct ContentHeightKey: PreferenceKey {
@@ -253,6 +249,8 @@ struct PolicyPanel: View {
             Divider()
             if let pinned = current.pinned { pinned }
             contentArea
+                // every row, switch and section icon in the tab wears its space's line colour
+                .environment(\.lineSpace, Visibility.space(of: current.id) ?? "")
                 // the palette floats over the content, so the panel never changes height for it
                 .overlay(alignment: .top) {
                     if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
@@ -564,9 +562,10 @@ struct AgentsTabView: View {
                         GroupHeader(name: g.title)
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {
+                            let columns = SystemRowView.Columns(g.rows)
                             ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, row in
-                                if i > 0 { Divider().padding(.leading, PT.rowH) }
-                                SystemRowView(row: row, store: store)
+                                if i > 0 { KitRule() }
+                                SystemRowView(row: row, store: store, columns: columns)
                             }
                         }
                     }
@@ -724,9 +723,10 @@ struct SystemTabView: View {
                     }
                     if !g.rows.isEmpty {
                         Card {
+                            let columns = SystemRowView.Columns(g.rows)
                             ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, row in
-                                if i > 0 { Divider().padding(.leading, PT.rowH) }
-                                SystemRowView(row: row, store: store)
+                                if i > 0 { KitRule() }
+                                SystemRowView(row: row, store: store, columns: columns)
                             }
                         }
                     }
@@ -749,7 +749,7 @@ private struct PolicyGroupView: View {
             GroupHeader(name: name)
             Card {
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                    if i > 0 { Divider().padding(.leading, PT.rowH) }
+                    if i > 0 { KitRule() }
                     PolicyRowView(item: item, store: store)
                 }
             }
@@ -798,28 +798,16 @@ extension ProblemLevel {
     var icon: String { self == .error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill" }
 }
 
+/// The heading over a group of rows: the Kit's section plate.
 struct GroupHeader: View {
     let name: String
-    var body: some View {
-        HStack(spacing: 5) {
-            if let icon = Icons.section[name] {
-                Image(systemName: icon).font(.sbIcon(9.5, weight: .semibold))
-            }
-            Text(name).font(PT.section)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.leading, 4)
-    }
-
+    var body: some View { KitSection(title: name) }
 }
 
+/// The surface a group of rows sits on: the Kit's card.
 struct Card<Content: View>: View {
     @ViewBuilder let content: Content
-    var body: some View {
-        VStack(spacing: 0) { content }
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.045)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
-    }
+    var body: some View { KitCard { content } }
 }
 
 // ── A system row: the dropdown Switchboard's row, as a panel row ───────────
@@ -828,6 +816,7 @@ struct SystemRowView: View {
     let row: SystemRow
     @ObservedObject var store: PolicyStore
     @Environment(\.panelSpace) private var panelSpace
+    @Environment(\.look) private var look
     /// A flip asked for and not yet seen by the next probe.
     @State private var pendingFlip: PendingChange<Bool>?
     @State private var failure: String?
@@ -842,11 +831,29 @@ struct SystemRowView: View {
     @State private var askDraft = ""
     @FocusState private var askFocused: Bool
     var indent: CGFloat = 0
+    var columns = Columns()
 
-    init(row: SystemRow, store: PolicyStore, indent: CGFloat = 0) {
+    /// What the rows of one card share, so their state words line up: the width of the widest
+    /// slot of buttons, and whether any row ends in a chevron.
+    struct Columns {
+        var slot: CGFloat = 0
+        var tail = false
+        init() {}
+        init(_ rows: [SystemRow]) {
+            let most = rows.map { r in
+                (r.timerKey != nil ? 1 : 0) + r.buttons.count + (r.link != nil ? 1 : 0)
+                    + (r.buttonLabel != nil && r.action != nil ? 1 : 0)
+            }.max() ?? 0
+            slot = most > 0 ? CGFloat(most) * si(18) + CGFloat(most - 1) * sc(4) : 0
+            tail = rows.contains { !$0.children.isEmpty || $0.menu != nil }
+        }
+    }
+
+    init(row: SystemRow, store: PolicyStore, indent: CGFloat = 0, columns: Columns = Columns()) {
         self.row = row
         self.store = store
         self.indent = indent
+        self.columns = columns
         // Headless --expand opens the top rows only, so nested lists stay folded.
         _expanded = State(initialValue: (SystemRowView.startExpanded && indent == 0) || row.startsOpen)
     }
@@ -892,17 +899,14 @@ struct SystemRowView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            mainLine
-                .background(hovering && (opens || row.menu != nil) ? Color.primary.opacity(0.05) : .clear)
-                .onHover { hovering = $0 }
+            line
                 // The whole row is the target for a row that opens something;
                 // the small chevron alone was too hard to hit.
                 .onTapGesture {
                     if opens { withAnimation(Motion.slow) { expanded.toggle() } }
                     else { clickAction?() }
                 }
-                // the keyboard does what the mouse does: Return clicks, Space flips, arrows open or step
-                .keyRow("sys-" + (row.key ?? row.label) + "-\(Int(indent))", keyActions)
+                .help(row.tip)
             if let b = asking, case .ask(let placeholder, _) = b.kind {
                 HStack(spacing: 6) {
                     TextField(placeholder, text: $askDraft)
@@ -919,16 +923,11 @@ struct SystemRowView: View {
             if opens && expanded {
                 VStack(spacing: 0) {
                     ForEach(row.children) { child in
-                        Divider().padding(.leading, PT.rowH + indent + 14)
+                        KitRule()
                         AnyView(SystemRowView(row: child, store: store, indent: indent + 14))
                     }
                 }
-                .background(Color.primary.opacity(0.025))
-            }
-            if let f = failure {
-                RowFailure(message: f, retry: row.isSwitch ? { flip(to: !row.isOn) } : nil,
-                           dismiss: { failure = nil })
-                    .padding(.leading, indent)
+                .background(look.cardHover.color.opacity(0.35))
             }
         }
         .revealFlash(row.key)
@@ -961,47 +960,134 @@ struct SystemRowView: View {
         }
     }
 
-    private var mainLine: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if let icon = row.icon {
-                Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(.secondary).frame(width: si(16))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Group {
-                    if row.labelIsName { Text(row.label).nameFit(row.label) }
-                    else { Text(row.label).fixedSize(horizontal: false, vertical: true) }
+    /// The row in the Kit's grammar: a mark, the name with its note, a control, a state word,
+    /// and a slot of small buttons that shows on hover or when the keyboard is on the row.
+    private var line: some View {
+        let timerActive = row.timer != nil && row.timerKey != nil
+        let detail = timerActive || row.note.isEmpty ? nil : row.note
+        let pendingSince = pendingFlip?.since ?? (busyButton != nil ? busySince : nil)
+        let failed = failure.map { f in
+            KitFailure(message: f, retry: row.isSwitch ? { flip(to: !row.isOn) } : nil, dismiss: { failure = nil })
+        }
+        var r = KitRow(key: "sys-" + (row.key ?? row.label) + "-\(Int(indent))", keys: keyActions,
+                       mark: row.icon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
+                       detail: detail, detailLines: row.noteLines, state: stateWord, note: timerNote,
+                       failure: failed, pending: pendingSince, indent: indent > 0,
+                       control: { controlView }, slot: { slotButtons })
+            .noteUnderName()
+            .wrapsName(!row.labelIsName)
+            .struckThrough(row.struck)
+            .dimmedName(row.isSwitch && !row.enabled)
+            .selectableText(readOnly)
+            .slotAlwaysShown(slotStaysVisible)
+            .withoutControl(!hasControlColumn)
+            .slotMinWidth(columns.slot)
+        if row.choices != nil { r = r.controlWidth(PT.control) }
+        if opens {
+            r = r.trailing(Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold))
+                .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: si(12)))
+        } else if let menu = row.menu {
+            r = r.trailing(Button { menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) } label: {
+                Image(systemName: "chevron.down").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: si(12))
+            }.buttonStyle(.plain))
+        } else if columns.tail {
+            r = r.trailing(Color.clear.frame(width: si(12), height: 0))
+        }
+        return r
+    }
+
+    /// A button that carries a decision or a labelled word stays in view; the rest wait for the pointer.
+    private var slotStaysVisible: Bool {
+        if row.buttons.contains(where: { $0.words || $0.label == "Approve" || $0.label == "Deny" }) { return true }
+        // a row with nothing else to act on keeps its buttons in view
+        return stateWord == nil && !hasControlColumn && !opens && row.menu == nil
+    }
+
+    /// Whether the row has a control of its own (a switch or a choice), not just a state word and buttons.
+    private var hasControlColumn: Bool {
+        if opens || (row.buttonLabel != nil && row.action != nil) { return false }
+        return row.choices != nil || row.isSwitch
+    }
+
+    /// The second line of a switch with a timer running: where it goes back to, with a way to cancel.
+    private var timerNote: RowNote? {
+        guard let t = row.timer, let key = row.timerKey else { return nil }
+        return .snoozed(text: "→ \(t.restoreOn ? "On" : "Off") in \(countdown(to: t.until, now: store.now))",
+                        cancel: { store.cancelSystemTimer(key) })
+    }
+
+    /// The row's state as one word in its signal colour.
+    private var stateWord: KitState? {
+        if opens { return row.showsBadge ? Self.badgeWord(row.state) : nil }
+        if row.buttonLabel != nil, row.action != nil { return nil }
+        if row.choices != nil { return nil }
+        if row.isSwitch {
+            let shown = pendingFlip?.target ?? row.isOn
+            return KitState(shown ? "On" : "Off", dim: !shown)
+        }
+        if row.menu != nil { return Self.badgeWord(row.state) }
+        if let action = row.action, row.enabled {
+            var w = Self.badgeWord(row.state)
+            w.action = action
+            return w
+        }
+        return row.showsBadge ? Self.badgeWord(row.state) : nil
+    }
+
+    /// A dropdown's badge as a word: the number or "On", coloured by what its tint meant (green, amber, red).
+    private static func badgeWord(_ state: SystemRow.State) -> KitState {
+        switch state {
+        case .on(let c): return KitState("On", aspect: aspect(of: c))
+        case .off: return KitState("Off", dim: true)
+        case .count(let n, let c): return KitState("\(n)", aspect: aspect(of: c))
+        case .ok: return KitState("OK", dim: true)
+        }
+    }
+
+    /// Which signal a tint stands for, told by its hue: red stops, amber cautions, grey says nothing, the rest is clear.
+    private static func aspect(of tint: NSColor) -> Aspect? {
+        var out: Aspect?
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            guard let c = tint.usingColorSpace(.sRGB) else { return }
+            var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+            if sat < 0.18 { out = nil }
+            else if h < 0.04 || h > 0.94 { out = .stop }
+            else if h < 0.19 { out = .caution }
+            else { out = .clear }
+        }
+        return out
+    }
+
+    @ViewBuilder private var controlView: some View {
+        if let choices = row.choices {
+            // Up to three words sit side by side; more than that is a menu, as a policy's choices are.
+            let pick = Binding(get: { row.selected }, set: { row.onChoose?($0) })
+            if choices.count <= PolicyItem.maxSegments {
+                KitSegment(options: choices.enumerated().map { (id: $0.offset, label: $0.element) }, selection: pick, natural: true)
+                    .disabled(!row.enabled)
+            } else {
+                Picker("", selection: pick) {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
                 }
-                .font(PT.label)
-                .strikethrough(row.struck)
-                .foregroundStyle(row.struck ? .secondary : row.enabled || !row.isSwitch ? .primary : .secondary)
-                .selectable(readOnly)
-                if let t = row.timer, let key = row.timerKey {
-                    HStack(spacing: 4) {
-                        Text("→ \(t.restoreOn ? "On" : "Off") in \(countdown(to: t.until, now: store.now))")
-                            .lineLimit(1)
-                        Button { store.cancelSystemTimer(key) } label: {
-                            Image(systemName: "xmark.circle.fill").font(.sbIcon(10))
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Cancel the timer and keep the current state")
-                    }
-                    .font(PT.caption).foregroundStyle(snoozeTint)
-                } else if !row.note.isEmpty {
-                    Text(row.note).font(PT.caption).foregroundStyle(.secondary)
-                        .lineLimit(row.noteLines == 0 ? nil : row.noteLines).fixedSize(horizontal: false, vertical: true)
-                        .selectable(readOnly)
-                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .sbControlSize(.small)
+                .fixedSize()
+                .disabled(!row.enabled)
             }
-            .opacity(row.struck ? 0.55 : 1)
-            Spacer(minLength: 6)
-            if let p = pendingFlip { PendingMark(since: p.since) }
-            else if busyButton != nil { PendingMark(since: busySince) }
-            else if let key = row.timerKey { timerMenu(key).frame(width: si(18)) }
-            // Fixed size: long wrapping text beside them must never squeeze a button out.
-            HStack(spacing: 8) {
-                ForEach(row.buttons.indices, id: \.self) { i in rowButton(row.buttons[i]) }
-            }
-            .fixedSize()
+        } else if row.isSwitch {
+            let shown = pendingFlip?.target ?? row.isOn
+            KitToggle(isOn: Binding(get: { shown }, set: { flip(to: $0) }), disabled: !row.enabled, locked: pendingFlip != nil)
+        }
+    }
+
+    /// What the slot holds: the timer, the row's buttons, its link and its one action.
+    private var slotButtons: some View {
+        HStack(spacing: sc(4)) {
+            if let key = row.timerKey { timerMenu(key) }
+            ForEach(row.buttons.indices, id: \.self) { i in rowButton(row.buttons[i]) }
             if let link = row.link, let url = URL(string: link) {
                 Button { openLink(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.sbIcon(12))
@@ -1011,13 +1097,10 @@ struct SystemRowView: View {
                 .help(TranscriptWindow.isHub(url) ? "Open \(link) in Switchboard's window. Middle-click for the browser." : "Open \(link)")
                 .onMiddleClick("link-" + (row.key ?? row.label), space: panelSpace) { NSWorkspace.shared.open(url) }
             }
-            control.frame(minWidth: row.showsBadge ? 44 : 0, alignment: .trailing)
+            if let label = row.buttonLabel, let action = row.action {
+                iconButton(Self.symbol(for: label), tip: "\(label): \(row.tip)", action: action)
+            }
         }
-        .padding(.leading, PT.rowH + indent)
-        .padding(.trailing, PT.rowH)
-        .padding(.vertical, PT.rowV)
-        .contentShape(Rectangle())
-        .help(row.tip)
     }
 
     // ── Row buttons ──
@@ -1105,7 +1188,7 @@ struct SystemRowView: View {
             }
             .sbControlSize(.small).help(tip).disabled(busyButton != nil)
         } else {
-            iconButton(symbol, tip: tip, tint: copied ? Color(nsColor: .systemGreen) : nil) { press(b) }
+            iconButton(symbol, tip: tip, tint: copied ? look.aspect.clear.color : nil) { press(b) }
                 .disabled(busyButton != nil)
         }
     }
@@ -1204,106 +1287,10 @@ struct SystemRowView: View {
                           onPick: { d, _ in store.startSystemTimer(key, d) }) {
             Image(systemName: active ? "timer.circle.fill" : "timer")
                 .font(.sbIcon(11))
-                .foregroundStyle(active ? AnyShapeStyle(snoozeTint) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(active ? AnyShapeStyle(look.aspect.changed.color) : AnyShapeStyle(.secondary))
         }
         .fixedSize()
         .help(row.isOn ? "Turn this off for a while" : "Turn this on for a while")
-    }
-
-
-    @ViewBuilder private var control: some View {
-        if opens {
-            HStack(spacing: 4) {
-                if row.showsBadge { StateBadge(state: row.state) }
-                Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-            }
-        } else if let label = row.buttonLabel, let action = row.action {
-            iconButton(Self.symbol(for: label), tip: "\(label): \(row.tip)", action: action)
-        } else if let choices = row.choices {
-            // Up to three words sit side by side; more than that is a menu, as a policy's choices are.
-            let pick = Binding(get: { row.selected }, set: { row.onChoose?($0) })
-            if choices.count <= PolicyItem.maxSegments {
-                Picker("", selection: pick) {
-                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .sbControlSize(.small)
-                .fixedSize()
-                .disabled(!row.enabled)
-            } else {
-                Picker("", selection: pick) {
-                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .sbControlSize(.small)
-                .fixedSize()
-                .disabled(!row.enabled)
-            }
-        } else if row.isSwitch {
-            let shown = pendingFlip?.target ?? row.isOn
-            HStack(spacing: 8) {
-                SwitchWord(on: shown)
-                Toggle("", isOn: Binding(get: { shown }, set: { flip(to: $0) }))
-                    .toggleStyle(.switch)
-                    .sbControlSize(.small)
-                    .labelsHidden()
-                    .disabled(!row.enabled)
-                    .allowsHitTesting(pendingFlip == nil)
-            }
-        } else if let menu = row.menu {
-            // The dropdown's own drill-down menu, popped where the click was.
-            Button {
-                menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-            } label: {
-                HStack(spacing: 4) {
-                    StateBadge(state: row.state)
-                    Image(systemName: "chevron.down").font(.sbIcon(9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-        } else if let action = row.action, row.enabled {
-            Button(action: action) { StateBadge(state: row.state) }
-                .buttonStyle(.plain)
-        } else if row.showsBadge {
-            StateBadge(state: row.state)
-        }
-    }
-}
-
-/// The dropdown's pill: filled and tinted when engaged, hollow when not.
-private struct StateBadge: View {
-    let state: SystemRow.State
-
-    private var text: String {
-        switch state {
-        case .on: return "on"
-        case .off: return "off"
-        case .count(let n, _): return "\(n)"
-        case .ok: return "ok"
-        }
-    }
-    private var tint: NSColor? {
-        switch state {
-        case .on(let c), .count(_, let c): return c
-        case .off, .ok: return nil
-        }
-    }
-
-    var body: some View {
-        let label = Text(text).font(.sb(10, weight: .semibold).monospacedDigit())
-            .padding(.horizontal, 7).padding(.vertical, 1.5)
-        if let t = tint {
-            label.foregroundStyle(Color(nsColor: t))
-                .background(Capsule().fill(Color(nsColor: t).opacity(0.18)))
-        } else {
-            label.foregroundStyle(.secondary)
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.2)))
-        }
     }
 }
 
@@ -1311,11 +1298,12 @@ private struct StateBadge: View {
 struct SwitchWord: View {
     let on: Bool
     var permission = false
+    @Environment(\.look) private var look
 
     var body: some View {
         Text(permission ? (on ? "Allowed" : "Blocked") : (on ? "On" : "Off"))
             .font(PT.caption)
-            .foregroundStyle(on || !permission ? AnyShapeStyle(.secondary) : AnyShapeStyle(blockedTint))
+            .foregroundStyle(on || !permission ? AnyShapeStyle(.secondary) : AnyShapeStyle(look.word(.stop).color))
     }
 }
 
@@ -1324,6 +1312,8 @@ struct SwitchWord: View {
 struct PolicyRowView: View {
     let item: PolicyItem
     @ObservedObject var store: PolicyStore
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
     @State private var draft: Double = 0
     @State private var dragging = false
 
@@ -1332,9 +1322,74 @@ struct PolicyRowView: View {
     /// otherwise the stored one.
     private var shown: PolicyValue { (pendingChange?.target ?? nil) ?? item.value }
 
+    private var rowKey: String { "pol-" + item.key }
+
+    /// The row in the Kit's grammar, with the control the policy's declared type asks for.
     var body: some View {
-        // Space flips a switch, ← and → step a choice or a slider, as the mouse would
-        rowBody.keyRow("pol-" + item.key, keyActions)
+        Group {
+            switch item.kind {
+            case .toggle(let on, let off):
+                // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
+                KitSwitchRow(key: rowKey, keys: keyActions, name: item.label,
+                             isOn: Binding(get: { shown == .text(on) }, set: { store.set(item, .text($0 ? on : off)) }),
+                             permission: on == "allow", pending: pendingChange?.since, note: note, failure: failure,
+                             slot: { clockSlot })
+                    .wrapsName().changedDot(changedHelp)
+            case .segmented(let opts):
+                KitRow(key: rowKey, keys: keyActions, name: item.label, note: note, failure: failure,
+                       pending: pendingChange?.since,
+                       control: {
+                           KitSegment(options: opts.map { (id: $0, label: word(.text($0))) },
+                                      selection: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
+                                      natural: true)
+                               .allowsHitTesting(pendingChange == nil)
+                       },
+                       slot: { clockSlot })
+                    .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
+            case .menu(let opts):
+                KitRow(key: rowKey, keys: keyActions, name: item.label, note: note, failure: failure,
+                       pending: pendingChange?.since,
+                       control: {
+                           Picker("", selection: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) })) {
+                               ForEach(opts, id: \.self) { Text(word(.text($0))).tag($0) }
+                           }
+                           .pickerStyle(.menu)
+                           .labelsHidden()
+                           .sbControlSize(.small)
+                           .fixedSize()
+                           .allowsHitTesting(pendingChange == nil)
+                       },
+                       slot: { clockSlot })
+                    .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
+            case .slider(let lo, let hi, let step, let unit):
+                KitRow(key: rowKey, keys: keyActions, name: item.label,
+                       state: KitState("\(Int(dragging ? draft : numeric(shown)))\(unit)"),
+                       note: note, failure: failure, pending: pendingChange?.since,
+                       control: {
+                           // Snapped by hand rather than with `step:`, which draws a tick
+                           // mark per step and turns a 50-100 range into a row of dots.
+                           Slider(value: Binding(
+                               get: { dragging ? draft : numeric(shown) },
+                               set: { draft = (($0 - lo) / step).rounded() * step + lo }),
+                                  in: lo...hi,
+                                  onEditingChanged: { editing in
+                                      if editing { draft = numeric(item.value); dragging = true }
+                                      else { dragging = false; store.set(item, .number(draft)) }
+                                  })
+                                .sbControlSize(.mini)
+                                .tint(look.line(lineSpace).color)
+                                // up raises, a twentieth of the range a notch (5 on a percent), as every slider in the app turns
+                                .scrollSteps("policy-" + item.key, inContent: true, stepper: .slider()) { by in
+                                    let notch = max(step, ((hi - lo) / 20).rounded())
+                                    store.set(item, .number(min(hi, max(lo, numeric(shown) - Double(by) * notch))))
+                                }
+                                .allowsHitTesting(pendingChange == nil)
+                       },
+                       slot: { clockSlot })
+                    .wrapsName().changedDot(changedHelp)
+            }
+        }
+        .help(item.help)
     }
 
     private var keyActions: RowKeyActions {
@@ -1357,87 +1412,44 @@ struct PolicyRowView: View {
         return k
     }
 
-    private var rowBody: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(item.label).font(PT.label).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                        if !item.isDefault {
-                            Circle().fill(changedTint).frame(width: si(5), height: si(5))
-                                .help("Changed from the default (\(item.defaultValue.cli))")
-                        }
-                    }
-                    caption
-                }
-                Spacer(minLength: 6)
-                // Fixed columns: the clock and the control line up down the whole
-                // panel whatever each control's own width is. While a change is
-                // saving, the clock's slot holds the pending mark instead.
-                Group {
-                    if let p = pendingChange { PendingMark(since: p.since) }
-                    else if !clockInCaption { snoozeMenu }
-                }
-                .frame(width: si(18), alignment: .center)
-                control
-                    .allowsHitTesting(pendingChange == nil)
-                    .frame(width: PT.control, alignment: .trailing)
-            }
-            .padding(.horizontal, PT.rowH)
-            .padding(.vertical, PT.rowV)
-            if let f = store.failures[item.key] {
-                RowFailure(message: f, retry: { store.retry(item.key) },
-                           dismiss: { store.failures[item.key] = nil })
-            }
+    private var changedHelp: String? { item.isDefault ? nil : "Changed from the default (\(item.defaultValue.cli))" }
+
+    private var failure: KitFailure? {
+        store.failures[item.key].map { f in
+            KitFailure(message: f, retry: { store.retry(item.key) }, dismiss: { store.failures[item.key] = nil })
         }
-        .contentShape(Rectangle())
-        .help(item.help)
     }
 
     // What sits under the label: a pending flip, an override, or nothing.
-    @ViewBuilder private var caption: some View {
+    private var note: RowNote? {
         if let z = item.snooze, !z.expired {
-            HStack(spacing: 4) {
-                Text("→ \(word(z.then)) in \(countdown(to: z.until, now: store.now))")
-                    .lineLimit(1)
-                Button { store.cancelSnooze(item) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.sbIcon(10))
-                }
-                .buttonStyle(.borderless)
-                .help("Cancel the timed change and keep the current value")
-            }
-            .font(PT.caption).foregroundStyle(snoozeTint)
-        } else if store.scopeIsProject {
+            return .snoozed(text: "→ \(word(z.then)) in \(countdown(to: z.until, now: store.now))",
+                            cancel: { store.cancelSnooze(item) })
+        }
+        if store.scopeIsProject {
             if item.source == "project" {
-                resettable("Everywhere is \(word(item.globalValue ?? item.defaultValue))")
-            } else {
-                Text("Follows Everywhere").font(PT.caption).foregroundStyle(.tertiary)
+                return .everywhere(text: "Everywhere is \(word(item.globalValue ?? item.defaultValue))",
+                                   reset: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
             }
-        } else if store.hasOwnValue(item) && !item.isDefault {
-            resettable("Default is \(word(item.defaultValue))")
+            return .follows
         }
+        if store.hasOwnValue(item) && !item.isDefault {
+            return .defaultIs(text: "Default is \(word(item.defaultValue))",
+                              undo: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
+        }
+        return nil
     }
 
-    /// The second line under a changed value: what the default is, undo, then the timed change,
-    /// all in the idle clock's grey so the line reads as one quiet aside.
-    private func resettable(_ text: String) -> some View {
-        HStack(spacing: 4) {
-            Text(text).font(PT.caption)
-            Button { store.reset(item) } label: {
-                Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold))
-            }
-            .buttonStyle(.borderless)
-            .help(store.scopeIsProject ? "Remove this repo's override" : "Back to the default")
-            if pendingChange == nil { snoozeMenu }
-        }
-        .foregroundStyle(.tertiary)
-    }
-
-    /// Whether the clock rides the "Default is" line rather than its own column.
+    /// Whether the clock rides the second line rather than the row's slot.
     private var clockInCaption: Bool {
         if let z = item.snooze, !z.expired { return false }
         if store.scopeIsProject { return item.source == "project" }
         return store.hasOwnValue(item) && !item.isDefault
+    }
+
+    /// The timed-change clock in the row's slot, unless the second line already carries it.
+    @ViewBuilder private var clockSlot: some View {
+        if !clockInCaption { snoozeMenu }
     }
 
     /// Where a timed change can go: any other named value, or for a number its default and its top.
@@ -1446,69 +1458,6 @@ struct PolicyRowView: View {
         if case .slider(_, let hi, _, _) = item.kind { out = [item.defaultValue, .number(hi)] }
         var seen = Set<PolicyValue>()
         return out.filter { $0 != item.value && seen.insert($0).inserted }
-    }
-
-    // ── The control, chosen by the policy's declared type ──
-
-    @ViewBuilder private var control: some View {
-        switch item.kind {
-        case .toggle(let on, let off):
-            let isOn = shown == .text(on)
-            // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
-            let permission = on == "allow"
-            HStack(spacing: 8) {
-                SwitchWord(on: isOn, permission: permission)
-                Toggle("", isOn: Binding(
-                    get: { isOn },
-                    set: { store.set(item, .text($0 ? on : off)) }))
-                    .toggleStyle(.switch)
-                    .sbControlSize(.small)
-                    .labelsHidden()
-            }
-        case .segmented(let opts):
-            Picker("", selection: Binding(
-                get: { shown.cli },
-                set: { store.set(item, .text($0)) })) {
-                ForEach(opts, id: \.self) { Text(word(.text($0))).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .sbControlSize(.small)
-            .frame(width: CGFloat(max(2, opts.count)) * PT.segment)
-        case .menu(let opts):
-            Picker("", selection: Binding(
-                get: { shown.cli },
-                set: { store.set(item, .text($0)) })) {
-                ForEach(opts, id: \.self) { Text(word(.text($0))).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .sbControlSize(.small)
-            .fixedSize()
-        case .slider(let lo, let hi, let step, let unit):
-            HStack(spacing: 8) {
-                // Snapped by hand rather than with `step:`, which draws a tick
-                // mark per step and turns a 50-100 range into a row of dots.
-                Slider(value: Binding(
-                    get: { dragging ? draft : numeric(shown) },
-                    set: { draft = (($0 - lo) / step).rounded() * step + lo }),
-                       in: lo...hi,
-                       onEditingChanged: { editing in
-                           if editing { draft = numeric(item.value); dragging = true }
-                           else { dragging = false; store.set(item, .number(draft)) }
-                       })
-                    .sbControlSize(.small)
-                    .frame(width: PT.slider)
-                    // up raises, a twentieth of the range a notch (5 on a percent), as every slider in the app turns
-                    .scrollSteps("policy-" + item.key, inContent: true, stepper: .slider()) { by in
-                        let notch = max(step, ((hi - lo) / 20).rounded())
-                        store.set(item, .number(min(hi, max(lo, numeric(shown) - Double(by) * notch))))
-                    }
-                Text("\(Int(dragging ? draft : numeric(shown)))\(unit)")
-                    .font(PT.mono)
-                    .frame(width: sw(36), alignment: .trailing)
-            }
-        }
     }
 
     // ── Timed flip: switch to another value later, keep this one until then ──
@@ -1528,7 +1477,7 @@ struct PolicyRowView: View {
                        }) {
                 Image(systemName: active ? "clock.fill" : "clock")
                     .font(.sbIcon(11))
-                    .foregroundStyle(active ? AnyShapeStyle(snoozeTint) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(active ? AnyShapeStyle(look.aspect.changed.color) : AnyShapeStyle(.secondary))
             }
             .fixedSize()
             .help("Change this later, keeping the current value until then")

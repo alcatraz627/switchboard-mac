@@ -436,6 +436,7 @@ struct DeskTab: View {
                minHeight: sw(160), idealHeight: min(PT.maxHeight, sw(520)), maxHeight: .infinity)
         .coordinateSpace(name: space)
         .environment(\.panelSpace, space)
+        .environment(\.lineSpace, Visibility.space(of: concern.id) ?? "")
     }
 }
 
