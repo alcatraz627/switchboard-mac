@@ -56,15 +56,24 @@ pages with no token, no csync app and no Pi:
 `<mac>` is the Mac's tailnet name or address. bfb's own phone port (8446)
 still works when you switch it on in bfb, as a second way in.
 
-Still to do:
+Since then, all built and pushed:
 
-- **The csync app reads `/apps`.** It still has its own Switchboard and
-  frontdesk pages. Drawing its menu from `/apps` is an Android release.
-- **`/notify` and a hold queue for every app.** Only frontdesk has offline
-  holding today.
-- **One Pi address.** Still written out in many places in csync.
-- **Signed calls through `/app/`.** Only Switchboard's own route checks your
-  fingerprint signature. Any other app's signed call is refused for now.
+- `/notify`, held writes for any app with `hold`, signed calls through `/app/`,
+  and one Pi address (`/local/pi`), in csync 203373c.
+- Home, the one page to pin, on every device's agent at port 5000 (csync 2e068b7,
+  redesigned in 95e650d). It installs as a phone app from
+  `https://aakarshs-m5-pro.tail905820.ts.net:5443/`, with tile icons, colours,
+  motion and an offline state (csync f168265).
+- csync app 3.92 lists Home first on its Mac page, then every app from `/apps`.
+- The Pi control panel links to Home (csync 6b4e93d).
+
+Still open:
+
+- **The Pi's agent** needs a rebuild from f168265 for its Home to carry the
+  install files and tile icons. Handed to the csync session.
+- **Deferred (owner, 11 Dec 2026):** review every page Home lists, on the Mac
+  and the Pi, and improve their designs. On the csync session's backlog; not
+  started.
 
 ## The short version
 
