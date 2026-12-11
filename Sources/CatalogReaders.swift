@@ -630,10 +630,18 @@ enum QueueCatalog {
                                  tag: (alive ? "" : "session ended · ") + sched, off: !alive)
             return (!alive, e)
         }
-        return ranked.sorted { $0.0 != $1.0 ? $0.0 : $0.1.name < $1.1.name }.map { $0.1 }
+        // A duty whose session ended can never fire: it is history, so they fold into one
+        // row that opens to list them (owner, 2026-12-11).
+        let live = ranked.filter { !$0.0 }.map { $0.1 }.sorted { $0.name < $1.name }
+        let ended = ranked.filter { $0.0 }.map { $0.1 }.sorted { $0.name < $1.name }
+        guard !ended.isEmpty else { return live }
+        let fold = CatalogEntry(name: "\(ended.count) ended", summary: "",
+                                details: ended.map { ($0.name, $0.tag ?? "") }, path: nil,
+                                tag: "their sessions are gone, so they cannot fire")
+        return live + [fold]
     }
 
-    /// Deploys waiting, running, then the last few done.
+    /// Deploys waiting, running, then those done within the last day.
     static func deployQueue() throws -> [CatalogEntry] {
         let root = gcc + "/deployq"
         guard FileManager.default.fileExists(atPath: root) else { throw CatalogError("~/.claude/deployq is not there") }
@@ -643,6 +651,9 @@ enum QueueCatalog {
                 .filter { !$0.hasPrefix(".") }.sorted().reversed().prefix(limit)
             for f in files {
                 let path = root + "/" + state + "/" + f
+                // a finished deploy stays listed for a day, then leaves (owner, 2026-12-11)
+                if state == "done", let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+                   Date().timeIntervalSince(m) > 86_400 { continue }
                 out.append(CatalogEntry(name: f, summary: "", details: [("State", state)], path: path, tag: state))
             }
         }

@@ -332,7 +332,7 @@ struct ControlsTabView: View {
                 section("Wi-Fi") { unavailable("This Mac has no Wi-Fi interface, or macOS would not report it.") }
             }
             if let on = controls.wifiOn {
-                section("Wi-Fi") {
+                section("Wi-Fi", titled: false) {
                     row(icon: on ? "wifi" : "wifi.slash", title: "Wi-Fi",
                         caption: !on ? nil : controls.ssid ?? (controls.locationAllowed ? "not connected" : "connected · name hidden by macOS"),
                         captionIsName: on && controls.ssid != nil,
@@ -356,7 +356,7 @@ struct ControlsTabView: View {
                 }
             }
             if let on = controls.btOn {
-                section("Bluetooth") {
+                section("Bluetooth", titled: false) {
                     row(icon: "dot.radiowaves.left.and.right", title: "Bluetooth",
                         caption: on && controls.btListed ? "\(controls.btDevices.filter(\.connected).count) connected" : nil,
                         keys: ("bluetooth", RowKeyActions(toggle: controls.busy.contains("bluetooth") ? nil : {
@@ -403,10 +403,11 @@ struct ControlsTabView: View {
 
     // ── Pieces ──
 
-    @ViewBuilder private func section<C: View>(_ name: String, @ViewBuilder _ content: () -> C) -> some View {
+    /// `titled: false` drops the header where the card's first row already carries the same name.
+    @ViewBuilder private func section<C: View>(_ name: String, titled: Bool = true, @ViewBuilder _ content: () -> C) -> some View {
         if !Visibility.sectionHidden("controls", name) {
             VStack(alignment: .leading, spacing: 5) {
-                GroupHeader(name: name)
+                if titled { GroupHeader(name: name) }
                 Card { VStack(alignment: .leading, spacing: 0) { content() } }
             }
         }

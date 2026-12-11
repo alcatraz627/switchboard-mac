@@ -190,7 +190,7 @@ enum SwitchboardConcerns {
                        footer: "Problems sort first: a hook with no event, or one whose file is gone.",
                        search: "Search rules, gates and hooks", read: RulesCatalog.groups),
             catalogTab(policy, id: "queue", title: "Queue", subtitle: "Lined up", icon: Icons.tab["queue"]!,
-                       footer: "A cron duty whose session has ended cannot fire; those sort first.",
+                       footer: "A cron duty whose session has ended cannot fire; those sort last.",
                        search: "Search schedules, duties, deploys and proposals", read: QueueCatalog.groups),
             catalogTab(policy, id: "ledger", title: "Ledger", subtitle: "Mistakes · backlog", icon: Icons.tab["ledger"]!,
                        footer: "Mistakes sort by how often they recur; a checkpoint copies its /catchup line.",

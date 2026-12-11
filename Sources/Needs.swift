@@ -214,13 +214,20 @@ enum NeedsYou {
         if !asks.isEmpty { out.append(SystemGroup(title: "Policy asks", rows: itemRows(asks, refresh: refresh))) }
         if !approved.isEmpty { out.append(SystemGroup(title: "Approved, waiting to run", rows: itemRows(approved, refresh: refresh))) }
         if !dead.isEmpty {
-            var all = SystemRow(label: "Nothing will run these", state: .off,
-                                note: "their session is gone; ask a live session to try again, then clear these",
-                                tip: "An ended session cannot use an approval, so these have no Approve.")
+            // Anything older than a day folds into the summary row, which opens to show it,
+            // so history never fills the tab (owner, 2026-12-11).
+            let dayAgo = Date().addingTimeInterval(-86_400)
+            // an item with no recorded time stays in view: folding it would hide what cannot be dated
+            let recent = dead.filter { ($0.since ?? $0.approvedAt ?? .distantFuture) > dayAgo }
+            let old = dead.filter { ($0.since ?? $0.approvedAt ?? .distantFuture) <= dayAgo }
+            var all = SystemRow(label: "\(dead.count) from ended sessions", state: .off,
+                                note: old.isEmpty ? "ask a live session to try again" : "\(old.count) older than a day",
+                                tip: "Their session ended, so an approval cannot reach them. Ask a live session to try again, then clear these.")
             all.key = "needs-dead-all"
             all.showsBadge = false
             all.buttons = [clearAll(dead, refresh: refresh)]
-            out.append(SystemGroup(title: "Left by ended sessions", rows: [all] + itemRows(dead, refresh: refresh)))
+            all.children = itemRows(old, refresh: refresh)
+            out.append(SystemGroup(title: "Left by ended sessions", rows: [all] + itemRows(recent, refresh: refresh)))
         }
         return out
     }
@@ -247,7 +254,7 @@ enum NeedsYou {
                 // Honest about the wake: a session with no inbox watcher sleeps
                 // through the request and runs on its next message instead.
                 note = item.approved
-                    ? "approved\(item.approvedAt.map { " " + age($0) } ?? "") · the session was asked to run it; if it is idle, it runs on your next message to it"
+                    ? "approved\(item.approvedAt.map { " " + age($0) } ?? "") · runs on its next turn"
                     : where_ + when
             case .armedApproval: note = "typed, never used; the session ended" + when
             case .unreadable: note = "the file is damaged; an agent may be waiting. Cancel removes it, then ask the session to try again" + when
@@ -346,8 +353,10 @@ func probeApprove() -> String {
     }
     let items = all.filter { $0.kind == .push }
     check("the held push is listed", items.count == 1)
+    // every row the ended group holds, shown or folded under its summary
+    let endedRows = (NeedsYou.groups(items) {}.last?.rows ?? []).flatMap { [$0] + $0.children }.dropFirst()
     check("an ended session gets no Approve button",
-          NeedsYou.groups(items) {}.last?.rows.dropFirst().first?.buttons.contains { $0.label == "Approve" } == false)
+          !endedRows.isEmpty && !endedRows.contains { $0.buttons.contains { $0.label == "Approve" } })
     if let item = items.first {
         check("approve reports success", NeedsYou.approve(item) == nil)
         check("the approval file the gate reads exists", fm.fileExists(atPath: dir + "/.push-approved-" + sid))

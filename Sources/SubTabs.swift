@@ -24,24 +24,25 @@ struct SubTabStrip: View {
     let pick: (String) -> Void
 
     var body: some View {
-        // too many for the width: the unchosen pills drop to their icons, the chosen one keeps its word
-        ViewThatFits(in: .horizontal) { row(named: true); row(named: false) }
+        // Too many for the width: first every pill keeps its word in a tighter row, and only
+        // past that do the unchosen pills drop to their icons, so a first reader can name them.
+        ViewThatFits(in: .horizontal) { row(named: true); row(named: true, tight: true); row(named: false) }
     }
 
-    private func row(named: Bool) -> some View {
-        HStack(spacing: 6) {
+    private func row(named: Bool, tight: Bool = false) -> some View {
+        HStack(spacing: tight ? 4 : 6) {
             ForEach(items) { s in
                 let on = s.id == selected
                 Button { pick(s.id) } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: tight ? 4 : 5) {
                         Image(systemName: s.icon).font(.sbIcon(10.5))
-                        if named || on { Text(s.title).font(.sb(11.5, weight: on ? .semibold : .regular)).lineLimit(1) }
+                        if named || on { Text(s.title).font(.sb(tight ? 11 : 11.5, weight: on ? .semibold : .regular)).lineLimit(1) }
                         if let n = s.badge { TabBadge(count: n, onAccent: false) }
                         else if let l = s.problem { ProblemMark(level: l) }
                     }
                     .fixedSize()
                     .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .padding(.horizontal, tight ? 6 : 9).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06)))
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }

@@ -92,18 +92,28 @@ enum Catalog {
     }
 
     static func row(_ e: CatalogEntry, key: String) -> SystemRow {
-        // The summary is already one sentence; it wraps in full rather than ending in "…".
+        // A row is its name and, under it, its state in a few words (the tag). The summary
+        // sentence is read when the row opens, so a long list stays one glance tall.
         let summary = e.summary.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\n", with: " ")
-        let note = [e.tag, summary.isEmpty ? nil : summary].compactMap { $0 }.joined(separator: " · ")
         let state: SystemRow.State = e.count.map { .count($0.0, $0.1) } ?? .off
-        var r = SystemRow(label: e.name, state: state, note: note, tip: e.summary)
+        var r = SystemRow(label: e.name, state: state, note: e.tag ?? "", tip: summary.isEmpty ? e.name : summary)
         // Name and path both: one config file can hold several entries.
         r.key = key + "::" + (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? "")
         r.showsBadge = e.count != nil
-        r.noteLines = 0
+        r.noteLines = 1
         r.buttons = e.actions
         r.struck = e.off
-        var kids: [SystemRow] = e.details.enumerated().map { i, d in
+        // The summary leads the opened row, unless a detail already says the same thing.
+        let saidAlready = e.details.contains { $0.1 == e.summary || $0.1 == summary }
+        var about: [SystemRow] = []
+        if !summary.isEmpty, !saidAlready {
+            var a = SystemRow(label: "About", state: .off, note: summary, tip: summary)
+            a.key = key + "::" + (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? "") + "-about"
+            a.showsBadge = false
+            a.noteLines = 0
+            about = [a]
+        }
+        var kids: [SystemRow] = about + e.details.enumerated().map { i, d in
             var c = SystemRow(label: d.0, state: .off, note: d.1, tip: d.1)
             c.key = r.key! + "-d\(i)"
             c.showsBadge = false

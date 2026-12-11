@@ -362,6 +362,8 @@ private struct TimersList: View {
     @ObservedObject private var runs = Runs.shared
     /// Where the next timer runs: this Mac, or the phone. Starts on this Mac each time the tab opens.
     @State private var device = Runs.me
+    /// Whether the timers that went off over a day ago are shown, or folded into one line.
+    @State private var showOld = false
 
     private func start(_ label: String, _ color: String, _ fireAt: Date, template: String? = nil) {
         runs.start(label: label, color: color, fireAt: fireAt, on: device, template: template)
@@ -465,14 +467,33 @@ private struct TimersList: View {
                 Text("No timers. Name one, pick a colour, press Start.").font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             } else {
-                Card {
-                    ReorderStack(items: timers.timers, move: { timers.move($0, to: $1) }, commit: { timers.save() }) { i, t, grip in
-                        VStack(spacing: 0) {
-                            if i > 0 { Divider().padding(.leading, PT.rowH) }
-                            TimerRow(timer: t, timers: timers, nav: nav, grip: grip)
-                                .revealFlash("timer-" + t.id).id("timer-" + t.id)
+                // A timer that went off over a day ago folds into one line (owner, 2026-12-11).
+                let dayAgo = Date().addingTimeInterval(-86_400)
+                let old = timers.timers.filter { ($0.firedAt ?? .distantFuture) <= dayAgo }
+                let shown = showOld ? timers.timers : timers.timers.filter { ($0.firedAt ?? .distantFuture) > dayAgo }
+                if !shown.isEmpty {
+                    Card {
+                        ReorderStack(items: shown, move: { timers.move($0, to: $1) }, commit: { timers.save() }) { i, t, grip in
+                            VStack(spacing: 0) {
+                                if i > 0 { Divider().padding(.leading, PT.rowH) }
+                                TimerRow(timer: t, timers: timers, nav: nav, grip: grip)
+                                    .revealFlash("timer-" + t.id).id("timer-" + t.id)
+                            }
                         }
                     }
+                }
+                if !old.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath").font(.sbIcon(10)).foregroundStyle(.secondary)
+                        Text("\(old.count) went off over a day ago").font(PT.caption).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Button(showOld ? "Hide" : "Show") { withAnimation(Motion.fast) { showOld.toggle() } }
+                            .buttonStyle(.link).font(PT.caption)
+                        Button("Clear") { old.forEach { timers.remove($0) } }
+                            .buttonStyle(.link).font(PT.caption)
+                            .help("Remove the \(old.count) timers that went off over a day ago")
+                    }
+                    .padding(.horizontal, 4)
                 }
             }
             PhoneRunsSection(runs: runs)
