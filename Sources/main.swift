@@ -6,6 +6,7 @@
 //   --dump                  print every Machine-tab row
 //   --dump-policy [--scope <dir>]
 //   --snapshot <out.png> [--tab <tab id, e.g. agents, rules, notes, controls>] [--light] [--scope <dir>] [--expand] [--palette | --hints] [--focus <row key>]
+//                           [--fold-open "tab::Section|..."] [--fold-shut "tab::Section|..."]   (any snapshot flag: sections open or folded for the picture only)
 //   --snapshot-kit <out.png> [--light]   every shared row, lamp, card and control on one page
 //   --probe-timers          exercise the timed-flip engine on Keep Awake
 //   --probe-controls        write volume, mute and brightness back to themselves
@@ -32,6 +33,10 @@ func argAfter(_ flag: String) -> String? {
 let args = CommandLine.arguments
 // headless renders at a chosen size (sm, md, lg) without touching the saved choice
 if let z = argAfter("--size").flatMap(UISize.init(rawValue:)) { UIScale.override = z }
+// --fold-open / --fold-shut "tab::Section|tab::Other": draw those sections open or folded in a picture, in memory only
+for (flag, folded) in [("--fold-open", false), ("--fold-shut", true)] {
+    if let list = argAfter(flag) { for k in list.split(separator: "|") { FoldMemory.shared.preview(String(k), folded: folded) } }
+}
 if args.contains("--help") || args.contains("-h") {
     print("""
     Switchboard: the menu bar app. With no flags it runs in the menu bar; a second
@@ -227,7 +232,7 @@ if args.contains("--time-tabs") {
     exit(0)
 }
 if args.contains("--probe-quick") {
-    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook()).joined(separator: "\n")
+    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds()).joined(separator: "\n")
     print(r)
     exit(r.contains("FAIL") ? 1 : 0)
 }

@@ -94,7 +94,59 @@ struct KitLamp: View {
             }
         }
         .frame(width: d, height: d)
+        // a lamp that changes aspect fades to its new colour instead of jumping
+        .animation(Motion.fast, value: aspect)
     }
+}
+
+// ── Press, change ───────────────────────────────────────────────────────────
+
+/// A button style that shows a press: the label dims onto the hover fill while the button is held,
+/// and fades back when it lets go. It draws nothing at rest.
+struct KitPressStyle: ButtonStyle {
+    var radius: CGFloat = 5
+
+    func makeBody(configuration: Configuration) -> some View {
+        Pressed(label: configuration.label, pressed: configuration.isPressed, radius: radius)
+    }
+
+    private struct Pressed: View {
+        let label: ButtonStyleConfiguration.Label
+        let pressed: Bool
+        let radius: CGFloat
+        @Environment(\.look) private var look
+
+        var body: some View {
+            label
+                .opacity(pressed ? 0.6 : 1)
+                .background(RoundedRectangle(cornerRadius: radius).fill(look.cardHover.color).opacity(pressed ? 1 : 0))
+                .animation(Motion.fast, value: pressed)
+        }
+    }
+}
+
+/// Lights the background with the hover fill when `value` changes while the view is on screen, then
+/// fades it over the slow speed. It never fires when the view first appears, and not at all under Reduce Motion.
+private struct ChangeFlash<V: Equatable>: ViewModifier {
+    let value: V
+    @State private var lit = false
+    @Environment(\.look) private var look
+
+    func body(content: Content) -> some View {
+        content
+            .background(look.cardHover.color.opacity(lit ? 1 : 0).allowsHitTesting(false))
+            .onChange(of: value) { _ in
+                guard !Motion.reduced else { return }
+                var jump = Transaction(); jump.disablesAnimations = true
+                withTransaction(jump) { lit = true }
+                DispatchQueue.main.async { withAnimation(Motion.slow) { lit = false } }
+            }
+    }
+}
+
+extension View {
+    /// A one-time flash when `value` changes while this is on screen.
+    func changeFlash<V: Equatable>(value: V) -> some View { modifier(ChangeFlash(value: value)) }
 }
 
 // ── Section plate ───────────────────────────────────────────────────────────
@@ -105,10 +157,22 @@ struct KitLamp: View {
 struct KitSection<Trailing: View>: View {
     let title: String
     var icon: String?
-    @ViewBuilder var trailing: Trailing
+    let trailing: Trailing
+    private var after: AnyView?
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var space
     @Environment(\.colorScheme) private var scheme
+
+    init(title: String, icon: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title; self.icon = icon; self.trailing = trailing()
+    }
+
+    /// Something right after the name, before the rule: a count, a lamp.
+    func afterTitle<V: View>(_ view: V) -> Self {
+        var copy = self
+        copy.after = AnyView(view)
+        return copy
+    }
 
     var body: some View {
         let symbol = icon ?? Icons.section[title]
@@ -118,6 +182,7 @@ struct KitSection<Trailing: View>: View {
                     .foregroundStyle(look.line(space).color).frame(width: si(14))
             }
             plate
+            if let after { after }
             rule
             trailing
         }
@@ -422,6 +487,7 @@ struct KitRow<Control: View, Slot: View>: View {
             }
         }
         .background(hover && !focused ? look.cardHover.color.opacity(0.55) : .clear)
+        .changeFlash(value: state?.text)
         .overlay(alignment: .leading) {
             if shownIndent {
                 Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
@@ -741,7 +807,7 @@ struct KitBoardRow<Slot: View>: View {
     var body: some View {
         let core = HStack(spacing: KitCol.gap) {
             if let action {
-                Button(action: action) { main.contentShape(Rectangle()) }.buttonStyle(.plain)
+                Button(action: action) { main.contentShape(Rectangle()) }.buttonStyle(KitPressStyle())
             } else {
                 main
             }
@@ -757,6 +823,7 @@ struct KitBoardRow<Slot: View>: View {
         .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
         .frame(minHeight: KitCol.height)
         .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
+        .changeFlash(value: state)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         if let helpText { core.help(helpText) } else { core }
@@ -828,6 +895,116 @@ struct KitSignalHead: View {
     @ViewBuilder private func lens(_ a: Aspect) -> some View {
         if a == aspect { KitLamp(aspect: a) }
         else { Circle().fill(Color.white.opacity(0.09)).frame(width: si(9), height: si(9)) }
+    }
+}
+
+// ── Focal strip ─────────────────────────────────────────────────────────────
+
+/// What the focal strip's first mark is: a signal head or a single lamp.
+enum KitFocalMark { case head(Aspect), lamp(Aspect) }
+
+/// The strip's figure: a count on flap tiles, or a few condensed words.
+enum KitFocalFigure { case flap(Int), text(String), none }
+
+/// The one fact a tab leads with, drawn as the hover card's Now focal is: a mark, a figure, a word in
+/// plate capitals, a caption under it and a control at the far end. At panel size it stays inside
+/// 48 points; `tall` is the card's roomier padding.
+struct KitFocal<Caption: View, Trailing: View>: View {
+    let mark: KitFocalMark
+    let figure: KitFocalFigure
+    let word: String
+    var tall = false
+    let caption: Caption
+    let trailing: Trailing
+    @Environment(\.look) private var look
+
+    init(mark: KitFocalMark, figure: KitFocalFigure = .none, word: String, tall: Bool = false,
+         @ViewBuilder caption: () -> Caption, @ViewBuilder trailing: () -> Trailing) {
+        self.mark = mark; self.figure = figure; self.word = word; self.tall = tall
+        self.caption = caption(); self.trailing = trailing()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: look.radius.card)
+        HStack(spacing: sc(12)) {
+            switch mark {
+            case .head(let a): KitSignalHead(aspect: a)
+            case .lamp(let a): KitLamp(aspect: a)
+            }
+            switch figure {
+            case .flap(let n): KitFlap(value: n, size: tall ? 26 : 24)
+            case .text(let s): Text(s).font(PT.figure(22)).lineLimit(1)
+            case .none: EmptyView()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(word).font(PT.figure(15)).tracking(1.2).lineLimit(1)
+                caption
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, sc(11)).padding(.vertical, tall ? sc(8) : sc(1.5))
+        .background(shape.fill(look.boardFill.color))
+        .overlay(shape.strokeBorder(look.cardLine.color))
+    }
+}
+
+extension KitFocal where Trailing == EmptyView {
+    init(mark: KitFocalMark, figure: KitFocalFigure = .none, word: String, tall: Bool = false,
+         @ViewBuilder caption: () -> Caption) {
+        self.init(mark: mark, figure: figure, word: word, tall: tall, caption: caption, trailing: { EmptyView() })
+    }
+}
+
+extension KitFocal where Caption == EmptyView, Trailing == EmptyView {
+    init(mark: KitFocalMark, figure: KitFocalFigure = .none, word: String, tall: Bool = false) {
+        self.init(mark: mark, figure: figure, word: word, tall: tall, caption: { EmptyView() }, trailing: { EmptyView() })
+    }
+}
+
+// ── Summary line ────────────────────────────────────────────────────────────
+
+/// One bit of a tab's summary: a lamp, some words, and what a click on it does, if anything.
+struct KitSummaryBit {
+    var words: String
+    var lamp: Aspect?
+    var action: (() -> Void)?
+    init(_ words: String, lamp: Aspect? = nil, action: (() -> Void)? = nil) {
+        self.words = words; self.lamp = lamp; self.action = action
+    }
+}
+
+/// The line that says what state a tab is in: up to four bits, a faint dot between them. A fifth bit is
+/// dropped, never wrapped onto a second line.
+struct KitSummaryLine: View {
+    let bits: [KitSummaryBit]
+    @Environment(\.look) private var look
+
+    static let most = 4
+
+    var body: some View {
+        HStack(spacing: sc(7)) {
+            ForEach(Array(bits.prefix(Self.most).enumerated()), id: \.offset) { i, b in
+                if i > 0 { Text("·").foregroundStyle(look.faint.color) }
+                bit(b)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(PT.caption).lineLimit(1)
+        .padding(.horizontal, sc(3)).frame(height: sc(22))
+    }
+
+    @ViewBuilder private func bit(_ b: KitSummaryBit) -> some View {
+        let content = HStack(spacing: sc(5)) {
+            if let l = b.lamp { KitLamp(aspect: l) }
+            Text(b.words).lineLimit(1)
+                .foregroundStyle(b.lamp == .stop || b.lamp == .caution ? look.word(b.lamp!).color : Color.secondary)
+        }
+        if let act = b.action {
+            Button(action: act) { content.contentShape(Rectangle()) }.buttonStyle(KitPressStyle())
+        } else {
+            content
+        }
     }
 }
 
@@ -904,10 +1081,31 @@ struct KitGallery: View {
                     KitBoardRow(lamp: .caution, hold: true, name: "Stand down", small: "at 95%")
                 }
             }
+            KitSection(title: "Focal and summary")
+            KitFocal(mark: .head(.caution), figure: .flap(2), word: "Waiting",
+                     caption: { Text("oldest 4m").font(.sb(12)).foregroundStyle(.secondary) },
+                     trailing: { Text("Approvals ›").font(.sb(12)).foregroundStyle(.secondary) })
+            KitSummaryLine(bits: [KitSummaryBit("2 changed", lamp: .caution), KitSummaryBit("1 timed", lamp: .changed),
+                                  KitSummaryBit("rpi online", lamp: .clear), KitSummaryBit("45 rows")])
+            KitFoldSection(title: "An open section", icon: "square.stack", count: 2, lamp: .caution) {
+                KitCard {
+                    VStack(spacing: 0) {
+                        KitRow(mark: .lamp(.caution), name: "A row inside", state: KitState("1", aspect: .caution))
+                        KitRule()
+                        KitRow(mark: .lamp(.clear), name: "Another", state: KitState("On"))
+                    }
+                }
+            }
+            KitFoldSection(title: "A folded section", icon: "square.stack", count: 31, lamp: .stop, words: "3 down") {
+                KitCard { KitRow(name: "Never built while folded") }
+            }
         }
         .padding(PT.gap)
         .frame(width: PT.width)
+        .environment(\.foldScope, "kit")
     }
+
+    init() { FoldMemory.shared.preview("kit::A folded section", folded: true) }
 }
 
 // ── Hint line ───────────────────────────────────────────────────────────────

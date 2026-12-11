@@ -277,13 +277,13 @@ struct UsageTabView: View {
         VStack(alignment: .leading, spacing: SBStyle.gap) {
             if !policy.hiddenSections.contains("usage::Claude") {
                 section("Claude", link: ("Usage page", "https://claude.ai/settings/usage"), state: usage.claudeState,
-                        asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again") {
+                        asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again",
+                        lamp: lamp(usage.claude)) {
                     claudeCard
                 }
             }
             if pol("model.fable") != nil {
-                VStack(alignment: .leading, spacing: 5) {
-                    KitSection(title: "Heavy models", icon: "cpu")
+                KitFoldSection(title: "Heavy models", icon: "cpu") {
                     KitCard {
                         VStack(spacing: 0) {
                             policyRow("model.fable", divider: false)
@@ -299,14 +299,14 @@ struct UsageTabView: View {
             if !policy.hiddenSections.contains("usage::Codex") {
                 section("Codex", link: ("Usage page", "https://chatgpt.com/settings/usage?tab=overview"),
                         state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
-                        refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers") {
+                        refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers",
+                        lamp: lamp(usage.codex)) {
                     codexCard
                 }
             }
             let rest = policy.items.filter { PolicyItem.isUsageLimit($0) && !Self.placed.contains($0.key) }
             if !rest.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    KitSection(title: "Other limits", icon: "slider.horizontal.3")
+                KitFoldSection(title: "Other limits", icon: "slider.horizontal.3", count: rest.count) {
                     KitCard {
                         VStack(spacing: 0) {
                             ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in
@@ -475,41 +475,51 @@ struct UsageTabView: View {
     /// is trouble or nothing to show, then the card.
     private func section<C: View>(_ title: String, link: (String, String), state: ReadingState,
                                   asOf: Date? = nil, busySince: Date? = nil, refresh: (() -> Void)? = nil,
-                                  refreshLabel: String = "Refresh",
-                                  @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            KitSection(title: title) {
-                HStack(spacing: sc(6)) {
-                    // how old the reading is, on the plate's own line, just left of refresh
-                    if let d = asOf {
-                        HStack(spacing: 3) {
-                            Image(systemName: "stopwatch").font(.sbIcon(9))
-                            Text(age(d)).monospacedDigit()
-                        }
-                        .font(SBStyle.caption)
-                        .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
-                        .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
-                        .padding(.trailing, 4)
+                                  refreshLabel: String = "Refresh", lamp: Aspect? = nil,
+                                  @ViewBuilder _ content: @escaping () -> C) -> some View {
+        KitFoldSection(title: title, lamp: lamp, trailing: {
+            HStack(spacing: sc(6)) {
+                // how old the reading is, on the plate's own line, just left of refresh
+                if let d = asOf {
+                    HStack(spacing: 3) {
+                        Image(systemName: "stopwatch").font(.sbIcon(9))
+                        Text(age(d)).monospacedDigit()
                     }
-                    if let r = refresh {
-                        if let since = busySince { PendingMark(since: since) }
-                        else {
-                            Button(action: r) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
-                                .buttonStyle(.borderless).foregroundStyle(.secondary)
-                                .help(refreshLabel)
-                                .keyRow("usage-refresh-" + title, RowKeyActions(primary: r))
-                        }
-                    }
-                    Link(destination: URL(string: link.1)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                        .foregroundStyle(.secondary)
-                        .help(link.0 + ": " + link.1)
-                        .keyRow("usage-link-" + title, RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link.1)!) }))
+                    .font(SBStyle.caption)
+                    .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
+                    .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
+                    .padding(.trailing, 4)
                 }
+                if let r = refresh {
+                    if let since = busySince { PendingMark(since: since) }
+                    else {
+                        Button(action: r) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
+                            .buttonStyle(.borderless).foregroundStyle(.secondary)
+                            .help(refreshLabel)
+                            .keyRow("usage-refresh-" + title, RowKeyActions(primary: r))
+                    }
+                }
+                Link(destination: URL(string: link.1)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
+                    .foregroundStyle(.secondary)
+                    .help(link.0 + ": " + link.1)
+                    .keyRow("usage-link-" + title, RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link.1)!) }))
             }
+        }, content: {
             // a fresh reading's age already sits on the plate; only trouble gets its own line
             if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(.horizontal, 4) }
             KitCard { content() }
+        })
+    }
+
+    /// The worst a window's bar says: stop past its danger line, caution past its warn line.
+    private func lamp(_ windows: [UsageWindow]) -> Aspect? {
+        var out: Aspect?
+        for w in windows {
+            let t = thresholds(for: w)
+            if w.pct >= t.danger { return .stop }
+            if w.pct >= t.warn { out = .caution }
         }
+        return out
     }
 }
 

@@ -53,7 +53,7 @@ struct SwitchboardConcern: Identifiable {
     let icon: String           // SF Symbol for the tab and subtitle
     let footer: String
     let footerIcon: String
-    let content: AnyView
+    var content: AnyView
     /// Runs when the panel opens and on the footer's reload button.
     var refresh: () -> Void = {}
     /// Stays above the scrolling content, such as a search field.
@@ -122,7 +122,12 @@ enum SwitchboardConcerns {
                                           pinned: AnyView(SearchField(text: Binding(get: { policy.queries["settings"] ?? "" },
                                                                                     set: { policy.queries["settings"] = $0 }),
                                                                       prompt: "Search tabs, sections and preview items")))
-        return (tabs + [settings]).map { FooterFacts.decorate($0, policy: policy, lights: lights) }
+        return (tabs + [settings]).map { c in
+            var c = FooterFacts.decorate(c, policy: policy, lights: lights)
+            // every section inside folds under this tab's id, in the panel and on a desk panel alike
+            c.content = AnyView(FoldScoped(tab: c.id, store: policy, content: c.content))
+            return c
+        }
     }
 
     private static func registry(policy: PolicyStore, usage: UsageStore, lights: LightsStore, controls: ControlsStore) -> [SwitchboardConcern] {
@@ -274,10 +279,12 @@ struct PolicyPanel: View {
                 // does not leave the popover padded with space.
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: true) {
-                        current.content.background(GeometryReader { g in
+                        // a new tab fades in; the panel's height snaps, since animating it would lay out every row each frame
+                        current.content.id(current.id).transition(Motion.fade).background(GeometryReader { g in
                             Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
                         })
                     }
+                    .animation(Motion.fast, value: current.id)
                     // a link that lands on a row brings it into view, then the row flashes
                     .onReceive(Reveal.shared.$key) { k in
                         guard let k else { return }
@@ -367,7 +374,7 @@ struct PolicyPanel: View {
             Image(systemName: symbol).font(.sbIcon(12, weight: .medium))
                 .frame(width: sc(26), height: sc(26)).contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(KitPressStyle())
         .foregroundStyle(on ? tint : Color.secondary)
         .keyRing(keys.zone == .spaces && keys.spacePick == ring, radius: 5, tint: tint)
         .help(help)
@@ -499,6 +506,7 @@ struct AgentsTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PT.gap) {
+            TabShapeHeader(tab: "agents", store: store)
             HStack(spacing: 6) {
                 Text("Applies to").font(PT.caption).foregroundStyle(.secondary)
                 scopeMenu
@@ -537,8 +545,7 @@ struct AgentsTabView: View {
             // they show under Everywhere only, never as a project override.
             if !store.scopeIsProject {
                 ForEach(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "agents" }) { g in
-                    VStack(alignment: .leading, spacing: 5) {
-                        GroupHeader(name: g.title)
+                    KitFoldSection(title: g.title, count: g.rows.count, lamp: SectionState.lamp(for: g.rows)) {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {
                             let columns = SystemRowView.Columns(g.rows)
@@ -644,26 +651,53 @@ struct SystemTabView: View {
     /// snapshot still builds them; only where they are drawn changes.
     static let groupHome: [String: String] = Visibility.groupTab.filter { $0.value != "system" }
 
-    private var groups: [SystemGroup] {
+    /// The tab's id, which keys its folds, its shape and its search.
+    private var tabID: String {
         switch source {
-        case .machine: return store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil }
-        case .remote: return store.remoteGroups
-        case .approvals: return store.needGroups
+        case .machine: return "system"
+        case .remote: return "remote"
+        case .approvals: return "approvals"
+        case .catalog(let id): return id
+        }
+    }
+
+    /// The groups a list tab draws once Settings' hidden sections and the scope filter are applied.
+    static func visible(_ groups: [SystemGroup], tab: String, hidden: Set<String>, scope: String) -> [SystemGroup] {
+        groups.filter { g in
+            if hidden.contains(tab + "::" + g.title) { return false }
+            switch scope {
+            case "everywhere": return !g.title.hasPrefix("Project")
+            case "project": return g.title.hasPrefix("Project")
+            default: return true
+            }
+        }
+    }
+
+    /// The sections the owner reads: the reader's groups, shaped by the tab, with a long list cut to a preview.
+    private var sections: [ShapedSection] {
+        let shape = TabShapes.of(tabID, store: store)
+        switch source {
+        case .machine: return shape.plan(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil })
+        case .remote: return shape.plan(store.remoteGroups)
+        case .approvals: return shape.plan(store.needGroups)
         case .catalog(let id):
             let q = store.queries[id] ?? ""
             let moved = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == id }
             // Sections titled "Project …" apply in one repo; the scope filter picks them in or out.
-            let scoped = (moved + (store.catalogs[id] ?? [])).filter { g in
-                if store.hiddenSections.contains(id + "::" + g.title) { return false }
-                switch store.queries[id + "::scope"] ?? "all" {
-                case "everywhere": return !g.title.hasPrefix("Project")
-                case "project": return g.title.hasPrefix("Project")
-                default: return true
-                }
-            }
-            let all = Catalog.filter(scoped, q)
-            return q.isEmpty ? all.map { Catalog.preview($0, tab: id, store: store) } : all
+            let scoped = Self.visible(moved + (store.catalogs[id] ?? []), tab: id, hidden: store.hiddenSections,
+                                      scope: store.queries[id + "::scope"] ?? "all")
+            let planned = shape.plan(Catalog.filter(scoped, q))
+            return q.isEmpty ? planned.map { previewed($0, tab: id) } : planned
         }
+    }
+
+    /// A section cut to its first rows plus "Show all"; its count and lamp still read every row.
+    private func previewed(_ s: ShapedSection, tab: String) -> ShapedSection {
+        var out = s
+        out.rows = Catalog.preview(s.group, tab: tab, store: store).rows
+        out.count = s.count ?? s.rows.count
+        out.lamp = s.lamp ?? SectionState.lamp(for: s.rows)
+        return out
     }
 
     private var retryable: Bool {
@@ -689,30 +723,48 @@ struct SystemTabView: View {
     }
 
     var body: some View {
+        let sections = sections
         VStack(alignment: .leading, spacing: PT.gap) {
-            if groups.isEmpty { emptyLine.padding(.horizontal, 4) }
+            TabShapeHeader(tab: tabID, store: store)
+            if sections.isEmpty { emptyLine.padding(.horizontal, 4) }
             // the Session group shows at once, so the tab is never empty while the first read runs
             else if case .machine = source, !store.systemReadOnce { ReadingStatus(state: .loading).padding(.horizontal, 4) }
-            ForEach(groups) { g in
-                VStack(alignment: .leading, spacing: 5) {
-                    GroupHeader(name: g.title)
-                    if let st = g.status {
+            ForEach(sections) { sec in
+                KitFoldSection(title: sec.title, icon: sec.icon, count: sec.count ?? SectionState.count(of: sec.rows),
+                               lamp: sec.lamp ?? SectionState.lamp(for: sec.rows), words: sec.words) {
+                    if let st = sec.status {
                         // Machine and Remote groups re-read through the snapshot; a list tab's own sections have no retry here.
                         ReadingStatus(state: st, retry: retryable ? { store.requestSystemRefresh() } : nil).padding(.horizontal, 4)
                     }
-                    if !g.rows.isEmpty {
+                    if !sec.rows.isEmpty {
                         Card {
-                            let columns = SystemRowView.Columns(g.rows)
-                            ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, row in
+                            let columns = SystemRowView.Columns(sec.rows)
+                            ForEach(Array(sec.rows.enumerated()), id: \.element.id) { i, row in
                                 if i > 0 { KitRule() }
                                 SystemRowView(row: row, store: store, columns: columns)
                             }
                         }
                     }
                 }
+                .transition(Motion.arrive)
             }
         }
+        // a tab's first read lands as its sections arrive; later reads change values in place
+        .animation(Motion.slow, value: sections.isEmpty)
         .padding(PT.gap)
+    }
+}
+
+/// The focal strip and the summary line a tab's shape gives it, above its sections. A tab on the default shape draws neither.
+struct TabShapeHeader: View {
+    let tab: String
+    @ObservedObject var store: PolicyStore
+
+    var body: some View {
+        let shape = TabShapes.of(tab, store: store)
+        let bits = shape.summary()
+        if let focal = shape.focal { focal() }
+        if !bits.isEmpty { KitSummaryLine(bits: bits) }
     }
 }
 
@@ -724,8 +776,8 @@ private struct PolicyGroupView: View {
     @ObservedObject var store: PolicyStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            GroupHeader(name: name)
+        // a folded plate still says when something in it is not at its default
+        KitFoldSection(title: name, count: items.count, lamp: items.contains { !$0.isDefault } ? .changed : nil) {
             Card {
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                     if i > 0 { KitRule() }
@@ -1025,7 +1077,7 @@ struct SystemRowView: View {
     }
 
     /// Which signal a tint stands for, told by its hue: red stops, amber cautions, grey says nothing, the rest is clear.
-    private static func aspect(of tint: NSColor) -> Aspect? {
+    static func aspect(of tint: NSColor) -> Aspect? {
         var out: Aspect?
         NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
             guard let c = tint.usingColorSpace(.sRGB) else { return }
@@ -2013,6 +2065,11 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         } else {
             show(tab: tab)
         }
+        // a row inside a folded section opens that section for this visit, without changing what the owner folded
+        let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.needGroups
+        if let title = FoldMemory.section(holding: key, in: sections) ?? store.items.first(where: { $0.key == key })?.group {
+            FoldMemory.shared.reveal(FoldMemory.key(tab, title))
+        }
         // after the tab has drawn its rows, so the row is there to scroll to
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Reveal.shared.show(key) }
     }
@@ -2102,6 +2159,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // a section opened by a jump goes back to how the owner left it
+        FoldMemory.shared.clearReveals()
         ticker?.invalidate()
         ticker = nil
         capturing = false

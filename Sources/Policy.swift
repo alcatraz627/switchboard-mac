@@ -239,6 +239,8 @@ struct SystemRow: Identifiable {
     var timerKey: String? = nil
     /// A stable identity when labels can repeat (two jobs with one name).
     var key: String? = nil
+    /// Something is wrong with what the row shows; a folded section holding it keeps a warning lamp.
+    var broken = false
     /// Rows that open inside the card when this row is clicked, in place of a
     /// native menu.
     var children: [SystemRow] = []

@@ -26,6 +26,12 @@ enum Motion {
         reduced ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)), removal: .opacity)
     }
 
+    /// A new view fades in where the old one was; the old one goes at once, so a panel measuring
+    /// its content never sees two tabs' worth of height.
+    static var fade: AnyTransition {
+        reduced ? .identity : .asymmetric(insertion: .opacity, removal: .identity)
+    }
+
     /// A page turn: the new page comes in a short way from the side it lies on.
     static func turn(forward: Bool) -> AnyTransition {
         guard !reduced else { return .identity }

@@ -120,7 +120,8 @@ enum RulesCatalog {
             let broken = !exists || tag == "not wired"
             let name: String = path.hasPrefix(hookDir + "/") ? (path as NSString).lastPathComponent
                 : abbreviateHome(path).replacingOccurrences(of: "~/.claude/scripts/", with: "")
-            let entry = CatalogEntry(name: name, summary: about, details: details, path: exists ? path : nil, tag: tag)
+            var entry = CatalogEntry(name: name, summary: about, details: details, path: exists ? path : nil, tag: tag)
+            entry.broken = broken
             return (broken, entry)
         }
         // Problems first, then by name.

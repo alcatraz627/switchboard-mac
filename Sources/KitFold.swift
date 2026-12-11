@@ -1,8 +1,9 @@
 // KitFold.swift
-// Rows that belong to a switch: shown while the switch is on, folded away while it
-// is off. Every such group in the app uses this one part, so each folds with the
-// same motion and none is half wired (a governed row left outside the fold).
-// How to use it: docs/dev/design-kit.md, "Folds".
+// Two kinds of fold. `KitFold` hides the rows a switch governs while the switch is
+// off. `KitFoldSection` folds a whole section down to its plate and remembers it, per
+// tab and section, across opens and launches. Every such group in the app uses one of
+// these two parts, so each folds with the same motion and none is half wired.
+// How to use them: docs/dev/design-kit.md, "Folds".
 
 import SwiftUI
 
@@ -37,4 +38,285 @@ extension View {
     func foldMotion(_ states: [Bool]) -> some View {
         animation(Motion.slow, value: states)
     }
+}
+
+// ── Sections that fold and stay folded ──────────────────────────────────────
+
+private struct FoldScopeKey: EnvironmentKey { static let defaultValue = "" }
+private struct FoldSearchingKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The tab whose sections these are ("agents"), or "card.<page>" on the hover card. A section's
+    /// fold is remembered under this and its title, so no call site passes a tab id.
+    var foldScope: String {
+        get { self[FoldScopeKey.self] }
+        set { self[FoldScopeKey.self] = newValue }
+    }
+    /// The tab's search box holds a query: every section draws open, and what the owner folded is left alone.
+    var foldSearching: Bool {
+        get { self[FoldSearchingKey.self] }
+        set { self[FoldSearchingKey.self] = newValue }
+    }
+}
+
+/// Which sections the owner folded or opened, by "tab::section". A key absent here takes its default.
+///
+/// It is written on a click or a key and never read on a timer, so a closed panel pays nothing for it.
+/// Only keys the owner touched are stored, so changing a default later reaches every section they never touched.
+final class FoldMemory: ObservableObject {
+    static let shared = FoldMemory()
+    static let key = "switchboard.foldedSections"
+
+    /// Sections that start folded: long or rare, and a fold still shows their count and worst lamp.
+    static let defaults: Set<String> = [
+        "agents::Gates", "plugins::Plugins off", "plugins::In projects",
+        "rules::Scoped rules", "rules::Hook scripts",
+        "library::Knowledge", "library::Personas", "library::Parked skills", "library::Scripts",
+        "ledger::All mistakes", "queue::Agent asks",
+        "runtime::Background", "schedules::At login", "schedules::Session duties",
+        "approvals::Ended sessions", "notes::From agents", "timers::Older", "saved::#archive",
+    ]
+
+    /// true = folded.
+    @Published private(set) var set: [String: Bool]
+    /// Sections opened by a jump to a row inside them, until the panel closes. Never written.
+    @Published private(set) var openForNow: Set<String> = []
+    private let store: UserDefaults
+    /// The titles each scope has drawn, so ⌥-click reaches all of a tab's sections.
+    private var seen: [String: Set<String>] = [:]
+
+    init(store: UserDefaults = AppDefaults.store) {
+        self.store = store
+        set = (store.dictionary(forKey: Self.key) as? [String: Bool]) ?? [:]
+    }
+
+    static func key(_ scope: String, _ title: String) -> String { scope + "::" + title }
+
+    func isFolded(_ key: String) -> Bool { set[key] ?? Self.defaults.contains(key) }
+
+    /// Whether the section draws its rows: a search or a reveal opens it without touching memory.
+    func isOpen(_ key: String, searching: Bool = false) -> Bool {
+        searching || openForNow.contains(key) || !isFolded(key)
+    }
+
+    /// Folds an open section or opens a folded one, and remembers it.
+    func toggle(_ key: String) {
+        let fold = isOpen(key)
+        openForNow.remove(key)
+        write([key: fold])
+    }
+
+    /// Folds or opens every section the scope has drawn, as ⌥-click does in a Finder outline.
+    func setAll(scope: String, folded: Bool) {
+        let keys = (seen[scope] ?? []).map { Self.key(scope, $0) }
+        guard !keys.isEmpty else { return }
+        openForNow.subtract(keys)
+        write(Dictionary(uniqueKeysWithValues: keys.map { ($0, folded) }))
+    }
+
+    /// True while any section of the scope that has drawn is open.
+    func anyOpen(scope: String) -> Bool {
+        (seen[scope] ?? []).contains { isOpen(Self.key(scope, $0)) }
+    }
+
+    func noteSeen(scope: String, title: String) { seen[scope, default: []].insert(title) }
+
+    /// A jump to a row inside a folded section opens it for the rest of this panel visit.
+    func reveal(_ key: String) { if isFolded(key) { openForNow.insert(key) } }
+    func clearReveals() { if !openForNow.isEmpty { openForNow = [] } }
+
+    /// Folds or opens a section for a picture, in memory only.
+    func preview(_ key: String, folded: Bool) { set[key] = folded }
+
+    private func write(_ changes: [String: Bool]) {
+        var d = set
+        d.merge(changes) { _, new in new }
+        set = d
+        store.set(d, forKey: Self.key)
+    }
+
+    /// The title of the section whose rows hold `rowKey` (a row's key or label, or a child's), if any.
+    static func section(holding rowKey: String, in groups: [SystemGroup]) -> String? {
+        func holds(_ r: SystemRow) -> Bool { (r.key ?? r.label) == rowKey || r.children.contains(where: holds) }
+        return groups.first { $0.rows.contains(where: holds) }?.title
+    }
+}
+
+/// A section the owner can fold to its plate, remembered per tab and section.
+///
+/// A folded section draws its plate alone: the rows are not built, so they cost no layout, no
+/// tracking areas and no key registration. The plate keeps the count and the worst lamp, so a fold
+/// never hides a problem, and its `words` show only while folded.
+struct KitFoldSection<Trailing: View, Content: View>: View {
+    let title: String
+    var icon: String?
+    var count: Int?
+    var lamp: Aspect?
+    var words: String?
+    let trailing: Trailing
+    let content: () -> Content
+    private var gap: CGFloat = 5
+
+    @Environment(\.foldScope) private var scope
+    @Environment(\.foldSearching) private var searching
+    @Environment(\.look) private var look
+    @ObservedObject private var memory = FoldMemory.shared
+
+    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil,
+         @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.icon = icon; self.count = count; self.lamp = lamp; self.words = words
+        self.trailing = trailing(); self.content = content
+    }
+
+    /// The room between the plate and its rows, for a tab that keeps a tighter one.
+    func gap(_ points: CGFloat) -> Self {
+        var copy = self
+        copy.gap = points
+        return copy
+    }
+
+    private var key: String { FoldMemory.key(scope, title) }
+    private var open: Bool { memory.isOpen(key, searching: searching) }
+
+    var body: some View {
+        let open = open
+        VStack(alignment: .leading, spacing: 0) {
+            plate(open)
+            // clipped, so rows fade inside the section's edge instead of drawing over the one below
+            VStack(alignment: .leading, spacing: 0) {
+                if open {
+                    VStack(alignment: .leading, spacing: gap, content: content)
+                        .padding(.top, gap)
+                        .transition(Motion.arrive)
+                }
+            }
+            .clipped()
+        }
+        .onAppear { memory.noteSeen(scope: scope, title: title) }
+    }
+
+    private func plate(_ open: Bool) -> some View {
+        HStack(spacing: sc(6)) {
+            Button(action: tap) {
+                KitSection(title: title, icon: icon).afterTitle(bits(open)).contentShape(Rectangle())
+            }
+            .buttonStyle(KitPressStyle())
+            trailing
+            Button(action: tap) {
+                Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .animation(Motion.fast, value: open)
+                    .frame(width: si(18), height: sc(22)).contentShape(Rectangle())
+            }
+            .buttonStyle(KitPressStyle())
+        }
+        .help(searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
+        .keyRow("fold-" + key, RowKeyActions(isOpen: { memory.isOpen(key, searching: searching) },
+                                             setOpen: { want in
+                                                 if want != memory.isOpen(key, searching: searching) { tap() }
+                                             }),
+                name: title)
+    }
+
+    private func bits(_ open: Bool) -> some View {
+        HStack(spacing: sc(6)) {
+            if let count { Text("\(count)").font(PT.caption).foregroundStyle(look.faint.color) }
+            if let lamp { KitLamp(aspect: lamp) }
+            if !open, let words {
+                Text(words).font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1)
+            }
+        }
+    }
+
+    private func tap() {
+        // a search already shows everything; a click would change what comes back after it, not what is seen
+        guard !searching else { return }
+        let all = NSEvent.modifierFlags.contains(.option)
+        withAnimation(Motion.slow) {
+            if all { memory.setAll(scope: scope, folded: memory.anyOpen(scope: scope)) } else { memory.toggle(key) }
+        }
+    }
+}
+
+extension KitFoldSection where Trailing == EmptyView {
+    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.init(title: title, icon: icon, count: count, lamp: lamp, words: words, trailing: { EmptyView() }, content: content)
+    }
+}
+
+/// Sets the fold scope and the search flag for everything inside a tab, and follows the tab's query.
+struct FoldScoped<Content: View>: View {
+    let tab: String
+    @ObservedObject var store: PolicyStore
+    let content: Content
+
+    var body: some View {
+        content
+            .environment(\.foldScope, tab)
+            .environment(\.foldSearching, !(store.queries[tab] ?? "").isEmpty)
+    }
+}
+
+// ── Probe ───────────────────────────────────────────────────────────────────
+
+/// Checks the fold's promises without a mouse: defaults, memory across launches, search and reveal
+/// leaving memory alone, a hidden section staying out, and ⌥ reaching one tab only.
+func probeFolds() -> [String] {
+    var lines: [String] = []
+    func check(_ name: String, _ ok: Bool, _ got: String = "") {
+        lines.append("\(ok ? "ok  " : "FAIL") \(name)\(ok || got.isEmpty ? "" : " (got: \(got))")")
+    }
+    let suite = "sb-probe-folds-\(getpid())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let a = FoldMemory(store: defaults)
+    check("a section that starts folded reads folded with nothing stored",
+          a.isFolded("agents::Gates") && !a.isFolded("agents::Code") && defaults.dictionary(forKey: FoldMemory.key) == nil)
+
+    a.toggle("agents::Gates")
+    a.toggle("agents::Code")
+    let b = FoldMemory(store: defaults)
+    check("an open and a fold persist across a fresh memory on the same store",
+          !b.isFolded("agents::Gates") && b.isFolded("agents::Code"))
+    check("only the keys the owner touched are stored",
+          Set((defaults.dictionary(forKey: FoldMemory.key) ?? [:]).keys) == ["agents::Gates", "agents::Code"])
+
+    let before = defaults.dictionary(forKey: FoldMemory.key) as? [String: Bool]
+    check("a search opens a folded section without writing memory",
+          b.isOpen("agents::Code", searching: true) && b.isFolded("agents::Code")
+          && (defaults.dictionary(forKey: FoldMemory.key) as? [String: Bool]) == before)
+
+    b.reveal("agents::Code")
+    check("a reveal opens a folded section for now and writes nothing",
+          b.isOpen("agents::Code") && (defaults.dictionary(forKey: FoldMemory.key) as? [String: Bool]) == before)
+    b.clearReveals()
+    check("closing the panel puts a revealed section back", !b.isOpen("agents::Code"))
+
+    let scripts = SystemGroup(title: "Scripts", rows: [SystemRow(label: "x", state: .ok, note: "")])
+    let skills = SystemGroup(title: "Skills", rows: [SystemRow(label: "y", state: .ok, note: "")])
+    let shown = SystemTabView.visible([skills, scripts], tab: "library", hidden: ["library::Scripts"], scope: "all")
+    check("a hidden section is not drawn even though it starts folded",
+          FoldMemory(store: defaults).isFolded("library::Scripts") && shown.map(\.title) == ["Skills"], shown.map(\.title).joined(separator: ","))
+
+    let c = FoldMemory(store: defaults)
+    for t in ["One", "Two"] { c.noteSeen(scope: "tabA", title: t) }
+    c.noteSeen(scope: "tabB", title: "Other")
+    c.setAll(scope: "tabA", folded: true)
+    check("⌥ folds every section of one tab", c.isFolded("tabA::One") && c.isFolded("tabA::Two"))
+    check("and no section of another tab", !c.isFolded("tabB::Other"))
+    c.setAll(scope: "tabA", folded: false)
+    check("⌥ again opens them all", !c.isFolded("tabA::One") && !c.isFolded("tabA::Two") && c.anyOpen(scope: "tabA"))
+
+    func row(_ s: SystemRow.State, note: String = "") -> SystemRow { SystemRow(label: "r", state: s, note: note) }
+    check("a red count lights a stop lamp, an amber one caution, grey and green none",
+          SectionState.lamp(for: [row(.count(2, menuRed))]) == .stop
+          && SectionState.lamp(for: [row(.count(2, menuYellow))]) == .caution
+          && SectionState.lamp(for: [row(.count(2, .systemGray)), row(.ok), row(.on(menuGreen))]) == nil)
+    check("a note that starts with a warning sign is stop, and the worst row wins",
+          SectionState.lamp(for: [row(.count(1, menuYellow)), row(.off, note: "\u{26A0}\u{FE0E} missing")]) == .stop)
+    check("a section's key is its tab and its title", FoldMemory.key("rules", "Hook scripts") == "rules::Hook scripts")
+    return lines
 }

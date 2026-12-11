@@ -490,6 +490,8 @@ struct QuickCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .environment(\.lineSpace, lineSpace)
+        // a page's sections fold under the page they are on, on the card and on a desk panel alike
+        .environment(\.foldScope, "card." + state.page.rawValue)
     }
 
     /// One pill per page, the panel's tab grammar in small: an icon each, the
@@ -588,25 +590,25 @@ struct QuickCard: View {
         let split = QuickMetrics.boardSplit(count: all.count, open: boardOpen)
         return VStack(alignment: .leading, spacing: sc(6)) {
             if policy.hoverItems.contains(.approvals) { focal }
-            KitSection(title: "Board") {
-                if !all.isEmpty { Text("\(all.count)").font(PT.caption).foregroundStyle(look.faint.color) }
-            }
-            if all.isEmpty {
-                empty("Nothing needs you")
-            } else {
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(all.prefix(split.shown).enumerated()), id: \.element.id) { i, b in
-                            if i > 0 { KitRule() }
-                            boardRow(b)
-                        }
-                        if all.count > QuickMetrics.boardLines {
-                            KitRule()
-                            KitBoardRow(lamp: .idle, name: boardOpen ? "Show fewer" : "+\(split.hidden) more",
-                                        slot: { chevron(boardOpen ? "chevron.up" : "chevron.down") })
-                                .mark(Image(systemName: "ellipsis").font(.sbIcon(10)).foregroundStyle(.secondary))
-                                .onTap { withAnimation(Motion.fast) { boardOpen.toggle() } }
-                                .slotShown().rowHelp(boardOpen ? "Fold the board back" : "Show every row of the board")
+            KitFoldSection(title: "Board", count: all.isEmpty ? nil : all.count) {
+                if all.isEmpty {
+                    empty("Nothing needs you")
+                } else {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(all.prefix(split.shown).enumerated()), id: \.element.id) { i, b in
+                                if i > 0 { KitRule() }
+                                boardRow(b)
+                            }
+                            if all.count > QuickMetrics.boardLines {
+                                KitRule()
+                                KitBoardRow(lamp: .idle, name: boardOpen ? "Show fewer" : "+\(split.hidden) more",
+                                            slot: { chevron(boardOpen ? "chevron.up" : "chevron.down") })
+                                    .mark(Image(systemName: "ellipsis").font(.sbIcon(10)).foregroundStyle(.secondary))
+                                    // it opens more rows of the board, so it moves as a section does
+                                    .onTap { withAnimation(Motion.slow) { boardOpen.toggle() } }
+                                    .slotShown().rowHelp(boardOpen ? "Fold the board back" : "Show every row of the board")
+                            }
                         }
                     }
                 }
@@ -618,26 +620,16 @@ struct QuickCard: View {
     /// What waits on the owner, large: a signal head, the count on flap tiles, and the way to Approvals.
     private var focal: some View {
         let n = state.badges.first { $0.id == "approvals" }?.count ?? 0
-        let shape = RoundedRectangle(cornerRadius: look.radius.card)
-        return HStack(spacing: sc(12)) {
-            KitSignalHead(aspect: n > 0 ? .caution : .clear)
-            KitFlap(value: n)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("WAITING").font(PT.figure(15)).tracking(1.2)
-                Button { state.page = .approvals } label: {
-                    HStack(spacing: 3) {
-                        Text("Approvals").font(.sb(12))
-                        Image(systemName: "chevron.right").font(.sbIcon(8, weight: .semibold))
-                    }
-                    .foregroundStyle(.secondary).contentShape(Rectangle())
+        return KitFocal(mark: .head(n > 0 ? .caution : .clear), figure: .flap(n), word: "WAITING", tall: true) {
+            Button { state.page = .approvals } label: {
+                HStack(spacing: 3) {
+                    Text("Approvals").font(.sb(12))
+                    Image(systemName: "chevron.right").font(.sbIcon(8, weight: .semibold))
                 }
-                .buttonStyle(.plain).help("Open Approvals")
+                .foregroundStyle(.secondary).contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain).help("Open Approvals")
         }
-        .padding(.horizontal, sc(11)).padding(.vertical, sc(8))
-        .background(shape.fill(look.boardFill.color))
-        .overlay(shape.strokeBorder(look.cardLine.color))
     }
 
     private func boardRow(_ b: StatusBadge) -> some View {
@@ -677,7 +669,7 @@ struct QuickCard: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("Open \(t.title) in the panel")
+                .buttonStyle(KitPressStyle(radius: 3)).help("Open \(t.title) in the panel")
             }
         }
         .padding(.top, sc(2))
@@ -692,20 +684,21 @@ struct QuickCard: View {
         return VStack(alignment: .leading, spacing: sc(6)) {
             if sources.isEmpty { empty("No limits read yet") }
             ForEach(sources, id: \.name) { src in
-                KitSection(title: src.name) {
+                KitFoldSection(title: src.name, trailing: {
                     if let d = src.asOf(usage) {
                         Text(relative(d, now: Date())).font(PT.caption).foregroundStyle(look.faint.color)
                             .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
                     }
-                }
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(src.windows.enumerated()), id: \.element.id) { i, w in
-                            if i > 0 { KitRule() }
-                            limitWindow(w, in: tab, codex: src.name == "Codex")
+                }, content: {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(src.windows.enumerated()), id: \.element.id) { i, w in
+                                if i > 0 { KitRule() }
+                                limitWindow(w, in: tab, codex: src.name == "Codex")
+                            }
                         }
                     }
-                }
+                })
             }
             watching
         }
@@ -743,13 +736,14 @@ struct QuickCard: View {
             return (Names.usageRows[key] ?? item.label, on)
         }
         if !rows.isEmpty {
-            KitSection(title: "Watching")
-            KitCard(board: true) {
-                VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
-                        if i > 0 { KitRule() }
-                        KitBoardRow(lamp: r.1 ? .clear : .idle, name: r.0, state: r.1 ? "On" : "Off", slot: { chevron("chevron.right") })
-                            .onTap { openTab("usage") }.slotShown().slotWidth(sc(18)).rowHelp("Change it in Usage")
+            KitFoldSection(title: "Watching") {
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                            if i > 0 { KitRule() }
+                            KitBoardRow(lamp: r.1 ? .clear : .idle, name: r.0, state: r.1 ? "On" : "Off", slot: { chevron("chevron.right") })
+                                .onTap { openTab("usage") }.slotShown().slotWidth(sc(18)).rowHelp("Change it in Usage")
+                        }
                     }
                 }
             }
@@ -783,15 +777,16 @@ struct QuickCard: View {
         return VStack(alignment: .leading, spacing: sc(6)) {
             if groups.isEmpty { empty("Nothing waits on you") }
             ForEach(shown, id: \.0) { title, rows in
-                KitSection(title: title) { Text("\(rows.count)").font(PT.caption).foregroundStyle(look.faint.color) }
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                            if i > 0 { KitRule() }
-                            QuickNeedRow(row: r, waiting: title == "Pushes" || title == "Policy asks" || title == "Claude asks")
-                                .onMiddleClick("qneed-" + (r.key ?? r.label), space: state.space) {
-                                    openReveal("approvals", r.key ?? r.label)
-                                }
+                KitFoldSection(title: title, count: rows.count) {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                                if i > 0 { KitRule() }
+                                QuickNeedRow(row: r, waiting: title == "Pushes" || title == "Policy asks" || title == "Claude asks")
+                                    .onMiddleClick("qneed-" + (r.key ?? r.label), space: state.space) {
+                                        openReveal("approvals", r.key ?? r.label)
+                                    }
+                            }
                         }
                     }
                 }
@@ -895,13 +890,14 @@ struct QuickCard: View {
         return VStack(alignment: .leading, spacing: sc(6)) {
             if lights.bulbs.isEmpty { empty(lights.discovering ? "Looking for bulbs" : "No bulbs found") }
             if !rows.isEmpty {
-                KitSection(title: Names.page("bulbs")) { Text("\(rows.count)").font(PT.caption).foregroundStyle(look.faint.color) }
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, b in
-                            if i > 0 { KitRule() }
-                            QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
-                                .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }
+                KitFoldSection(title: Names.page("bulbs"), count: rows.count) {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, b in
+                                if i > 0 { KitRule() }
+                                QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
+                                    .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }
+                            }
                         }
                     }
                 }
@@ -949,8 +945,7 @@ struct QuickCard: View {
     }
 
     private func noteList(_ title: String, _ list: [Note]) -> some View {
-        VStack(alignment: .leading, spacing: sc(6)) {
-            KitSection(title: title) { Text("\(list.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+        KitFoldSection(title: title, count: list.count) {
             KitCard(board: true) {
                 VStack(spacing: 0) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, n in
@@ -1002,30 +997,32 @@ struct QuickCard: View {
         return VStack(alignment: .leading, spacing: sc(6)) {
             if running.isEmpty && ringing.isEmpty { empty("No timers running") }
             if !ringing.isEmpty {
-                KitSection(title: "Ringing") { Text("\(ringing.count)").font(PT.caption).foregroundStyle(look.faint.color) }
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(ringing.enumerated()), id: \.element.id) { i, t in
-                            if i > 0 { KitRule() }
-                            KitBoardRow(lamp: .caution, name: t.label).slotWidth(0)
-                                .mark(Image(systemName: "bell.and.waves.left.and.right.fill").font(.sbIcon(10.5)).foregroundStyle(timerColor(t.color)))
-                                .stateView(HStack(spacing: sc(5)) {
-                                    Button { timers.stopRinging(t.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
-                                        .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).help("Stop the ring")
-                                    Button { timers.extend(t, by: 60) } label: { Label("1 min", systemImage: "plus") }
-                                        .sbControlSize(.small).help("Stop the ring and run it a minute more")
-                                }, tappable: false)
+                KitFoldSection(title: "Ringing", count: ringing.count) {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(ringing.enumerated()), id: \.element.id) { i, t in
+                                if i > 0 { KitRule() }
+                                KitBoardRow(lamp: .caution, name: t.label).slotWidth(0)
+                                    .mark(Image(systemName: "bell.and.waves.left.and.right.fill").font(.sbIcon(10.5)).foregroundStyle(timerColor(t.color)))
+                                    .stateView(HStack(spacing: sc(5)) {
+                                        Button { timers.stopRinging(t.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
+                                            .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).help("Stop the ring")
+                                        Button { timers.extend(t, by: 60) } label: { Label("1 min", systemImage: "plus") }
+                                            .sbControlSize(.small).help("Stop the ring and run it a minute more")
+                                    }, tappable: false)
+                            }
                         }
                     }
                 }
             }
             if !running.isEmpty {
-                KitSection(title: "Running") { Text("\(running.count)").font(PT.caption).foregroundStyle(look.faint.color) }
-                KitCard(board: true) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(running.enumerated()), id: \.element.id) { i, t in
-                            if i > 0 { KitRule() }
-                            runningRow(t)
+                KitFoldSection(title: "Running", count: running.count) {
+                    KitCard(board: true) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(running.enumerated()), id: \.element.id) { i, t in
+                                if i > 0 { KitRule() }
+                                runningRow(t)
+                            }
                         }
                     }
                 }

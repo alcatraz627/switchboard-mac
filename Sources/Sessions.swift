@@ -306,15 +306,14 @@ struct SessionsPage: View {
                 ForEach([Attention.needsYou, .working, .idle], id: \.self) { a in
                     let group = rest.filter { $0.attention == a }
                     if !group.isEmpty {
-                        KitSection(title: groupTitle(a)) {
-                            Text("\(group.count)").font(PT.caption).foregroundStyle(look.faint.color)
-                        }
-                        KitCard(board: true) {
-                            VStack(spacing: 0) {
-                                ForEach(Array(group.enumerated()), id: \.element.id) { i, s in
-                                    if i > 0 { KitRule() }
-                                    SessionRow(session: s, busy: opening == s.id) { open(s) }
-                                        .onMiddleClick("srow-" + s.id, space: cardSpace) { openInBrowser(s) }
+                        KitFoldSection(title: groupTitle(a), count: group.count) {
+                            KitCard(board: true) {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(group.enumerated()), id: \.element.id) { i, s in
+                                        if i > 0 { KitRule() }
+                                        SessionRow(session: s, busy: opening == s.id) { open(s) }
+                                            .onMiddleClick("srow-" + s.id, space: cardSpace) { openInBrowser(s) }
+                                    }
                                 }
                             }
                         }

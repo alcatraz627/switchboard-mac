@@ -95,7 +95,7 @@ private struct SpaceButton: View {
             .foregroundStyle(on || hover ? Color.primary : Color.secondary)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KitPressStyle())
         .keyRing(ringed, radius: 5, tint: c)
         .onHover { hover = $0 }
         .help(space.help.isEmpty ? space.tabs.map(\.title).joined(separator: ", ") : space.help)
@@ -184,7 +184,7 @@ private struct StationLine: View {
                 .foregroundStyle(on || hover ? Color.primary : Color.secondary)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KitPressStyle(radius: 7))
             .keyRing(ringed, radius: 7, tint: line)
             .onHover { hover = $0 }
             .help(tab.help.isEmpty ? tab.title : tab.help)

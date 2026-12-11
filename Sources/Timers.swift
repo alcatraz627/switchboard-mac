@@ -487,7 +487,7 @@ private struct TimersList: View {
                         Image(systemName: "clock.arrow.circlepath").font(.sbIcon(10)).foregroundStyle(.secondary)
                         Text("\(old.count) went off over a day ago").font(PT.caption).foregroundStyle(.secondary)
                         Spacer(minLength: 4)
-                        Button(showOld ? "Hide" : "Show") { withAnimation(Motion.fast) { showOld.toggle() } }
+                        Button(showOld ? "Hide" : "Show") { withAnimation(Motion.slow) { showOld.toggle() } }
                             .buttonStyle(.link).font(PT.caption)
                         Button("Clear") { old.forEach { timers.remove($0) } }
                             .buttonStyle(.link).font(PT.caption)

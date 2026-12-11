@@ -24,6 +24,9 @@ struct CatalogEntry {
     var actions: [RowButton] = []
     /// Turned off: drawn struck through and dimmed.
     var off = false
+    /// Something is wrong with it (a hook script nothing runs, a file that is gone), so a folded
+    /// section that holds it still shows a warning lamp.
+    var broken = false
 }
 
 /// A reader could not read its source; the message is shown to the owner.
@@ -100,6 +103,7 @@ enum Catalog {
         // Name and path both: one config file can hold several entries.
         r.key = key + "::" + (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? "")
         r.showsBadge = e.count != nil
+        r.broken = e.broken
         r.noteLines = 1
         r.buttons = e.actions
         r.struck = e.off

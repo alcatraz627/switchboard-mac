@@ -440,11 +440,11 @@ struct ControlsTabView: View {
     // ── Pieces ──
 
     /// A plate over one card of rows.
-    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: sc(3)) {
-            KitSection(title: title)
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        KitFoldSection(title: title) {
             KitCard { VStack(alignment: .leading, spacing: 0) { content() } }
         }
+        .gap(sc(3))
     }
 
     private var soundKeys: RowKeyActions {
