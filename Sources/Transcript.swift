@@ -81,7 +81,7 @@ final class TranscriptNav: NSObject, WKNavigationDelegate, WKUIDelegate {
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         showMessage(web, (error as NSError).code == NSURLErrorCannotConnectToHost
-            ? "The session hub on port 5400 is not running. Turn it on from Runtime > Services, then retry."
+            ? "The session hub on port 5400 is not running. Turn it on from Services > Pages, then retry."
             : "The transcript could not load: \(error.localizedDescription)")
     }
 

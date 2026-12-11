@@ -99,7 +99,7 @@ enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
         "approvals": "Approvals", "agents": "Agents", "usage": "Usage", "system": "Machine",
-        "home": "Lights", "controls": "Controls", "remote": "Remote", "runtime": "Runtime",
+        "home": "Lights", "controls": "Controls", "remote": "Remote", "runtime": "Services", "schedules": "Schedules",
         "plugins": "Claude MCP", "timers": "Timers", "notes": "Notes", "saved": "Saved",
         "rules": "Hooks", "queue": "Queue", "ledger": "Ledger", "library": "Library", "settings": "Settings",
     ]
@@ -127,6 +127,25 @@ enum Names {
         "review.quick_model": "hare.fill", "review.quick_effort": "hare.fill",
         "review.premium_model": "crown.fill", "review.premium_effort": "crown.fill",
     ]
+    /// What a running thing is called, by record id ("<device>/<launchd label, port:N, pm2:name or name>").
+    /// One table, because the same server is "Session Hub", "Sessions" and "claude-instances-hub" in the
+    /// places that list it; a thing missing here is named by csync's title, then the registry's, then the port ledger's.
+    static let runs: [String: String] = [
+        "mac/port:5106": "Decision Pages", "mac/port:5400": "Session Hub", "mac/port:5127": "Frontdesk",
+        "mac/port:5123": "Docs", "mac/port:3999": "Services page", "mac/port:5000": "Home",
+        "mac/com.alcatraz.frontdesk": "Frontdesk",
+        "mac/com.alcatraz.claude-ipc": "ipc Broker", "mac/com.alcatraz.gcc-claude-rc": "Claude Remote",
+        "mac/com.alcatraz.gcc-cron": "Scheduler", "mac/com.alcatraz.lm-net": "lm-net",
+        "mac/com.alcatraz.zrecover": "zrecover", "mac/com.alcatraz.svc-reap": "svc-reap",
+        "mac/com.alcatraz.gcc-claude-see": "gcc-claude-see", "mac/com.alcatraz.gcc-codex-rc": "gcc-codex-rc",
+        "mac/com.alcatraz.local-models-ollama": "Ollama", "mac/com.alcatraz627.no-autolaunch": "no-autolaunch",
+        "mac/com.csync.agent": "csync agent", "mac/sh.csync.relay": "relay", "mac/com.PM2": "PM2",
+        "mac/dev.i-dream.daemon": "i-dream daemon", "mac/dev.i-dream.bar": "i-dream bar",
+        "mac/io.github.alcatraz627.ntfsutil": "ntfsutil", "mac/io.github.alcatraz627.switchboard": "Switchboard",
+        "mac/sh.brew.postgresql@17": "postgres", "mac/homebrew.mxcl.nginx": "nginx",
+        "mac/com.lwouis.alt-tab-macos": "alt-tab", "mac/dev.claude-startup": "claude-startup",
+    ]
+    static func run(_ id: String) -> String? { runs[id] }
     static func policy(_ key: String, _ label: String) -> String { policyLabels[key] ?? label }
     static func rowNote(_ note: String) -> String { rowNotes[note] ?? note }
     static func tab(_ id: String) -> String { tabs[id] ?? id.capitalized }

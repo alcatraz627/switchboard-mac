@@ -44,7 +44,13 @@ struct TabShape {
 
 enum TabShapes {
     /// The shape of a tab by its id. Every tab draws its groups as they come until it has a shape of its own.
-    static func of(_ tab: String, store: PolicyStore) -> TabShape { TabShape() }
+    static func of(_ tab: String, store: PolicyStore) -> TabShape {
+        switch tab {
+        case "runtime": return ShapeMac.runtime(store: store)
+        case "schedules": return ShapeMac.schedules(store: store)
+        default: return TabShape()
+        }
+    }
 }
 
 /// What a plate says about the rows under it.

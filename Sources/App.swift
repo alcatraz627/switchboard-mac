@@ -32,6 +32,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         dlog("─── switchboard starting (pid \(getpid()), lib \(AppPaths.libDir)) ───")
         PreferenceMigration.run()
+        Visibility.migrateRound2()
         EditMenu.install()
         killOtherInstances()
         // The hover card's "next reminder" needs the notes before the panel is ever opened.
@@ -41,6 +42,11 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         policyController = PolicyStatusController(
             liveDirs: { LiveSessions.dirs() },
             requestSystemRefresh: { [weak self] in self?.refreshSnapshot() })
+        // a button on a Services or Schedules row reads both tabs again
+        WhatRuns.refresh = { [weak self] in
+            self?.refreshSnapshot()
+            Catalog.reload("schedules")
+        }
         policyController?.appTimedFlips = { [weak self] in self?.timedFlips() ?? [] }
         policyController?.appServicesDown = { [weak self] in self?.servicesDown() ?? [] }
         if let store = policyController?.store {
@@ -226,6 +232,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         var hubHost: String? = nil
         var brokerUp: Bool? = nil
         var decisionPages: String? = nil
+        var claudeRc: String? = nil
         /// Whether each pm2 service comes back after a restart, read from pm2's saved list;
         /// nil when that list could not be read.
         var atLogin: [String: Bool]? = nil
@@ -238,6 +245,10 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         var connectorsOn: Bool? = nil
         var browserToolsOn: Bool? = nil
         var jobs: [[String: Any]] = []
+        /// This Mac's csync apps, each with whether its port answers.
+        var csyncApps: [[String: Any]] = []
+        /// gcc-schedule's registry, so an adopted daemon keeps its Copy line in Services.
+        var registry: [String: [String: Any]] = [:]
         var wolTargets: [[String: Any]] = []
         var devServers: [[String: Any]] = []
         var dbServices: [[String: Any]] = []
@@ -257,6 +268,16 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     /// The Machine group each helper script fills.
     static let helperSection = HelperNames.section
+
+    /// Whether every section a helper fills is hidden, so its read can be skipped. The launchd list feeds Services' Pages,
+    /// Background, Databases and Models and the whole Schedules tab.
+    static func readHidden(_ helper: String) -> Bool {
+        if helper == "jobs.py" {
+            return ["Pages", "Background", "Databases", "Models"].allSatisfy(Visibility.groupHidden)
+        }
+        guard let section = helperSection[helper] else { return false }
+        return Visibility.groupHidden(section)
+    }
 
     /// How a helper-backed group should read: nil when its last probe worked.
     func probeStatus(_ name: String) -> ReadingState? {
@@ -311,7 +332,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             let lock = NSLock()
             func probe(_ name: String, _ args: [String], timeout: TimeInterval, _ apply: @escaping (Any) -> Void) {
                 // A section hidden in Settings is never read, so it costs nothing.
-                if let section = Self.helperSection[name], Visibility.groupHidden(section) { return }
+                if Self.readHidden(name) { return }
                 if name == "remote.py", Visibility.tabHidden("remote") { return }
                 group.enter()
                 DispatchQueue.global(qos: .utility).async {
@@ -361,7 +382,10 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 s.browserToolsOn = ContextSwitches.browserToolsOn()
             }
             // Services are several network and login-shell probes; hidden, none run.
-            let servicesShown = timersPending || !Visibility.groupHidden("Services")
+            let servicesShown = timersPending || !(Visibility.groupHidden("Pages") && Visibility.groupHidden("Background"))
+            // This Mac's csync apps are the Pages section; the registry is a small file that names adopted daemons.
+            if !Visibility.groupHidden("Pages") { s.csyncApps = WhatRuns.readLocalApps() }
+            s.registry = WhatRuns.readRegistry()
             if servicesShown, Integrations.hubScript != nil {
                 s.hubHost = Services.hubAdvertisedHost()
                 s.hubLocal = Services.probeHTTP("http://127.0.0.1:5400/healthz")
@@ -372,6 +396,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             }
             if servicesShown {
                 s.decisionPages = Services.pm2Status("decision-pages")
+                s.claudeRc = Services.pm2Status("claude-rc")
                 let r = Services.run("/usr/bin/env", ["python3", AppPaths.lib("pm2login.py"), "get"] + Self.pm2LoginNames, timeout: 8)
                 if let d = r.out.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                    o["ok"] as? Bool == true {
@@ -599,6 +624,33 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                                                   help: "Copy claude-ipc -i, the broker's interactive view, to paste in a terminal")]))
         }
 
+        // Claude Remote starts through launchd (gcc-claude-rc), the way `lm rc start` and the phone start it:
+        // a lease of 8 hours, then it ends itself. A pm2 app of the same name is shown once as a second owner.
+        if let job = s.jobs.first(where: { ($0["label"] as? String) == Self.claudeRcLabel }) {
+            let viaLaunchd = job["running"] as? Bool ?? false
+            // A copy already running under pm2 counts as on, so the switch never starts a second one.
+            let viaPm2 = s.claudeRc == "online"
+            let on = viaLaunchd || viaPm2
+            let script = AppPaths.lib("jobs.py")
+            rows.append(SBRow(label: "Claude Remote", badge: on ? .on(menuGreen) : .off,
+                              note: viaLaunchd ? "up to 3 sessions, bypass mode"
+                                  : viaPm2 ? "running under pm2" : "starts for an 8 hour lease",
+                              onClick: { [weak self] in
+                                  // launchd and pm2 run through helper processes: seconds, so never on main.
+                                  DispatchQueue.global(qos: .userInitiated).async {
+                                      let err: String?
+                                      if viaLaunchd || !on {
+                                          err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, on ? "stop" : "start", Self.claudeRcLabel], timeout: 15))
+                                      } else {
+                                          err = Services.pm2("stop", "claude-rc")
+                                      }
+                                      self?.reportFlip("Claude Remote", err)
+                                      self?.refreshSnapshot()
+                                  }
+                              },
+                              tip: "Remote Control for claude.ai/code and the Claude app, started through launchd (gcc-claude-rc) as lm rc start and the phone start it. Up to 3 sessions in ~/Code; it ends itself after its 8 hour lease."))
+        }
+
         if let wr = s.wardenRunning {
             rows.append(SBRow(label: "Warden",
                               badge: !wr ? .off : (s.wardenGated ? .on(menuYellow) : .on(menuGreen)),
@@ -732,44 +784,38 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     /// Every Machine group, hidden ones too: the timer engine still owns their switches.
     private func allSystemGroups() -> [SystemGroup] {
-        func convert(_ r: SBRow) -> SystemRow {
-            let state: SystemRow.State
-            switch r.badge {
-            case .on(let c): state = .on(c)
-            case .off: state = .off
-            case .count(let n, let c): state = .count(n, c)
-            case .ok: state = .ok
-            }
-            let failed = timerFailures[r.label]
-            // A manual flip clears a timer failure: the owner has taken it from here.
-            let onClick: (() -> Void)? = r.onClick.map { act in { [weak self] in self?.timerFailures[r.label] = nil; act() } }
-            var row = SystemRow(label: r.label, state: state, note: failed.map { "⚠︎ " + $0 } ?? r.note, enabled: r.enabled,
-                                tip: r.tip, link: r.link, action: onClick, menu: r.submenu)
-            row.children = r.children
-            row.buttons = r.buttons
-            if row.isSwitch && r.enabled {
-                row.timerKey = r.label
-                row.timer = systemTimers[r.label]
-            }
-            return row
-        }
         var out: [SystemGroup] = []
-        for (title, rows) in [("Guards", guardRows()), ("Context", contextRows()), ("Services", serviceRows())] where !rows.isEmpty {
-            out.append(SystemGroup(title: title, rows: rows.map(convert)))
+        for (title, rows) in [("Guards", guardRows()), ("Context", contextRows())] where !rows.isEmpty {
+            out.append(SystemGroup(title: title, rows: rows.map(systemRow(from:))))
         }
+        out += servicesGroups()
         // A helper-backed group shows while it has rows or while its helper is
         // failing, so a broken read never looks like "nothing there".
-        for (title, helper, rows) in [("Databases", "dbservices.py", databaseRows()), ("Dev servers", "devservers.py", devServerRows()), ("Repos", "gitscan.py", gitRows()),
-                                      ("Drives", "drives.py", driveRows()), ("Local models", "models.py", modelRows()),
-                                      ("Schedules", "jobs.py", scheduleRows())] {
+        for (title, helper, rows) in [("Repos", "gitscan.py", gitRows()), ("Drives", "drives.py", driveRows())] {
+            let st = probeStatus(helper)
+            if !rows.isEmpty || st != nil { out.append(SystemGroup(title: title, rows: rows, status: st)) }
+        }
+        out.append(SystemGroup(title: "Session", rows: sessionRows().map(systemRow(from:)) + [wakeOnLANRow()], status: probeStatus("wol.py")))
+        return out
+    }
+
+    /// What runs on this Mac and the devices around it, joined into one record each and grouped by what the owner does with it.
+    /// Clock jobs go to the Schedules tab; everything else is a section here.
+    private func servicesGroups() -> [SystemGroup] {
+        var records = WhatRuns.merge(serviceEntries())
+        // --demo-down draws the stopped state from a fixture, so a picture never needs a real service stopped
+        if CommandLine.arguments.contains("--demo-down") { records = WhatRuns.demoDown(records) }
+        var extras = WhatRuns.ServicesExtras()
+        extras.oneOffs = devServerEntries().oneOffs
+        extras.modelExtras = modelEntries().extras
+        for (title, helper) in [("Background", "jobs.py"), ("Databases", "dbservices.py"), ("Dev servers", "devservers.py"), ("Models", "models.py")] {
             var st = probeStatus(helper)
             if st == nil, helper == "devservers.py", let why = sbSnapshot.pm2Error {
                 st = .stale(Date(), why + ", so pm2 states are unknown")
             }
-            if !rows.isEmpty || st != nil { out.append(SystemGroup(title: title, rows: rows, status: st)) }
+            if let st { extras.statuses[title] = st }
         }
-        out.append(SystemGroup(title: "Session", rows: sessionRows().map(convert) + [wakeOnLANRow()], status: probeStatus("wol.py")))
-        return out
+        return WhatRuns.servicesGroups(records, extras: extras)
     }
 
     /// The Machine tab as text, for checking the rows without a screen.
@@ -825,29 +871,112 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         return panelSystemGroups()
     }
 
-    // ── Dev servers: the port ledger ─────────────────────────────────────────
+    // ── What runs: the adapters ──────────────────────────────────────────────
+    // Each registry hands its entries to `WhatRuns.merge`; the rows below keep the buttons, confirms and
+    // child rows the Runtime tab has always had, and the merge makes one record of a thing several list.
 
-    /// Local services (tier 2), your pinned ports (tier 1), and one-off demos
-    /// (tier 3), each opening to its ports. See features/dev-servers.md.
-    // ── Databases: services Homebrew runs through launchd ────────────────────
+    /// launchd's name for Claude Remote: what `lm rc start` and the phone start, with its 8 hour lease.
+    static let claudeRcLabel = "com.alcatraz.gcc-claude-rc"
 
-    /// mongod, redis, postgres and the like: up or down, their ports, data and
-    /// log, a connection string to copy. Stop and Restart ask first.
-    private func databaseRows() -> [SystemRow] {
+    /// A Machine row from the dropdown's row shape. Timers and failures stay keyed by the row's own label, so a
+    /// renamed row still finds its timed flip.
+    private func systemRow(from r: SBRow) -> SystemRow {
+        let state: SystemRow.State
+        switch r.badge {
+        case .on(let c): state = .on(c)
+        case .off: state = .off
+        case .count(let n, let c): state = .count(n, c)
+        case .ok: state = .ok
+        }
+        let failed = timerFailures[r.label]
+        // A manual flip clears a timer failure: the owner has taken it from here.
+        let onClick: (() -> Void)? = r.onClick.map { act in { [weak self] in self?.timerFailures[r.label] = nil; act() } }
+        var row = SystemRow(label: r.label, state: state, note: failed.map { "⚠︎ " + $0 } ?? r.note, enabled: r.enabled,
+                            tip: r.tip, link: r.link, action: onClick, menu: r.submenu)
+        row.children = r.children
+        row.buttons = r.buttons
+        if row.isSwitch && r.enabled {
+            row.timerKey = r.label
+            row.timer = systemTimers[r.label]
+        }
+        return row
+    }
+
+    /// Every record Services draws, before the join: the service rows, launchd, Homebrew, the port ledger, the models, csync's apps.
+    private func serviceEntries() -> [RunningRecord] {
+        let s = sbSnapshot
+        var out: [RunningRecord] = []
+        for sb in serviceRows() {
+            let row = systemRow(from: sb)
+            switch sb.label {
+            case "Decision Pages":
+                out.append(RunningRecord(name: sb.label, kind: .page, lifetime: .alwaysOn, state: kanbanUp.map { $0 ? .running : .stopped } ?? .unknown,
+                                     owner: .serviceRow, row: row, pm2: "decision-pages", ports: [5106]))
+            case "Session Hub":
+                out.append(RunningRecord(name: sb.label, kind: .page, lifetime: .alwaysOn, state: s.hubReachable.map { $0 ? .running : .stopped } ?? .unknown,
+                                     owner: .serviceRow, row: row, ports: [5400]))
+            case "ipc Broker":
+                out.append(RunningRecord(name: sb.label, kind: .daemon, lifetime: .alwaysOn, state: s.brokerUp.map { $0 ? .running : .stopped } ?? .unknown,
+                                     owner: .serviceRow, row: row, launchd: "com.alcatraz.claude-ipc"))
+            case "Claude Remote":
+                let on = (s.jobs.first { ($0["label"] as? String) == Self.claudeRcLabel }?["running"] as? Bool ?? false)
+                    || s.claudeRc == "online"
+                out.append(RunningRecord(name: sb.label, kind: .daemon, lifetime: .onDemand, state: on ? .running : .stopped,
+                                     owner: .serviceRow, row: row, launchd: Self.claudeRcLabel))
+            case "Warden":
+                out.append(RunningRecord(name: sb.label, kind: .daemon, lifetime: .alwaysOn, state: s.wardenRunning == true ? .running : .disabled,
+                                     owner: .serviceRow, row: row))
+            default:
+                break
+            }
+        }
+        // The pm2 app of the same name is a second owner of Claude Remote, shown once and never started from the row.
+        if let cr = s.claudeRc {
+            var info = SystemRow(label: "claude-rc (pm2)", state: cr == "online" ? .on(menuYellow) : .off,
+                                 note: cr == "online" ? "also running as a pm2 app, started outside this row" : "a pm2 app, \(cr)",
+                                 tip: "The row above starts and stops Claude Remote through launchd (gcc-claude-rc). This pm2 app is separate and is not touched from here.")
+            info.key = "claude-rc-pm2"
+            info.showsBadge = false
+            info.noteLines = 0
+            var rec = RunningRecord(name: "claude-rc", kind: .daemon, lifetime: .onDemand, state: .unknown, owner: .pm2, row: info, pm2: "claude-rc")
+            rec.asChild = true
+            out.append(rec)
+        }
+        let launchd = s.jobs.map(WhatRuns.launchdEntry)
+        out += launchd
+        let byLabel = Dictionary(launchd.compactMap { e in e.launchd.map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
+        for (name, r) in s.registry where r["kind"] as? String == "custom" || r["fire_at"] as? String == "custom-schedule" {
+            if let e = WhatRuns.registryEntry(name: name, r, jobsByLabel: byLabel) { out.append(e) }
+        }
+        out += databaseEntries()
+        out += devServerEntries().records
+        out += modelEntries().records
+        out += s.csyncApps.compactMap { WhatRuns.appEntry($0) }
+        for h in (s.remote["hosts"] as? [[String: Any]] ?? []) where h["status"] as? String == "online" {
+            let name = h["name"] as? String ?? "?"
+            out += (h["apps"] as? [[String: Any]] ?? []).compactMap { WhatRuns.appEntry($0, device: name) }
+        }
+        return out
+    }
+
+    /// mongod, redis, nginx and the like: up or down, their ports, data and log, a connection string to copy. Stop and Restart ask first.
+    private func databaseEntries() -> [RunningRecord] {
         let script = AppPaths.lib("dbservices.py")
         return sbSnapshot.dbServices.map { s in
             let label = s["label"] as? String ?? "?", name = s["name"] as? String ?? label
             let on = s["running"] as? Bool ?? false
-            let ports = (s["ports"] as? [Int] ?? []).map { ":\($0)" }.joined(separator: " ")
+            let loaded = s["loaded"] as? Bool ?? false
+            let ports = (s["ports"] as? [Int] ?? [])
+            let portWords = ports.map { ":\($0)" }.joined(separator: " ")
             let act: (String) -> () -> String? = { [weak self] verb in {
                 let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, verb, label], timeout: 25))
                 self?.refreshSnapshot()
                 return err
             } }
             var r = SystemRow(label: name, state: on ? .on(menuGreen) : .off,
-                              note: on ? [ports, (s["pid"] as? Int).map { "pid \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }
+                              note: on ? [portWords, (s["pid"] as? Int).map { "pid \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }
                                       .joined(separator: " · ")
-                                   : (s["loaded"] as? Bool ?? false) ? "loaded, not running" : "stopped",
+                                   : loaded ? "loaded, not running" : "stopped",
                               tip: "Runs from \(abbreviateHome(s["plist"] as? String ?? "")) under launchd")
             r.key = "db-" + label; r.labelIsName = true
             if on {
@@ -869,7 +998,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 r.buttons.append(RowButton(label: "Open", kind: .run({ Self.openPath(log, missing: "its log is not there yet") }),
                                            help: "Open its log"))
             }
-            let facts: [(String, String?)] = [("Ports", ports.isEmpty ? nil : ports), ("Data", s["data"] as? String),
+            let facts: [(String, String?)] = [("Ports", portWords.isEmpty ? nil : portWords), ("Data", s["data"] as? String),
                                               ("Log", s["log"] as? String), ("launchd label", label)]
             r.children = facts.compactMap { k, v in
                 guard let v = v else { return nil }
@@ -880,15 +1009,18 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 c.buttons = [RowButton(label: "Copy", kind: .copy(v), help: "Copy \(v)")]
                 return c
             }
-            return r
+            return RunningRecord(name: name, kind: .database, lifetime: on || loaded ? .alwaysOn : .onDemand,
+                             state: on ? .running : loaded ? .stopped : .notLoaded, owner: .brew, row: r, launchd: label, ports: ports)
         }
     }
 
-    private func devServerRows() -> [SystemRow] {
+    /// The port ledger: your pinned ports (tier 1), local services (tier 2) and one-off demos (tier 3).
+    /// See features/dev-servers.md. A one-off is a record only while it runs; the rest are the summary row's count.
+    private func devServerEntries() -> (records: [RunningRecord], oneOffs: SystemRow?) {
         let all = sbSnapshot.devServers
-        guard !all.isEmpty else { return [] }
+        guard !all.isEmpty else { return ([], nil) }
         let script = AppPaths.lib("devservers.py")
-        func tier(_ n: Int) -> [[String: Any]] { all.filter { ($0["tier"] as? Int) == n } }
+        let known = Set(sbSnapshot.jobs.compactMap { $0["label"] as? String })
         func live(_ s: [String: Any]) -> Bool { s["live"] as? Bool ?? false }
         let act: (String, String) -> () -> String? = { [weak self] verb, name in {
             let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, verb, name], timeout: 20))
@@ -910,13 +1042,16 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             } else if pm2 != nil && !on {
                 r.buttons = [RowButton(label: "Start", kind: .run(act("start", name)), help: "pm2 start \(name)")]
             } else if on, let owner = owner {
-                // Killing a launchd job's server only makes launchd start it again.
-                r.buttons = [RowButton(label: "Disable", kind: .run({ [weak self] in
-                    let err = Self.helperError(Services.run("/usr/bin/env", ["python3", AppPaths.lib("jobs.py"), "disable", owner], timeout: 20))
-                    self?.refreshSnapshot()
-                    return err
-                }), help: "Stop it and keep it off: launchd runs it as \(owner)", doing: "disable \(owner)",
-                   confirm: "Stop \(name) and keep it off? launchd runs it as \(owner), so it would come back after a kill. Enable it again under Schedules.")]
+                // Killing a launchd job's server only makes launchd start it again. jobs.py never lists an
+                // Apple job, so a Disable on one could only fail; it is left off.
+                if known.contains(owner) {
+                    r.buttons = [RowButton(label: "Disable", kind: .run({
+                        let err = Self.helperError(Services.run("/usr/bin/env", ["python3", AppPaths.lib("jobs.py"), "disable", owner], timeout: 20))
+                        WhatRuns.refresh()
+                        return err
+                    }), help: "Stop it and keep it off: launchd runs it as \(owner)", doing: "disable \(owner)",
+                       confirm: "Stop \(name) and keep it off? launchd runs it as \(owner), so it would come back after a kill. Enable it again under Services.")]
+                }
             } else if on {
                 r.buttons = [RowButton(label: "Kill", kind: .run(act("kill", "\(port)")),
                                        help: "Stop the process listening on :\(port)", doing: "stop \(name)",
@@ -924,33 +1059,19 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             }
             return r
         }
-        var rows: [SystemRow] = []
-
-        let services = tier(2)
-        if !services.isEmpty {
-            let up = services.filter(live)
-            var r = SystemRow(label: "Local services", state: up.isEmpty ? .off : .count(up.count, menuGreen),
-                              note: "\(up.count) of \(services.count) running",
-                              tip: "Tier 2: persistent local services on 51xx, most under pm2. Click to open.")
-            r.key = "dev-services"
-            // Running ones first, so the few that matter are not buried under idle claims.
-            r.children = (up + services.filter { !live($0) }).map(serverRow)
-            rows.append(r)
+        var records: [RunningRecord] = []
+        for s in all where (s["tier"] as? Int) != 3 {
+            let port = s["port"] as? Int ?? 0, tier = s["tier"] as? Int ?? 2
+            let pm2 = s["pm2"] as? String
+            let home = WhatRuns.homePorts.contains(port)
+            let name = s["name"] as? String ?? "?"
+            records.append(RunningRecord(name: name, kind: home ? .page : .devServer, lifetime: home ? .alwaysOn : .onDemand,
+                                     state: live(s) ? .running : .stopped, owner: .portLedger, row: serverRow(s),
+                                     pm2: pm2 == nil ? nil : name, ports: [port], tier: tier))
         }
 
-        let pins = tier(1)
-        if !pins.isEmpty {
-            let up = pins.filter(live)
-            var r = SystemRow(label: "Pinned ports", state: up.isEmpty ? .off : .count(up.count, menuGreen),
-                              note: pins.compactMap { ($0["port"] as? Int).map(String.init) }.joined(separator: ", ")
-                                  + " · \(up.count) in use",
-                              tip: "Tier 1: your own ports. Agents never take them. Read-only here.")
-            r.key = "dev-pins"
-            r.children = pins.map(serverRow)
-            rows.append(r)
-        }
-
-        let oneOffs = tier(3)
+        let oneOffs = all.filter { ($0["tier"] as? Int) == 3 }
+        var summary: SystemRow? = nil
         if !oneOffs.isEmpty {
             let up = oneOffs.filter(live)
             let expired = oneOffs.filter { $0["expired"] as? Bool ?? false }
@@ -974,31 +1095,25 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                        + (expiredLive.isEmpty ? "" : " This stops \(expiredLive.joined(separator: ", ")), which is still running.")
                        + " Each can be revived with ports.sh revive.")]
             }
-            rows.append(r)
+            summary = r
         }
-
-        var policy = SystemRow(label: "Port policy", state: .ok, note: "which ports agents may use",
-                               tip: "features/dev-servers.md: the three tiers and how ports are claimed.",
-                               link: "file://" + SwitchboardPaths.gccRoot + "/features/dev-servers.md")
-        policy.showsBadge = false
-        rows.append(policy)
-        return rows
+        return (records, summary)
     }
 
-    // ── Local models: the lm suite ───────────────────────────────────────────
+    // ── Models: the lm suite ─────────────────────────────────────────────────
 
-    /// What the local models hold in memory, and the watchdog that protects the
-    /// rest of the Mac from them.
-    private func modelRows() -> [SystemRow] {
+    /// What the local models hold in memory, and the watchdog that protects the rest of the Mac from them.
+    /// Ollama is a record (it joins its launchd job); the rest are facts about the models, listed after it.
+    private func modelEntries() -> (records: [RunningRecord], extras: [SystemRow]) {
         let m = sbSnapshot.models
-        guard m["suite"] as? Bool == true else { return [] }
+        guard m["suite"] as? Bool == true else { return ([], []) }
         let script = AppPaths.lib("models.py")
         let run: ([String]) -> () -> String? = { [weak self] args in {
             let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script] + args, timeout: 130))
             self?.refreshSnapshot()
             return err
         } }
-        var rows: [SystemRow] = []
+        var extras: [SystemRow] = []
 
         let up = m["ollama"] as? Bool ?? false
         let resident = m["resident"] as? [[String: Any]] ?? []
@@ -1063,14 +1178,15 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             p.showsBadge = false
             ollama.children.append(p)
         }
-        rows.append(ollama)
+        let record = RunningRecord(name: "Ollama", kind: .model, lifetime: .onDemand, state: up ? .running : .stopped, owner: .lm,
+                               row: ollama, keys: ["x:ollama"])
 
         let pressure = m["pressure"] as? String ?? "unknown"
         var p = SystemRow(label: "Memory pressure",
                           state: pressure == "normal" ? .ok : .on(pressure == "warn" ? menuYellow : menuRed),
                           note: pressure, tip: "macOS's own memory pressure level. At critical it starts killing apps.")
         p.key = "models-pressure"
-        rows.append(p)
+        extras.append(p)
 
         let guardOn = m["guard"] as? Bool ?? false
         var g = SystemRow(label: "mem-guard", state: guardOn ? .on(menuGreen) : .off,
@@ -1080,7 +1196,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               DispatchQueue.global(qos: .userInitiated).async { _ = run(["guard", guardOn ? "off" : "on"])() }
                           })
         g.key = "models-guard"
-        rows.append(g)
+        extras.append(g)
 
         let mlx = m["mlx"] as? [[String: Any]] ?? []
         if !mlx.isEmpty {
@@ -1088,9 +1204,9 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               note: mlx.compactMap { $0["what"] as? String }.joined(separator: ", "),
                               tip: "Image and vision jobs running outside Ollama (see, imagine).")
             j.key = "models-mlx"
-            rows.append(j)
+            extras.append(j)
         }
-        return rows
+        return ([record], extras)
     }
 
     // ── Drives: external disks and disk images ───────────────────────────────
@@ -1361,105 +1477,6 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         groups.append(SystemGroup(title: "Hosts", rows: rows))
         if let st = readStatus { groups[0].status = st }
         return groups
-    }
-
-    // ── Schedules: launchd jobs ──────────────────────────────────────────────
-
-    private func scheduleRows() -> [SystemRow] {
-        let jobs = sbSnapshot.jobs
-        guard !jobs.isEmpty else { return [] }
-        // Always-on agents are services, not schedules: one row that opens to
-        // list them. Failing scheduled jobs also earn a top row of their own.
-        let always = jobs.filter { ($0["schedule"] as? String) == "always running" }
-        let timed = jobs.filter { ($0["schedule"] as? String) != "always running" }
-        let healthy = timed.filter { !($0["failing"] as? Bool ?? false) }
-        var rows: [SystemRow] = []
-        if !always.isEmpty {
-            let down = always.filter { ($0["loaded"] as? Bool ?? false) && !($0["running"] as? Bool ?? false) }
-            let running = always.filter { $0["running"] as? Bool ?? false }.count
-            let unloaded = always.filter { !($0["loaded"] as? Bool ?? false) }.count
-            var r = SystemRow(label: "Always-on agents",
-                              state: down.isEmpty ? .count(running, menuGreen) : .count(down.count, menuRed),
-                              note: (down.isEmpty ? "\(running) running" : "\(down.count) stopped")
-                                  + (unloaded > 0 ? " · \(unloaded) not loaded" : ""),
-                              tip: "Agents launchd keeps alive. Click to open.")
-            r.key = "always-on-agents"
-            r.children = always.map(jobRow)
-            rows.append(r)
-        }
-        if !healthy.isEmpty {
-            var r = SystemRow(label: "Scheduled jobs", state: .count(healthy.count, menuGreen),
-                              note: "last runs ok", tip: "launchd jobs that run on a clock. Click to open.")
-            r.key = "scheduled-jobs"
-            r.children = healthy.map(jobRow)
-            rows.append(r)
-        }
-        for j in timed where j["failing"] as? Bool ?? false {
-            var r = jobRow(j)
-            r.key = "failing-" + (j["label"] as? String ?? "")
-            rows.append(r)
-        }
-        return rows
-    }
-
-    /// One launchd job as a row: its state, when it runs, and Start or Stop
-    /// plus Open (its log, or the plist in Finder when it keeps no log).
-    private func jobRow(_ j: [String: Any]) -> SystemRow {
-        let script = AppPaths.lib("jobs.py")
-        let label = j["label"] as? String ?? ""
-        let schedule = j["schedule"] as? String ?? ""
-        let running = j["running"] as? Bool ?? false
-        let loaded = j["loaded"] as? Bool ?? false
-        let exit = (j["last_exit"] as? NSNumber)?.intValue
-        let failing = j["failing"] as? Bool ?? false
-        let state: SystemRow.State = running ? .on(menuGreen) : failing ? .count(exit ?? 1, menuRed) : .off
-        let status = (j["disabled"] as? Bool ?? false) ? "disabled" : running ? "running" : !loaded ? "not loaded" : failing ? "last run failed"
-            : exit == 0 ? "last run ok" : "idle"
-        // This app's own agent gets no Start or Stop: Stop would quit the
-        // panel mid-click, Start would launch a second copy.
-        let isSelf = label == "io.github.alcatraz627.switchboard"
-        let always = schedule == "always running"
-        var r = SystemRow(label: (j["name"] as? String ?? "?").capitalized, state: state,
-                          note: (always ? status : "\(schedule) · \(status)") + (isSelf ? " · this app" : ""),
-                          tip: label + ((j["program"] as? String).map { " · runs \($0)" } ?? ""))
-        // Two plists can carry one Label (pm2's user and root agents are both com.PM2).
-        r.key = j["plist"] as? String ?? label; r.labelIsName = true
-        let act: (String) -> () -> String? = { [weak self] verb in {
-            let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, verb, label], timeout: 15))
-            self?.refreshSnapshot()
-            return err
-        } }
-        if isSelf {
-            // Open only.
-        } else if running {
-            r.buttons.append(RowButton(label: "Stop", kind: .run(act("stop")),
-                                       help: always ? "Unload it, so launchd stops restarting it. Start loads it again."
-                                                    : "Stop this run. The next scheduled run still happens.",
-                                       confirm: always ? "Stop \(r.label)? launchd will not restart it until you press Start." : nil))
-        } else {
-            r.buttons.append(RowButton(label: "Start", kind: .run(act("start")),
-                                       help: loaded ? "Run it now" : "Load it into launchd and run it"))
-        }
-        if !isSelf {
-            if j["disabled"] as? Bool ?? false {
-                r.buttons = [RowButton(label: "Enable", kind: .run(act("enable")),
-                                       help: "Let it run again, at login and on its schedule")]
-            } else {
-                r.buttons.append(RowButton(label: "Disable", kind: .run(act("disable")),
-                                           help: "Stop it and keep it off, even after a restart, until you enable it",
-                                           confirm: "Disable \(r.label)? It stops now and stays off after restarts until you press Enable."))
-            }
-        }
-        let log = j["log"] as? String, plist = j["plist"] as? String
-        if log != nil || plist != nil {
-            r.buttons.append(RowButton(label: "Open", kind: .run({
-                if let log = log { return Self.openPath(log, missing: "its log is not there yet") }
-                guard let plist = plist, FileManager.default.fileExists(atPath: plist) else { return "its plist is gone" }
-                DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: plist)]) }
-                return nil
-            }), help: log != nil ? "Open its log" : "Show its plist in Finder (it keeps no log)"))
-        }
-        return r
     }
 
     /// Open a file or folder, or say in words why there is nothing to open.
@@ -1805,15 +1822,19 @@ extension SwitchboardApp {
                                + names.map { HelperNames.title($0) }.joined(separator: ", "), tab: first, level: .error))
         }
         for j in s.jobs where j["failing"] as? Bool == true {
-            let name = (j["name"] as? String) ?? "a job"
+            let name = WhatRuns.jobName(j)
+            // a clock job is filed under Schedules; a daemon or an on-demand job under Services
+            var clock = false
+            if case .clock = WhatRuns.lifetime(ofSchedule: j["schedule"] as? String ?? "") { clock = true }
+            if (j["schedule"] as? String) == "at login" { clock = true }
             out.append(Problem(text: "\(name) failed on its last run",
-                               tab: "runtime", level: .error, query: name))
+                               tab: clock ? "schedules" : "runtime", level: .error, query: name))
         }
         if !timerFailures.isEmpty {
             // A timed switch can sit in any Machine group; find the one holding its row.
             let groups = allSystemGroups()
             for (label, why) in timerFailures.sorted(by: { $0.key < $1.key }) {
-                let title = groups.first { $0.rows.contains { $0.label == label } }?.title
+                let title = groups.first { $0.rows.contains { $0.label == label || $0.timerKey == label } }?.title
                 out.append(Problem(text: "\(label): \(why)", tab: title.flatMap { Visibility.groupTab[$0] } ?? "system", level: .error))
             }
         }
@@ -1876,16 +1897,17 @@ extension SwitchboardApp {
         let d = AppDefaults.store
         let before = d.stringArray(forKey: Visibility.sectionsKey)
         defer { d.set(before, forKey: Visibility.sectionsKey) }
-        d.set(["system::Repos", "runtime::Dev servers"], forKey: Visibility.sectionsKey)
+        d.set(["system::Repos", "runtime::Dev servers", "runtime::Databases"], forKey: Visibility.sectionsKey)
         let titles = panelSystemGroupsFresh().map(\.title)
         var lines: [String] = []
         func check(_ name: String, _ ok: Bool) { lines.append("\(ok ? "ok  " : "FAIL") \(name)") }
-        check("a hidden group is not drawn", !titles.contains("Repos") && !titles.contains("Dev servers"))
+        check("a hidden group is not drawn", !titles.contains("Repos") && !titles.contains("Dev servers") && !titles.contains("Databases"))
         check("a hidden group's helper never ran",
-              sbSnapshot.probeReadAt["gitscan.py"] == nil && sbSnapshot.probeReadAt["devservers.py"] == nil)
-        check("a shown group still reads", sbSnapshot.probeReadAt["jobs.py"] != nil && titles.contains("Schedules"))
+              sbSnapshot.probeReadAt["gitscan.py"] == nil && sbSnapshot.probeReadAt["devservers.py"] == nil
+              && sbSnapshot.probeReadAt["dbservices.py"] == nil)
+        check("a shown group still reads", sbSnapshot.probeReadAt["jobs.py"] != nil && titles.contains("Background"))
         let hiddenCatalog = Visibility.hiddenTitles("runtime")
-        check("the hidden title is known per tab", hiddenCatalog == ["Dev servers"])
+        check("the hidden titles are known per tab", hiddenCatalog == ["Dev servers", "Databases"])
 
         // Tab order: a drag moves a tab to the target's place and is saved; a
         // saved order from before a tab existed places it after its default neighbour.
@@ -1908,7 +1930,8 @@ extension SwitchboardApp {
         check("every space has its own icon", Visibility.spaces.allSatisfy { s in
             Icons.space[s.id] != nil && !s.tabs.contains { Icons.tab[$0] == Icons.space[s.id] } })
         let sectionTitles = Set(Visibility.sections.values.flatMap { $0 })
-            .union(Visibility.groupTab.keys)
+            // a section per other device ("On rpi") wears the one device icon, set where the section is shaped
+            .union(Visibility.groupTab.keys.filter { !$0.hasPrefix("On ") })
             .union(["Pushes", "Policy asks", "Approved, waiting to run", "Ended sessions",
                     "Console", "Hosts", "Lights", "What acts on these numbers", "Tabs", "Hover preview", "Notes folder"])
         let bare = sectionTitles.filter { Icons.section[$0] == nil }.sorted()
@@ -1972,7 +1995,7 @@ extension SwitchboardApp {
               PolicyStatusController.attention(problems: [], hidden: [], waiting: 2, waitingKeys: ["a", "b"], last: yellow.signature).tab == "approvals")
         check("nothing asking leaves the owner's tab alone",
               PolicyStatusController.attention(problems: [], hidden: [], waiting: 0, waitingKeys: [], last: yellow.signature).tab == nil)
-        check("a failing job is filed under Runtime", Visibility.groupTab["Schedules"] == "runtime"
+        check("a failed read of the job list is filed under Schedules", Visibility.groupTab["Schedules"] == "schedules"
               && Self.helperSection["jobs.py"] == "Schedules")
 
         // A timer far off on Keep Awake while its section and Services are hidden.
@@ -1980,7 +2003,7 @@ extension SwitchboardApp {
         systemTimersKey = "switchboard.timers.probe-visibility"
         defer { systemTimers = [:]; systemTimersKey = timersKey }
         systemTimers = ["Keep Awake": SystemTimer(until: Date().addingTimeInterval(86400), restoreOn: keepAwakeOn)]
-        d.set(["system::Session", "runtime::Services"], forKey: Visibility.sectionsKey)
+        d.set(["system::Session", "runtime::Pages", "runtime::Background"], forKey: Visibility.sectionsKey)
         let shown = panelSystemGroupsFresh().map(\.title)
         check("a hidden section is not drawn while a timer waits on it", !shown.contains("Session"))
         check("the timer still finds its switch in a hidden section", systemRow("Keep Awake") != nil)

@@ -9,11 +9,13 @@ import Foundation
 
 /// Every tab the phone can read or press: the panel's list tabs plus the three below.
 let phoneReaders: [String: () -> [SystemGroup]] = catalogReaders.merging([
+    // the phone's Queue still carries Scheduled and Cron duties; the panel's moved to Schedules
+    "queue": QueueCatalog.phoneGroups,
     "usage": PhoneTabs.usage,
     "bulbs": PhoneTabs.bulbs,
     "agents": PhoneTabs.agents,
     "approvals": PhoneTabs.approvals,
-]) { a, _ in a }
+]) { _, phone in phone }
 
 enum PhoneTabs {
     // ── Approvals ──

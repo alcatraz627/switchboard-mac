@@ -69,11 +69,11 @@ final class FoldMemory: ObservableObject {
 
     /// Sections that start folded: long or rare, and a fold still shows their count and worst lamp.
     static let defaults: Set<String> = [
-        "agents::Gates", "plugins::Plugins off", "plugins::In projects",
+        "agents::Gates", "agents::Git and PRs","plugins::Plugins off", "plugins::In projects",
         "rules::Scoped rules", "rules::Hook scripts",
         "library::Knowledge", "library::Personas", "library::Parked skills", "library::Scripts",
         "ledger::All mistakes", "queue::Agent asks",
-        "runtime::Background", "schedules::At login", "schedules::Session duties",
+        "runtime::Background", "runtime::One-offs", "runtime::Models", "schedules::At login", "schedules::Session duties",
         "approvals::Ended sessions", "notes::From agents", "timers::Older", "saved::#archive",
     ]
 
@@ -92,7 +92,8 @@ final class FoldMemory: ObservableObject {
 
     static func key(_ scope: String, _ title: String) -> String { scope + "::" + title }
 
-    func isFolded(_ key: String) -> Bool { set[key] ?? Self.defaults.contains(key) }
+    /// A section per other device ("runtime::On rpi") starts folded too: its device is named by the summary line.
+    func isFolded(_ key: String) -> Bool { set[key] ?? (Self.defaults.contains(key) || key.hasPrefix("runtime::On ")) }
 
     /// Whether the section draws its rows: a search or a reveal opens it without touching memory.
     func isOpen(_ key: String, searching: Bool = false) -> Bool {

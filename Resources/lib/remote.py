@@ -8,7 +8,8 @@ terminal and the panel never disagree. Actions come from the owner clicking in
 the panel, so they run as the human actor (CSYNC_ACTOR=human), which is how
 csync records them in its audit log.
 
-  remote.py list                 JSON {installed, checks, hosts}
+  remote.py list                 JSON {installed, checks, hosts}; an online host carries its csync apps
+  remote.py apps <name>          the apps a host's csync agent lists; JSON {ok, apps}
   remote.py shot <name>          take a screenshot and open it
   remote.py chatcmd <name>       the ssh line for a chat with its csync-assist; JSON {command}
   remote.py persist <name> on|off keep the host connected across reboots
@@ -24,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 
 CANDIDATES = [os.path.expanduser("~/Code/Claude/csync/bin/csync"), os.path.expanduser("~/.local/bin/csync")]
 CSYNC = next((p for p in CANDIDATES if os.path.exists(p)), shutil.which("csync"))
@@ -50,6 +52,35 @@ def csync(*args, timeout=60):
 
 
 SSH_CONFIG = os.path.expanduser("~/.config/csync/ssh_config")
+MESH_TOKEN = os.path.expanduser("~/.config/csync/mesh.token")
+AGENT_PORT = 8790
+
+
+def peer_apps(host):
+    """The apps another device's csync agent lists, as (apps, why-not): one short request with the mesh token.
+
+    The token is read here and sent to the host's agent only; it is never printed or returned."""
+    lan = str(host.get("lan") or "")
+    ip = lan.rsplit(":", 1)[0] if lan else ""
+    if not ip:
+        return None, "its address is not known"
+    try:
+        token = open(MESH_TOKEN).read().strip()
+    except OSError:
+        return None, "the mesh token is not readable"
+    req = urllib.request.Request(f"http://{ip}:{AGENT_PORT}/apps", headers={"X-Csync-Token": token})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:
+            got = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e:
+        return None, f"its csync agent did not answer ({type(e).__name__})"
+    apps = []
+    for a in got.get("apps") or []:
+        port = a.get("webPort") or a.get("port") or 0
+        apps.append({"name": a.get("name"), "title": a.get("title") or a.get("name"), "about": a.get("about") or "",
+                     "port": port, "web": bool(a.get("web")), "state": a.get("state") or ("up" if a.get("up") else "down"),
+                     "url": f"http://{ip}:{port}/" if port and a.get("web") else None})
+    return apps, None
 
 
 def chat_command(name):
@@ -96,6 +127,8 @@ def state():
             "expires": h.get("expires") if status == "invited" else None,
             "route": h.get("route_used") or h.get("route"),
         })
+        if status == "online":
+            hosts[-1]["apps"], hosts[-1]["apps_error"] = peer_apps(h)
     order = {"online": 0, "invited": 1, "offline": 2, "expired": 3}
     hosts.sort(key=lambda h: (order.get(h["status"], 3), h["name"]))
     return {"installed": True, "checks": st.get("checks", []), "hosts": hosts}
@@ -131,6 +164,13 @@ def main():
         elif "open X server" in err or "cannot open display" in err.lower():
             obj["error"] = f"{a[1]} has no screen to capture: it runs without a display."
         answer(code, obj)
+    elif cmd == "apps" and len(a) == 2:
+        _, ls = csync("ls", timeout=30)
+        h = (ls.get("hosts") or {}).get(a[1])
+        if not h:
+            answer(1, {"error": f"no host named {a[1]}"})
+        apps, why = peer_apps(h)
+        answer(0 if apps is not None else 1, {"error": why}, {"apps": apps})
     elif cmd == "chatcmd" and len(a) == 2:
         answer(0, {}, {"command": chat_command(a[1])})
     elif cmd == "persist" and len(a) == 3 and a[2] in ("on", "off"):

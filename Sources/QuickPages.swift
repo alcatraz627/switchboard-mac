@@ -247,7 +247,7 @@ func probeQuickCycle() -> String {
           bars == ["Claude: Week 20, 5 hours 10", "Codex: Week 30, 5 hours 1"], bars.joined(separator: " | "))
     let badge = StatusBadge(problem: Problem(text: "refresh failed", tab: "runtime", level: .error), index: 0)
     check("a problem badge names its tab and states its sentence until it carries its own words",
-          badge.boardName == "Runtime" && badge.stateText(at: Date()) == "refresh failed" && badge.aspect == .stop)
+          badge.boardName == "Services" && badge.stateText(at: Date()) == "refresh failed" && badge.aspect == .stop)
     check("a badge made without a name reads its whole sentence as the name", tick.boardName == "Tea" && StatusBadge(id: "x", icon: "bell", text: "Whole sentence", kind: .info, help: "").boardName == "Whole sentence")
     check("a countdown badge's state word is the clock", tick.stateText(at: Date(timeIntervalSince1970: 970)) == "0:30")
     check("a Now board over its lines folds the rest behind one more row, and open shows all",
@@ -1135,9 +1135,9 @@ struct QuickCard: View {
     }
 
     // ── Local models ────────────────────────────────────────────────────────
-    /// The Runtime tab's Local models rows as they are, so the keep-loaded menu and buttons work here too.
+    /// The Services tab's Models rows as they are, so the keep-loaded menu and buttons work here too.
     private var modelsPage: some View {
-        let group = policy.systemGroups.first { $0.title == "Local models" }
+        let group = policy.systemGroups.first { $0.title == "Models" }
         return VStack(alignment: .leading, spacing: sc(6)) {
             if let st = group?.status {
                 ReadingStatus(state: st, retry: { policy.requestSystemRefresh() })

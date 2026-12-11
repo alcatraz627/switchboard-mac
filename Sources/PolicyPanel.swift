@@ -78,6 +78,7 @@ enum FooterFacts {
         "plugins": ("folder", "~/.claude"), "rules": ("folder", "~/.claude"), "queue": ("folder", "~/.claude"),
         "ledger": ("folder", "~/.claude"), "library": ("folder", "~/.claude"),
         "system": ("desktopcomputer", "this Mac"), "runtime": ("desktopcomputer", "this Mac"),
+        "schedules": ("clock", "launchd and gcc-schedule"),
         "controls": ("apple.logo", "macOS"),
         "home": ("wifi", "bulbs on the LAN"),
         "remote": ("terminal", "csync"),
@@ -90,7 +91,7 @@ enum FooterFacts {
         c.dependsOn = dependsOn[c.id]
         switch c.id {
         case "agents": c.readAt = { policy.loadedAt }
-        case "plugins", "rules", "queue", "ledger", "library": let id = c.id; c.readAt = { policy.catalogReadAt[id] }
+        case "plugins", "rules", "queue", "ledger", "library", "schedules": let id = c.id; c.readAt = { policy.catalogReadAt[id] }
         case "home": c.readAt = { lights.lastScan }
         case "notes": c.readAt = { NotesSync.shared.lastSync }
         default: break
@@ -168,7 +169,10 @@ enum SwitchboardConcerns {
                                refresh: { policy.requestSystemRefresh() },
                                pinned: AnyView(SearchField(text: Binding(get: { policy.queries["runtime"] ?? "" },
                                                                          set: { policy.queries["runtime"] = $0 }),
-                                                           prompt: "Search services, ports, models and jobs"))),
+                                                           prompt: "Search services, ports and models"))),
+            catalogTab(policy, id: "schedules", title: Names.tab("schedules"), subtitle: "What runs on a clock", icon: Icons.tab["schedules"]!,
+                       footer: "Turn off and Disable ask first; a command copies instead of opening a terminal.",
+                       search: "Search jobs, times and duties", read: ScheduleCatalog.groups),
             SwitchboardConcern(id: "plugins", title: Names.tab("plugins"), subtitle: "Plugins · MCP", icon: Icons.tab["plugins"]!,
                                footer: "On and off apply to new sessions. MCP keys and tokens are never shown.", footerIcon: "lock",
                                content: AnyView(SystemTabView(store: policy, source: .catalog("plugins"))),
@@ -193,8 +197,8 @@ enum SwitchboardConcerns {
                        footer: "Problems sort first: a hook with no event, or one whose file is gone.",
                        search: "Search rules, gates and hooks", read: RulesCatalog.groups),
             catalogTab(policy, id: "queue", title: Names.tab("queue"), subtitle: "Waiting to happen", icon: Icons.tab["queue"]!,
-                       footer: "Frontdesk cards, agents' unanswered asks, and what runs on a timer. Older than a day folds into one row.",
-                       search: "Search cards, asks, schedules and deploys", read: QueueCatalog.groups),
+                       footer: "Frontdesk cards, agents' unanswered asks and deploys. Older than a day folds into one row.",
+                       search: "Search cards, asks and deploys", read: QueueCatalog.groups),
             catalogTab(policy, id: "ledger", title: Names.tab("ledger"), subtitle: "Kept record", icon: Icons.tab["ledger"]!,
                        footer: "Mistakes sort by how often they recur; closed proposals fold; a checkpoint copies its /catchup line.",
                        search: "Search mistakes, proposals and checkpoints", read: LedgerCatalog.groups),
@@ -649,7 +653,7 @@ struct SystemTabView: View {
 
     /// Machine groups that live on another tab now, by that tab's id. The
     /// snapshot still builds them; only where they are drawn changes.
-    static let groupHome: [String: String] = Visibility.groupTab.filter { $0.value != "system" }
+    static var groupHome: [String: String] { Visibility.groupTab.filter { $0.value != "system" } }
 
     /// The tab's id, which keys its folds, its shape and its search.
     private var tabID: String {
@@ -1616,7 +1620,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let down = chosen.contains(.services) ? appServicesDown() : []
         if !down.isEmpty {
             out.append(StatusBadge(id: "down", icon: "bolt.slash.fill", text: "Down: " + down.joined(separator: ", "),
-                                   kind: .error, help: "Down: " + down.joined(separator: ", ") + ". Open Runtime", tab: "runtime",
+                                   kind: .error, help: "Down: " + down.joined(separator: ", ") + ". Open Services", tab: "runtime",
                                    name: "Services", state: "\(down.count) down", detail: down.joined(separator: ", ")))
         }
         if chosen.contains(.timers) {
@@ -2190,6 +2194,7 @@ let catalogReaders: [String: () -> [SystemGroup]] = [
     "ledger": LedgerCatalog.groups,
     "plugins": PluginsCatalog.groups,
     "queue": QueueCatalog.groups,
+    "schedules": ScheduleCatalog.groups,
 ]
 
 /// Draws the real panel offscreen, so it can be checked in dark and light

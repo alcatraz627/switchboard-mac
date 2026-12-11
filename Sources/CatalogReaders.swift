@@ -542,7 +542,14 @@ func probeToggles() -> [String] {
 // ── Queue: what gcc has lined up to happen later ────────────────────────────
 
 enum QueueCatalog {
+    /// What the panel's Queue tab shows: work waiting on someone. What runs on a clock moved to the Schedules tab.
     static func groups() -> [SystemGroup] {
+        Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Agent asks", IpcRecords.read),
+                                   ("Deploy queue", deployQueue)])
+    }
+
+    /// The phone's Queue keeps Scheduled and Cron duties until csync's export list allows a `schedules` tab.
+    static func phoneGroups() -> [SystemGroup] {
         Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Agent asks", IpcRecords.read),
                                    ("Scheduled", scheduled), ("Cron duties", cronDuties), ("Deploy queue", deployQueue)])
     }
@@ -657,6 +664,47 @@ enum QueueCatalog {
                 out.append(CatalogEntry(name: f, summary: "", details: [("State", state)], path: path, tag: state))
             }
         }
+        return out
+    }
+}
+
+// ── Schedules: what runs on a clock ─────────────────────────────────────────
+
+enum ScheduleCatalog {
+    /// Clock jobs from launchd and gcc-schedule's registry, joined into one record each, grouped by how often they run,
+    /// with the sessions' own duties last. A hidden section is not read: with every cadence hidden the history stays unread.
+    static func groups() -> [SystemGroup] {
+        guard !Visibility.tabHidden("schedules") else { return [] }
+        let hidden = Visibility.hiddenTitles("schedules")
+        var out: [SystemGroup] = []
+
+        let r = Services.run("/usr/bin/env", ["python3", AppPaths.lib("jobs.py"), "list"], timeout: 8)
+        var launchd: [RunningRecord] = []
+        if let d = r.out.data(using: .utf8), let list = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] {
+            launchd = list.map(WhatRuns.launchdEntry)
+        } else {
+            out.append(SystemGroup(title: "Schedules", rows: [],
+                                   status: .failed(SwitchboardApp.helperError(r) ?? "the launchd job list gave no answer")))
+        }
+        let byLabel = Dictionary(launchd.compactMap { e in e.launchd.map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
+        let cadenceHidden = Set(WhatRuns.scheduleSections.dropLast()).isSubset(of: hidden)
+        var history = cadenceHidden ? [:] : WhatRuns.readHistory()
+        // --demo-clear draws the state with nothing failing, from the same history read as ok
+        if CommandLine.arguments.contains("--demo-clear") { history = history.mapValues { ($0.date, true, nil) } }
+        let registry = WhatRuns.readRegistry().compactMap { name, entry -> RunningRecord? in
+            guard var e = WhatRuns.registryEntry(name: name, entry, jobsByLabel: byLabel) else { return nil }
+            if let h = history[name] { e.lastRun = (h.date, ok: h.ok) }
+            return e
+        }
+        let records = WhatRuns.merge(launchd + registry)
+        var duties: [SystemRow] = []
+        var dutyStatus: ReadingState? = nil
+        if !hidden.contains("Session duties") {
+            let g = Catalog.section("Session duties", QueueCatalog.cronDuties)
+            duties = g.rows
+            if case .failed? = g.status { dutyStatus = g.status }
+        }
+        out += WhatRuns.scheduleGroups(records, duties: duties, dutyStatus: dutyStatus, hidden: hidden)
         return out
     }
 }

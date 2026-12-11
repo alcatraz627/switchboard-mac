@@ -220,6 +220,7 @@ enum Icons {
         "timers": "timer",
         "system": "desktopcomputer",
         "runtime": "bolt.horizontal",
+        "schedules": "calendar.badge.clock",
         "controls": "slider.horizontal.3",
         "home": "house",
         "remote": "network.badge.shield.half.filled",
@@ -277,6 +278,10 @@ enum Icons {
         "Dev servers": "network",
         "Local models": "cpu",
         "Schedules": "calendar.badge.clock",
+        "Pages": "macwindow", "Background": "gearshape.2", "One-offs": "hourglass",
+        "Failing": "exclamationmark.triangle", "Every few minutes": "arrow.clockwise", "Hourly": "clock",
+        "Daily": "sunrise", "Weekly": "calendar", "Monthly": "calendar.badge.plus", "Once": "bell",
+        "At login": "power", "Session duties": "repeat",
         "Sound": "speaker.wave.2",
         "Display": "sun.max",
         "Wi-Fi": "wifi",
@@ -317,7 +322,7 @@ enum Visibility {
     static let defaultTabOrder = ["agents", "usage", "plugins", "rules", "library",
                                   "ledger", "queue",
                                   "notes", "saved", "timers",
-                                  "system", "runtime", "controls",
+                                  "system", "runtime", "schedules", "controls",
                                   "home", "remote",
                                   "settings", "approvals"]
 
@@ -327,7 +332,7 @@ enum Visibility {
         ("claude", "Claude", ["agents", "usage", "plugins", "rules", "library"]),
         ("records", "Records", ["ledger", "queue"]),
         ("desk", "Desk", ["notes", "saved", "timers"]),
-        ("mac", "Mac", ["system", "runtime", "controls"]),
+        ("mac", "Mac", ["system", "runtime", "schedules", "controls"]),
         ("around", "Around", ["home", "remote"]),
     ].map { ($0.0, $0.1, Icons.space[$0.0] ?? "square", $0.2) }
     static func space(of tab: String) -> String? { spaces.first { $0.tabs.contains(tab) }?.id }
@@ -377,21 +382,65 @@ enum Visibility {
         "usage": ["Claude", "Codex"],
         "rules": ["Guards", "Rules", "Hook scripts"],
         "ledger": ["Mistakes", "Proposals", "Checkpoints"],
-        "queue": ["Frontdesk", "Agent asks", "Scheduled", "Cron duties", "Deploy queue"],
+        "queue": ["Frontdesk", "Agent asks", "Deploy queue"],
         "library": ["Skills", "Parked skills", "Knowledge", "Personas", "Scripts"],
-        "runtime": ["Services", "Databases", "Dev servers", "Local models", "Schedules"],
+        "runtime": ["Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"],
+        "schedules": ["Failing", "Every few minutes", "Hourly", "Daily", "Weekly", "Monthly", "Once", "At login", "Session duties"],
         "plugins": ["Plugins", "MCP servers", "Project plugins", "Project MCP servers"],
         "system": ["Session", "Drives", "Repos"],
         "controls": ["Sound", "Display", "Wi-Fi", "Bluetooth"],
         "agents": ["Context"],
     ]
 
-    /// Where each Machine group lives, so a probe can ask whether its section is shown.
-    static let groupTab: [String: String] = [
+    /// Where each Machine group lives, so a probe can ask whether its section is shown. "Schedules" is
+    /// not a section: it is the name a failed read of the launchd list is filed under.
+    static let fixedGroupTab: [String: String] = [
         "Guards": "rules", "Context": "agents",
-        "Services": "runtime", "Databases": "runtime", "Dev servers": "runtime", "Local models": "runtime", "Schedules": "runtime",
+        "Pages": "runtime", "Background": "runtime", "Databases": "runtime", "Dev servers": "runtime",
+        "One-offs": "runtime", "Models": "runtime",
+        "Schedules": "schedules",
         "Session": "system", "Drives": "system", "Repos": "system",
     ]
+
+    /// A section per other device ("On rpi") joins Services as the device is seen, so it never draws on Machine.
+    private static var deviceTabs: [String: String] = [:]
+    private static let deviceLock = NSLock()
+    static func registerDeviceSection(_ title: String) {
+        deviceLock.lock(); deviceTabs[title] = "runtime"; deviceLock.unlock()
+    }
+    static var groupTab: [String: String] {
+        deviceLock.lock(); defer { deviceLock.unlock() }
+        return fixedGroupTab.merging(deviceTabs) { a, _ in a }
+    }
+
+    /// The hide keys as round 2 left them: Services split into Pages and Background, Local models became
+    /// Models, Runtime's Schedules and Queue's Scheduled and Cron duties moved to the Schedules tab.
+    /// Pure, so a probe can check it; `migrateRound2` applies it once.
+    static func migrated(sections: [String], tabs: [String]) -> (sections: [String], tabs: [String]) {
+        let cadence = ["Failing", "Every few minutes", "Hourly", "Daily", "Weekly", "Monthly", "Once", "At login"]
+        var out: [String] = [], hiddenTabs = tabs
+        for key in sections {
+            switch key {
+            case "runtime::Services": out += ["runtime::Pages", "runtime::Background"]
+            case "runtime::Local models": out.append("runtime::Models")
+            case "runtime::Schedules": if !hiddenTabs.contains("schedules") { hiddenTabs.append("schedules") }
+            case "queue::Scheduled": out += cadence.map { "schedules::" + $0 }
+            case "queue::Cron duties": out.append("schedules::Session duties")
+            default: out.append(key)
+            }
+        }
+        var seen = Set<String>()
+        return (out.filter { seen.insert($0).inserted }, hiddenTabs)
+    }
+
+    static let round2Key = "switchboard.hideKeysRound2"
+    static func migrateRound2(_ d: UserDefaults = AppDefaults.store) {
+        guard !d.bool(forKey: round2Key) else { return }
+        let m = migrated(sections: d.stringArray(forKey: sectionsKey) ?? [], tabs: d.stringArray(forKey: tabsKey) ?? [])
+        if d.object(forKey: sectionsKey) != nil { d.set(m.sections, forKey: sectionsKey) }
+        if d.object(forKey: tabsKey) != nil || !m.tabs.isEmpty { d.set(m.tabs, forKey: tabsKey) }
+        d.set(true, forKey: round2Key)
+    }
 
     static func groupHidden(_ title: String) -> Bool { sectionHidden(groupTab[title] ?? "system", title) }
 }
@@ -501,7 +550,7 @@ func plainErrorText(_ raw: String, fallback: String = "it failed without saying 
 enum HelperNames {
     static let section: [String: String] = [
         "jobs.py": "Schedules", "drives.py": "Drives", "devservers.py": "Dev servers", "dbservices.py": "Databases",
-        "models.py": "Local models", "gitscan.py": "Repos", "wol.py": "Session",
+        "models.py": "Models", "gitscan.py": "Repos", "wol.py": "Session",
     ]
     /// The group for a helper, "Hosts" for the remote one, else the name as given.
     static func title(_ name: String) -> String {
