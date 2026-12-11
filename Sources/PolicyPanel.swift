@@ -1700,14 +1700,16 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
                     let shown = order.filter { !hidden.contains($0) }
                     self?.quick.pages = (shown.isEmpty ? Array(order.prefix(1)) : shown).compactMap(QuickPage.init(rawValue:))
                 }
-            countWatch = SessionsStore.shared.$sessions.combineLatest(UIScale.shared.$size)
-                .sink { list, _ in
+            // Only the count and the size show in the menu bar, so a session changing state redraws nothing.
+            countWatch = SessionsStore.shared.$sessions.map(\.count).removeDuplicates()
+                .combineLatest(UIScale.shared.$size.removeDuplicates())
+                .sink { count, _ in
                     // runs after the size is stored, so the glyph and count are drawn at the new size
                     DispatchQueue.main.async {
                         b.image = switchboardGlyph()
-                        b.imagePosition = list.isEmpty ? .imageOnly : .imageLeading
-                        b.attributedTitle = list.isEmpty ? NSAttributedString() : NSAttributedString(
-                            string: "\(list.count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: min(14, 11 * UIScale.text), weight: .medium)])
+                        b.imagePosition = count == 0 ? .imageOnly : .imageLeading
+                        b.attributedTitle = count == 0 ? NSAttributedString() : NSAttributedString(
+                            string: "\(count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: min(14, 11 * UIScale.text), weight: .medium)])
                     }
                 }
             SessionsStore.shared.start()
