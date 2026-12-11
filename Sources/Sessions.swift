@@ -134,8 +134,9 @@ enum SessionScan {
     }
 }
 
-/// Keeps the session list fresh: every 3 s while the card shows it, every 15 s
-/// otherwise so the menu-bar count stays true. A scan costs about a third of a second.
+/// Keeps the session list fresh: every 3 s while the card shows it, every 15 s while a
+/// pinned desk panel shows it, and every 30 s otherwise, when only the menu bar count reads
+/// it. A scan costs about two thirds of a second of CPU, so the closed pace matters.
 final class SessionsStore: ObservableObject {
     static let shared = SessionsStore()
     @Published private(set) var sessions: [LiveSession] = []
@@ -144,6 +145,8 @@ final class SessionsStore: ObservableObject {
     @Published private(set) var loaded = false
     /// The card is open on the Sessions page.
     var watching = false { didSet { if watching && !oldValue { refresh() } } }
+    /// How many pinned desk panels show the list right now.
+    var deskShowing = 0
     private var timer: Timer?
     private var busy = false
     /// The quick scan leaves the branch out; the last branch seen is kept until a full scan says otherwise.
@@ -155,7 +158,8 @@ final class SessionsStore: ObservableObject {
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if self.watching || (self.lastScan?.timeIntervalSinceNow ?? -.infinity) < -15 { self.refresh() }
+            let pace: TimeInterval = self.deskShowing > 0 ? 15 : 30
+            if self.watching || (self.lastScan?.timeIntervalSinceNow ?? -.infinity) < -pace { self.refresh() }
         }
         timer?.tolerance = 1
     }
@@ -328,9 +332,9 @@ struct SessionsPage: View {
                 }
             }
         }
-        // the hover card reads every 3 s while open; a desk panel stays up, so it keeps the calmer 15 s pace
-        .onAppear { if cardSpace == ScrollTargets.cardSpace { store.watching = true } }
-        .onDisappear { if cardSpace == ScrollTargets.cardSpace { store.watching = false } }
+        // the hover card reads every 3 s while open; a desk panel stays up, so it keeps a calmer 15 s pace
+        .onAppear { if cardSpace == ScrollTargets.cardSpace { store.watching = true } else { store.deskShowing += 1 } }
+        .onDisappear { if cardSpace == ScrollTargets.cardSpace { store.watching = false } else { store.deskShowing = max(0, store.deskShowing - 1) } }
     }
 
     private func groupTitle(_ a: Attention) -> String {
