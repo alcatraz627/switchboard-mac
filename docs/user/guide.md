@@ -511,7 +511,7 @@ Items come from files that Claude Code's gates leave in `~/.claude`: a held push
 | Pushes | Pushes to a protected branch held by the push gate, from sessions that are still running |
 | Policy asks | Actions behind an "ask" policy, held for you, from running sessions |
 | Approved, waiting to run | Items you approved that the session has not yet used. The note says when, and that "the session was asked to run it; if it is idle, it runs on your next message to it" |
-| Left by ended sessions | Items whose session is gone, plus approvals typed and never used. Nothing can run these |
+| Ended sessions | Items whose session is gone, plus approvals typed and never used. Nothing can run these |
 
 A row shows the item ("Push switchboard-mac", "Posting to Slack"), which session it belongs to ("session in switchboard-mac") and how long ago it was held. Opened, it shows the repository or action, why it is held, the session, the session folder, when it was held, and the exact approve line and cancel line.
 
@@ -521,7 +521,7 @@ A row shows the item ("Push switchboard-mac", "Posting to Slack"), which session
 | Copy | Copies the approve line ("approve push 1a2b3c4d") to paste into that session yourself |
 | Cancel | Removes the held item and any approval, as typing "cancel push" or "deny" does, and tells the session not to retry. Does not ask |
 
-The "Left by ended sessions" section starts with a row "Nothing will run these" and a button that clears all of them. It carries on past one that fails and names each one it could not clear. If a session has no message inbox, it sees the approval on its next prompt.
+The "Ended sessions" section starts with a row that counts them, such as "4 from ended sessions", and a button that clears all of them. Items older than a day fold under that row. It carries on past one that fails and names each one it could not clear. If a session has no message inbox, it sees the approval on its next prompt.
 
 Approvals needs no macOS permission. The message to the session goes through claude-ipc when that is installed, and the gate trusts the files, never the message.
 

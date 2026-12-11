@@ -288,7 +288,7 @@ enum Icons {
         "Pushes": "arrow.up.circle",
         "Policy asks": "questionmark.bubble",
         "Approved, waiting to run": "checkmark.circle",
-        "Left by ended sessions": "moon.zzz",
+        "Ended sessions": "moon.zzz",
         "Tabs": "square.grid.2x2",
         "Hover preview": "cursorarrow.rays",
         "Notes folder": "folder",

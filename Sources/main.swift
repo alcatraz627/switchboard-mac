@@ -52,8 +52,11 @@ if args.contains("--help") || args.contains("-h") {
 }
 // What this build can do headlessly, for the csync agent to check before it calls a flag.
 // Each name is a stable token, never UI wording, so rewording a screen cannot make the
-// phone think the app is too old. The agent may also find "sb-export:<name>" in the binary.
-let headlessExports = ["sb-export:json", "sb-export:act", "sb-export:phone-tabs", "sb-export:approvals"]
+// phone think the app is too old. The agent also finds "sb-export:<name>" in the binary, so
+// the tokens live in one long literal: Swift keeps a string of 15 bytes or fewer inside the
+// instructions, where a byte scan never sees it.
+let headlessExportList = "sb-export:json sb-export:act sb-export:phone-tabs sb-export:approvals"
+let headlessExports = headlessExportList.split(separator: " ").map(String.init)
 if args.contains("--version") {
     let info = Bundle.main.infoDictionary ?? [:]
     let version = info["CFBundleShortVersionString"] as? String ?? "dev"

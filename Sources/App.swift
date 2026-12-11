@@ -1909,7 +1909,7 @@ extension SwitchboardApp {
             Icons.space[s.id] != nil && !s.tabs.contains { Icons.tab[$0] == Icons.space[s.id] } })
         let sectionTitles = Set(Visibility.sections.values.flatMap { $0 })
             .union(Visibility.groupTab.keys)
-            .union(["Pushes", "Policy asks", "Approved, waiting to run", "Left by ended sessions",
+            .union(["Pushes", "Policy asks", "Approved, waiting to run", "Ended sessions",
                     "Console", "Hosts", "Lights", "What acts on these numbers", "Tabs", "Hover preview", "Notes folder"])
         let bare = sectionTitles.filter { Icons.section[$0] == nil }.sorted()
         check("every section has an icon" + (bare.isEmpty ? "" : " (missing: \(bare.joined(separator: ", ")))"), bare.isEmpty)

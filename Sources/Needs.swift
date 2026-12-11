@@ -227,7 +227,7 @@ enum NeedsYou {
             all.showsBadge = false
             all.buttons = [clearAll(dead, refresh: refresh)]
             all.children = itemRows(old, refresh: refresh)
-            out.append(SystemGroup(title: "Left by ended sessions", rows: [all] + itemRows(recent, refresh: refresh)))
+            out.append(SystemGroup(title: "Ended sessions", rows: [all] + itemRows(recent, refresh: refresh)))
         }
         return out
     }
@@ -424,8 +424,8 @@ func probeApprove() -> String {
     let free = NeedItem(id: "free", kind: .ask, title: "Free ask", sessionID: "gone2", sessionDir: nil,
                         since: nil, approveLine: nil, files: [dir + "/free"])
     let groups = NeedsYou.groups([live, stuck, free]) {}
-    check("the tab has a Pushes and a Left by ended sessions section",
-          groups.map(\.title) == ["Pushes", "Left by ended sessions"], groups.map(\.title).joined(separator: ","))
+    check("the tab has a Pushes and an Ended sessions section",
+          groups.map(\.title) == ["Pushes", "Ended sessions"], groups.map(\.title).joined(separator: ","))
     if let clear = groups.last?.rows.first?.buttons.first, case .run(let clearAll) = clear.kind {
         let err = clearAll() ?? ""
         check("Clear all names the one it could not clear", err.hasPrefix("1 of 2 not cleared") && err.contains("Stuck ask"), err)
