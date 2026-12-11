@@ -384,7 +384,7 @@ struct KitRow<Control: View, Slot: View>: View {
     }
 
     @ViewBuilder private func registered(_ focused: Bool) -> some View {
-        if let key, let keys { laidOut(focused).keyRow(key, keys) } else { laidOut(focused) }
+        if let key, let keys { laidOut(focused).keyRow(key, keys, name: name) } else { laidOut(focused) }
     }
 
     /// A row with a wide control and no state word gives the state column's room to the control.
@@ -800,5 +800,72 @@ struct KitGallery: View {
         }
         .padding(PT.gap)
         .frame(width: PT.width)
+    }
+}
+
+// ── Hint line ───────────────────────────────────────────────────────────────
+
+/// The permanent row above the panel's footer: it names the row the keyboard is on and shows
+/// the keys that row answers to. With the keyboard on no row it shows the panel's own keys,
+/// and for a moment after a key does something it says what happened. Every key it draws comes
+/// from what the row registered or from `KeyTable`, so it cannot show a key that does nothing.
+struct HintLine: View {
+    @Environment(\.panelSpace) private var space
+    var body: some View { HintLineBody(rows: KeyRows.forSpace(space)) }
+}
+
+private struct HintLineBody: View {
+    @ObservedObject var rows: KeyRows
+    @ObservedObject private var toast = Toast.shared
+
+    private typealias Hint = (keys: [String], word: String)
+
+    /// The keys the focused row answers to, in the order a reader reaches for them.
+    private func hints(for a: RowKeyActions) -> [Hint] {
+        var h: [Hint] = []
+        if a.primary != nil { h.append((["↵"], "Click")) }
+        else if a.setOpen != nil { h.append((["↵"], a.isOpen?() == true ? "Close" : "Open")) }
+        if a.toggle != nil { h.append((["Space"], "Flip")) }
+        if a.step != nil { h.append((["←", "→"], "Step")) }
+        if a.isOpen?() == true {
+            if a.confirm != nil { h.append((["⌘↩"], "Approve")) }
+            if a.deny != nil { h.append((["⌫"], "Deny")) }
+        }
+        h.append((["Esc"], "Let go"))
+        return h
+    }
+
+    /// The panel's own keys, read from the table so a renamed key cannot leave this line behind.
+    private var panelHints: [Hint] {
+        let table = KeyTable.panel
+        func pick(_ id: String) -> Hint? { table.first { $0.id == id }.map { ([$0.key], $0.short) } }
+        return [(["↑/↓"], "Rows")] + ["panel.space", "panel.tab.next", "panel.palette"].compactMap(pick)
+    }
+
+    var body: some View {
+        let focusedKey = rows.focused
+        let name = focusedKey.flatMap { rows.names[$0] } ?? ""
+        let actions = focusedKey.flatMap { rows.rows[$0]?.actions }
+        HStack(spacing: sc(12)) {
+            if let t = toast.text {
+                Text(t).font(.sb(11.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+            } else {
+                if !name.isEmpty {
+                    Text(name).font(.sb(11.5, weight: .semibold)).foregroundStyle(.primary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                ForEach(Array((actions.map(hints(for:)) ?? panelHints).enumerated()), id: \.offset) { _, h in
+                    HStack(spacing: 5) {
+                        HStack(spacing: 2) { ForEach(h.keys, id: \.self) { KeyPill(text: $0) } }
+                        Text(h.word).font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .fixedSize().layoutPriority(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, PT.gap)
+        .frame(height: sc(26))
+        .accessibilityIdentifier("hint-line")
     }
 }

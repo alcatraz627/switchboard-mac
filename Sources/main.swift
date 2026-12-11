@@ -188,6 +188,21 @@ if let out = argAfter("--snapshot-kit") {
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }
+if let out = argAfter("--snapshot-nav") {
+    // --snapshot-nav <out.png> [--tab <id>] [--nav-width <points>] [--light]: the space and station rows alone,
+    // as narrow as you like, to see which rung of the tight-width ladder draws
+    let tab = argAfter("--tab") ?? "agents"
+    let width = argAfter("--nav-width").flatMap { Double($0) }.map { CGFloat($0) } ?? PT.width
+    let spaces = Visibility.spaces.map { s in
+        NavSpace(id: s.id, title: s.title, tabs: s.tabs.map { NavTab(id: $0, title: Names.tab($0), icon: Icons.tab[$0] ?? "square") })
+    }
+    let v = LineNav(spaces: spaces, space: Visibility.space(of: tab), tab: tab, pickSpace: { _ in }, pickTab: { _ in })
+        .environment(\.lineSpace, Visibility.space(of: tab) ?? "")
+        .frame(width: width).padding(PT.gap)
+    let ok = snapshotPanel(v.background(Color(nsColor: .windowBackgroundColor)), to: out, dark: !args.contains("--light"))
+    print(ok ? "wrote \(out)" : "snapshot failed")
+    exit(ok ? 0 : 1)
+}
 if let out = argAfter("--snapshot-editor-mock") {
     // --snapshot-editor-mock <out.png> --mock a|b|c [--light]
     let which = argAfter("--mock") ?? "a"

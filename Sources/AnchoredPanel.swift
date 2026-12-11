@@ -125,11 +125,15 @@ private extension NSSize {
 /// The rounded, translucent backdrop the panel's content sits on, with a hairline
 /// edge that keeps it apart from a desktop of a similar colour.
 struct PanelSurface: ViewModifier {
+    @Environment(\.look) private var look
+
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: look.radius.panel, style: .continuous)
         content
-            .background(PanelBlur().clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // a warm tint over the blur in light, so text keeps its contrast over a bright wallpaper; none in dark
+            .background(PanelBlur().overlay(look.panelTint.color).clipShape(shape))
+            .overlay(shape.strokeBorder(look.panelLine.color))
+            .clipShape(shape)
     }
 }
 

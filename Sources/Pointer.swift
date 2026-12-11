@@ -113,17 +113,7 @@ struct RevealFlash: ViewModifier {
             }
     }
 
-    private func pulse() {
-        // Reduce Motion: one steady ring for the same time, no beats
-        if Motion.reduced {
-            lit = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { lit = false }
-            return
-        }
-        for b in Motion.beats {
-            DispatchQueue.main.asyncAfter(deadline: .now() + b.at) { withAnimation(Motion.slow) { lit = b.on } }
-        }
-    }
+    private func pulse() { Motion.pulse { lit = $0 } }
 }
 
 extension View {

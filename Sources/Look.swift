@@ -110,6 +110,19 @@ enum Names {
         "sessions": "Sessions", "home": "Now", "limits": "Limits", "approvals": "Approvals",
         "bulbs": "Lights", "notes": "Notes", "timers": "Timers", "controls": "Controls", "models": "Local models",
     ]
+    /// Policy labels that come from the registry in ~/.claude and are too long for a row with a
+    /// choice beside it, keyed by policy key. Both "away" rows share the short form.
+    static let policyLabels: [String: String] = [
+        "away.finish": "Away: own work",
+        "away.halt_wakes": "Away: after the checkpoint",
+        "gh.wait_foreground": "No foreground review wait",
+    ]
+    /// Row notes read from the machine that wrap to a second line beside a switch, by their full text.
+    static let rowNotes: [String: String] = [
+        "up to 3 sessions, bypass mode": "3 sessions, bypass",
+    ]
+    static func policy(_ key: String, _ label: String) -> String { policyLabels[key] ?? label }
+    static func rowNote(_ note: String) -> String { rowNotes[note] ?? note }
     static func tab(_ id: String) -> String { tabs[id] ?? id.capitalized }
     static func shortTab(_ id: String) -> String { shortTabs[id] ?? tab(id) }
     static func page(_ id: String) -> String { pages[id] ?? id.capitalized }

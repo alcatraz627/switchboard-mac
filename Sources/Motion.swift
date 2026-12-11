@@ -34,19 +34,40 @@ enum Motion {
 
     /// The attention ring, as the hub draws it: two beats, then gone.
     static let beats: [(at: Double, on: Bool)] = [(0, true), (0.32, false), (0.55, true), (0.95, false)]
+
+    /// Plays the attention beats into `set`: lit, dark, lit, dark. With Reduce Motion it
+    /// lights once and holds for the same time, so the ring is still there to be seen.
+    static func pulse(_ set: @escaping (Bool) -> Void) {
+        if reduced {
+            set(true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { set(false) }
+            return
+        }
+        for b in beats {
+            DispatchQueue.main.asyncAfter(deadline: .now() + b.at) { withAnimation(slow) { set(b.on) } }
+        }
+    }
 }
 
-/// Attention: the hub's accent ring around a row, two beats. Reduce Motion
-/// shows one steady ring for the same time instead.
+/// Attention: a ring around a row or a lamp, two beats. The row's ring is a rounded
+/// box in the accent colour; a lamp's is a circle in the lamp's own colour.
 struct AttentionRing: ViewModifier {
     var lit: Bool
+    var circle = false
+    var tint: Color = .accentColor
     func body(content: Content) -> some View {
         content.overlay(
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.accentColor.opacity(lit ? 0.85 : 0), lineWidth: 2)
-                .padding(-1)
-                .allowsHitTesting(false)
+            ring.opacity(lit ? 0.85 : 0).allowsHitTesting(false)
         )
+    }
+
+    @ViewBuilder private var ring: some View {
+        if circle {
+            // 2 points clear of the lamp it rings
+            Circle().strokeBorder(tint, lineWidth: 2).padding(-4)
+        } else {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(tint, lineWidth: 2).padding(-1)
+        }
     }
 }
 

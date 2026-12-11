@@ -440,9 +440,18 @@ final class KeyRows: ObservableObject {
     }
     @Published var focused: String?
     private(set) var rows: [String: (frame: CGRect, actions: RowKeyActions)] = [:]
+    /// What each row is called, for the hint line at the panel's foot. Empty when a row gave no name.
+    private(set) var names: [String: String] = [:]
 
-    func set(_ key: String, frame: CGRect, actions: RowKeyActions) { rows[key] = (frame, actions) }
-    func remove(_ key: String) { rows[key] = nil; if focused == key { focused = nil } }
+    func set(_ key: String, frame: CGRect, actions: RowKeyActions, name: String = "") {
+        let firstTime = rows[key] == nil
+        rows[key] = (frame, actions)
+        names[key] = name
+        // the hint line reads the focused row's name and keys, so it redraws when that row first shows up
+        // (a frame moving is not news, and would redraw every row)
+        if firstTime && key == focused { objectWillChange.send() }
+    }
+    func remove(_ key: String) { rows[key] = nil; names[key] = nil; if focused == key { focused = nil } }
     /// Keys in reading order: top to bottom, then left to right.
     var ordered: [String] {
         rows.sorted { a, b in abs(a.value.frame.minY - b.value.frame.minY) > 2 ? a.value.frame.minY < b.value.frame.minY
@@ -492,23 +501,26 @@ final class KeyRows: ObservableObject {
 private struct KeyRowModifier: ViewModifier {
     let key: String
     let actions: RowKeyActions
+    let name: String
     @Environment(\.panelSpace) private var space
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
     @ObservedObject private var registry: KeyRows
 
-    init(key: String, actions: RowKeyActions, space: String) {
-        self.key = key; self.actions = actions
+    init(key: String, actions: RowKeyActions, name: String, space: String) {
+        self.key = key; self.actions = actions; self.name = name
         _registry = ObservedObject(wrappedValue: KeyRows.forSpace(space))
     }
 
     func body(content: Content) -> some View {
         content
-            .keyRing(registry.focused == key, radius: 5)
+            .keyRing(registry.focused == key, radius: 5, tint: look.line(lineSpace).color)
             .id("kr-" + key)
             .background(GeometryReader { g in
                 let f = g.frame(in: .named(space))
                 Color.clear
-                    .onAppear { KeyRows.forSpace(space).set(key, frame: f, actions: actions) }
-                    .onChange(of: f) { nf in KeyRows.forSpace(space).set(key, frame: nf, actions: actions) }
+                    .onAppear { KeyRows.forSpace(space).set(key, frame: f, actions: actions, name: name) }
+                    .onChange(of: f) { nf in KeyRows.forSpace(space).set(key, frame: nf, actions: actions, name: name) }
                     .onDisappear { KeyRows.forSpace(space).remove(key) }
             })
     }
@@ -517,13 +529,19 @@ private struct KeyRowModifier: ViewModifier {
 private struct KeyRowHost: ViewModifier {
     let key: String
     let actions: RowKeyActions
+    let name: String
     @Environment(\.panelSpace) private var space
-    func body(content: Content) -> some View { content.modifier(KeyRowModifier(key: key, actions: actions, space: space)) }
+    func body(content: Content) -> some View {
+        content.modifier(KeyRowModifier(key: key, actions: actions, name: name, space: space))
+    }
 }
 
 extension View {
     /// Makes this row reachable with ↑/↓ and actionable by keys, wherever it is drawn.
-    func keyRow(_ key: String, _ actions: RowKeyActions) -> some View { modifier(KeyRowHost(key: key, actions: actions)) }
+    /// `name` is what the hint line at the panel's foot calls the row while the keyboard is on it.
+    func keyRow(_ key: String, _ actions: RowKeyActions, name: String = "") -> some View {
+        modifier(KeyRowHost(key: key, actions: actions, name: name))
+    }
 }
 
 /// Asks the open panel to bring a row into view, without the reveal flash.
@@ -718,9 +736,9 @@ final class Toast: ObservableObject {
 // ── The keyboard ring ───────────────────────────────────────────────────────
 
 extension View {
-    /// The ring that says "the keyboard is here".
-    func keyRing(_ on: Bool, radius: CGFloat = 6) -> some View {
-        overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Color.accentColor.opacity(on ? 0.75 : 0), lineWidth: 1.5)
+    /// The ring that says "the keyboard is here". It wears the accent unless a line colour is passed.
+    func keyRing(_ on: Bool, radius: CGFloat = 6, tint: Color = .accentColor) -> some View {
+        overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(tint.opacity(on ? 0.75 : 0), lineWidth: 1.5)
             .allowsHitTesting(false))
     }
 }

@@ -243,21 +243,25 @@ struct PolicyPanel: View {
         return tabs.first { $0.id == id } ?? tabs.first { $0.id != "approvals" } ?? concerns[0]
     }
 
+    @Environment(\.look) private var look
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            KitRule()
             if let pinned = current.pinned { pinned }
             contentArea
-                // every row, switch and section icon in the tab wears its space's line colour
-                .environment(\.lineSpace, Visibility.space(of: current.id) ?? "")
                 // the palette floats over the content, so the panel never changes height for it
                 .overlay(alignment: .top) {
                     if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
                 }
-            Divider()
+            KitRule()
+            HintLine()
+            KitRule()
             footer
         }
+        // every row, switch, section icon, key ring and the palette wear the current space's line colour
+        .environment(\.lineSpace, Visibility.space(of: current.id) ?? "")
         .frame(width: PT.width)
         .coordinateSpace(name: ScrollTargets.space)
     }
@@ -294,60 +298,54 @@ struct PolicyPanel: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Label("Switchboard", systemImage: "slider.vertical.3").font(PT.title)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: sc(9)) {
+                TileBars(index: tileIndex).animation(Motion.fast, value: tileIndex)
+                Text("Switchboard").font(PT.title)
                 Spacer(minLength: 8)
-                Text(current.subtitle).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+                // the places outside the spaces: Approvals (the need-you chip) first, Settings last
+                let outside = shown.filter { Visibility.space(of: $0.id) == nil }
+                ForEach(outside.filter { $0.id == "approvals" }) { c in headerButton(c) }
                 if !unbounded {
-                    Button { DeskPanels.shared.pin(.tab, current.id) } label: {
-                        Image(systemName: "pin.square").font(.sbIcon(12, weight: .medium))
+                    headerIcon("pin.square", ring: "hdr.pindesk",
+                               help: "Pin \(current.title) to the desktop as a panel that stays up (⌘D)") {
+                        DeskPanels.shared.pin(.tab, current.id)
                     }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary)
-                    .keyRing(keys.zone == .spaces && keys.spacePick == "hdr.pindesk", radius: 4)
-                    .help("Pin \(current.title) to the desktop as a panel that stays up (⌘D)")
-                }
-                // pinned open: a click outside no longer closes the panel (⌘P)
-                if !unbounded {
-                    Button { actions.runners["panel.pinopen"]?() } label: {
-                        Image(systemName: pin.on ? "pin.fill" : "pin").font(.sbIcon(12, weight: .medium))
+                    // pinned open: a click outside no longer closes the panel (⌘P)
+                    headerIcon(pin.on ? "pin.fill" : "pin", on: pin.on, ring: "hdr.pinopen",
+                               help: pin.on ? "Pinned open; click to let a click outside close it again" : "Keep the panel open until you close it (⌘P)") {
+                        actions.runners["panel.pinopen"]?()
                     }
-                    .buttonStyle(.borderless).foregroundStyle(pin.on ? keyTint : .secondary)
-                    .keyRing(keys.zone == .spaces && keys.spacePick == "hdr.pinopen", radius: 4)
-                    .help(pin.on ? "Pinned open; click to let a click outside close it again" : "Keep the panel open until you close it (⌘P)")
                 }
                 // ⓘ keeps the key hints up on every tab; holding ⌘ shows them for a moment
-                Button { actions.hintsPinned.toggle() } label: {
-                    Image(systemName: actions.hintsPinned ? "info.circle.fill" : "info.circle").font(.sbIcon(12, weight: .medium))
+                headerIcon(actions.hintsPinned ? "info.circle.fill" : "info.circle", on: actions.hintsPinned, ring: "hdr.hints",
+                           help: actions.hintsPinned ? "Hide the key hints (hold ⌘ to see them for a moment)" : "Keep the key hints up on every tab") {
+                    actions.hintsPinned.toggle()
                 }
-                .buttonStyle(.borderless).foregroundStyle(actions.hintsPinned ? keyTint : .secondary)
-                .keyRing(keys.zone == .spaces && keys.spacePick == "hdr.hints", radius: 4)
-                .help(actions.hintsPinned ? "Hide the key hints (hold ⌘ to see them for a moment)" : "Keep the key hints up on every tab")
-                ForEach(shown.filter { Visibility.space(of: $0.id) == nil }) { c in headerButton(c) }
+                ForEach(outside.filter { $0.id != "approvals" }) { c in headerButton(c) }
             }
-            spaceBar
-            if currentSpaceTabs.count > 1 { subTabs }
-            if keys.jumping && !unbounded { jumpStrip }
-            if actions.showHints { HintStrip() }
+            .frame(height: sc(42))
+            LineNav(spaces: navSpaces, space: Visibility.space(of: current.id), tab: current.id,
+                     ringedSpace: keys.zone == .spaces ? keys.spacePick : nil, ringedTabs: keys.zone == .tabs,
+                     pickSpace: pickSpace, pickTab: pickTab, scrollSpaces: scrollSpaces, scrollTabs: scrollTabs)
+            if keys.jumping && !unbounded { jumpStrip.padding(.top, 6) }
+            if actions.showHints { HintStrip().padding(.top, 6) }
         }
         .padding(.horizontal, PT.gap)
-        .padding(.vertical, 10)
+        .padding(.bottom, 4)
     }
 
     @ObservedObject private var keys = PanelKeys.shared
     @ObservedObject private var pin = PanelPin.shared
     @ObservedObject private var actions = ActionRegistry.shared
-    @ObservedObject private var toast = Toast.shared
 
     /// After ⌘⌘: each tab's letter. A letter jumps there; Escape or ⌘⌘ again stops listening.
     private var jumpStrip: some View {
         let items = shown.compactMap { c in JumpLetters.letter(for: c.id).map { (c, $0) } }
         return FlowLayout(spacing: 8) {
             ForEach(items, id: \.0.id) { c, l in
-                HStack(spacing: 3) {
-                    Text(String(l).uppercased()).font(.sb(10.5, weight: .bold).monospaced())
-                        .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.18)))
+                HStack(spacing: 4) {
+                    KeyPill(text: String(l).uppercased())
                     Text(c.title).font(PT.caption).foregroundStyle(.secondary)
                 }
             }
@@ -361,23 +359,29 @@ struct PolicyPanel: View {
         c.refresh()
     }
 
-    /// Settings and Approvals: small icons in the header, since they are
-    /// about the panel and about you, not a place among the others.
-    private func headerButton(_ c: SwitchboardConcern) -> some View {
-        let on = c.id == current.id
-        return Button { open(c) } label: {
-            HStack(spacing: 3) {
-                Image(systemName: c.icon).font(.sbIcon(12, weight: on ? .semibold : .regular))
-                if let n = c.badge() { TabBadge(count: n, onAccent: on) }
-            }
-            .padding(.horizontal, 5).padding(.vertical, 3)
-            .foregroundStyle(on ? Color.white : Color.primary.opacity(0.7))
-            .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.accentColor : .clear))
-            .contentShape(Rectangle())
+    /// A small icon button in the header's right cluster; lit in the line colour when it is switched on.
+    private func headerIcon(_ symbol: String, on: Bool = false, ring: String, help: String,
+                            action: @escaping () -> Void) -> some View {
+        let tint = look.line(Visibility.space(of: current.id) ?? "").color
+        return Button(action: action) {
+            Image(systemName: symbol).font(.sbIcon(12, weight: .medium))
+                .frame(width: sc(26), height: sc(26)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .keyRing(keys.zone == .spaces && keys.spacePick == c.id, radius: 5)
-        .help(c.title + ": " + c.subtitle)
+        .buttonStyle(.borderless)
+        .foregroundStyle(on ? tint : Color.secondary)
+        .keyRing(keys.zone == .spaces && keys.spacePick == ring, radius: 5, tint: tint)
+        .help(help)
+    }
+
+    /// Settings and Approvals sit outside the spaces: Approvals is the need-you chip (shown only while something waits),
+    /// Settings is the gear.
+    @ViewBuilder private func headerButton(_ c: SwitchboardConcern) -> some View {
+        let ringed = keys.zone == .spaces && keys.spacePick == c.id
+        if c.id == "approvals", let n = c.badge() {
+            NeedChip(count: n, on: c.id == current.id, ringed: ringed) { open(c) }
+        } else {
+            headerIcon(c.icon, on: c.id == current.id, ring: c.id, help: c.title + ": " + c.subtitle) { open(c) }
+        }
     }
 
     /// Spaces that have at least one visible tab, with those tabs in the owner's order.
@@ -392,63 +396,42 @@ struct PolicyPanel: View {
         spaces.first { $0.id == Visibility.space(of: current.id) }?.tabs ?? []
     }
 
-    // A drawn bar: the native segmented control drops a label's icon on macOS.
-    private var spaceBar: some View {
-        HStack(spacing: 2) {
-            ForEach(spaces, id: \.id) { s in
-                let on = s.id == Visibility.space(of: current.id)
-                let badge = s.tabs.compactMap { $0.badge() }.reduce(0, +)
-                Button {
-                    let last = Visibility.lastTab(in: s.id)
-                    open(s.tabs.first { $0.id == last } ?? s.tabs[0])
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: s.icon).font(.sbIcon(10.5))
-                        Text(s.title).font(.sb(11.5, weight: on ? .semibold : .regular)).lineLimit(1)
-                        if badge > 0 { TabBadge(count: badge, onAccent: on) }
-                        else if let l = s.tabs.compactMap({ store.problemLevels[$0.id] }).max() { ProblemMark(level: l, onAccent: on) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .foregroundStyle(on ? Color.white : Color.primary.opacity(0.75))
-                    .background(RoundedRectangle(cornerRadius: 5).fill(on ? Color.accentColor : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyRing(keys.zone == .spaces && keys.spacePick == s.id, radius: 5)
-                .help(s.tabs.map(\.title).joined(separator: ", "))
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
-        // scrolling over the spaces moves between them, each opening on its last-used tab
-        .scrollSteps("panel.spaces") { by in
-            let ids = spaces.map(\.id)
-            // from Settings or Approvals, which sit outside the spaces, forward enters the first and back the last
-            let next = Visibility.space(of: current.id).flatMap { stepped(ids, from: $0, by: by) }
-                ?? (Visibility.space(of: current.id) == nil ? (by > 0 ? ids.first : ids.last) : nil)
-            guard let next, let s = spaces.first(where: { $0.id == next }) else { return }
-            let last = Visibility.lastTab(in: s.id)
-            open(s.tabs.first { $0.id == last } ?? s.tabs[0])
+    /// Which of the header tile's bars stands tall: the current space's place among the five, or -1 outside them.
+    private var tileIndex: Double {
+        Double(Visibility.spaces.firstIndex { $0.id == Visibility.space(of: current.id) } ?? -1)
+    }
+
+    private var navSpaces: [NavSpace] {
+        spaces.map { s in
+            NavSpace(id: s.id, title: s.title, tabs: s.tabs.map { c in
+                NavTab(id: c.id, title: c.title, icon: c.icon, help: c.subtitle, badge: c.badge(), problem: store.problemLevels[c.id])
+            })
         }
     }
 
-    /// The chosen space's tabs, each with its own icon, the current one filled.
-    private var subTabs: some View {
-        SubTabStrip(items: currentSpaceTabs.map { c in
-                        SubTabItem(id: c.id, title: c.title, icon: c.icon, help: c.subtitle,
-                                   badge: c.badge(), problem: store.problemLevels[c.id])
-                    },
-                    selected: current.id, ringed: keys.zone == .tabs) { id in
-            if let c = currentSpaceTabs.first(where: { $0.id == id }) { open(c) }
-        }
-        .padding(.horizontal, 2)
-        // scrolling over the tab row moves along it, on its own, without changing space
-        .scrollSteps("panel.tabs") { by in
-            let tabs = currentSpaceTabs.map(\.id)
-            guard let next = stepped(tabs, from: current.id, by: by), let c = currentSpaceTabs.first(where: { $0.id == next }) else { return }
-            open(c)
-        }
+    private func pickSpace(_ id: String) {
+        guard let s = spaces.first(where: { $0.id == id }) else { return }
+        let last = Visibility.lastTab(in: s.id)
+        open(s.tabs.first { $0.id == last } ?? s.tabs[0])
+    }
+
+    private func pickTab(_ id: String) {
+        if let c = currentSpaceTabs.first(where: { $0.id == id }) { open(c) }
+    }
+
+    private func scrollSpaces(_ by: Int) {
+        let ids = spaces.map(\.id)
+        // from Settings or Approvals, which sit outside the spaces, forward enters the first and back the last
+        let next = Visibility.space(of: current.id).flatMap { stepped(ids, from: $0, by: by) }
+            ?? (Visibility.space(of: current.id) == nil ? (by > 0 ? ids.first : ids.last) : nil)
+        guard let next else { return }
+        pickSpace(next)
+    }
+
+    private func scrollTabs(_ by: Int) {
+        let tabs = currentSpaceTabs.map(\.id)
+        guard let next = stepped(tabs, from: current.id, by: by) else { return }
+        pickTab(next)
     }
 
     @State private var busySince: Date?
@@ -464,42 +447,38 @@ struct PolicyPanel: View {
     }()
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 
-    /// "⏱ Read 2m ago · 📁 ~/.claude": when the tab's data was read and what it comes from.
+    /// "⏱ Read 2m ago   📁 ~/.claude": when the tab's data was read and what it comes from.
     /// Either half is left out when the tab has nothing true to put there.
     /// The age is redrawn by the panel's 30-second ticker, which runs only while the panel is open.
     private var restingFacts: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: sc(12)) {
             if let d = current.readAt() {
-                Image(systemName: "stopwatch").font(.sbIcon(9))
-                Text("Read " + age(d)).monospacedDigit()
-                    .help(d.formatted(date: .abbreviated, time: .shortened))
+                HStack(spacing: 5) {
+                    Image(systemName: "stopwatch").font(.sbIcon(9))
+                    Text("Read " + age(d)).monospacedDigit()
+                        .help(d.formatted(date: .abbreviated, time: .shortened))
+                }
             }
             if let dep = current.dependsOn {
-                if current.readAt() != nil { Text("·").foregroundStyle(.tertiary) }
-                Image(systemName: dep.icon).font(.sbIcon(9))
-                Text(dep.text)
+                HStack(spacing: 5) {
+                    Image(systemName: dep.icon).font(.sbIcon(9))
+                    Text(dep.text)
+                }
             }
         }
-        .font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+        .font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1)
     }
 
+    /// What the tab's data is and how old it is on the left; the build and reload on the right.
+    /// What a key just did shows on the hint line above, and the tab's own explanation is in its tooltip.
     private var footer: some View {
         HStack(spacing: 6) {
-            if let t = toast.text {
-                // what a key just did, briefly, in place of the resting line
-                Text(t).font(PT.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-            } else if actions.showHints {
-                // the tab's own explanation lives behind the (i), beside the key hints
-                Image(systemName: current.footerIcon).font(.sbIcon(9)).foregroundStyle(.secondary)
-                Text(current.footer).font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                restingFacts
-            }
+            restingFacts
             Spacer(minLength: 4)
             // A Machine read can take a minute; the spinner says the click was heard.
             if let since = busySince { PendingMark(since: since, help: "Reading") }
             // which build is running, so a report or a phone call can name it
-            Text(Self.buildStamp).font(PT.caption).monospacedDigit().foregroundStyle(.tertiary)
+            Text(Self.buildStamp).font(PT.caption).monospacedDigit().foregroundStyle(look.faint.color)
                 .help("Build \(Self.buildStamp), version \(Self.version)")
             Button { store.expireCatalog(current.id); current.refresh() } label: {
                 Image(systemName: "arrow.clockwise").font(.sbIcon(11))
@@ -964,7 +943,7 @@ struct SystemRowView: View {
     /// and a slot of small buttons that shows on hover or when the keyboard is on the row.
     private var line: some View {
         let timerActive = row.timer != nil && row.timerKey != nil
-        let detail = timerActive || row.note.isEmpty ? nil : row.note
+        let detail = timerActive || row.note.isEmpty ? nil : Names.rowNote(row.note)
         let pendingSince = pendingFlip?.since ?? (busyButton != nil ? busySince : nil)
         let failed = failure.map { f in
             KitFailure(message: f, retry: row.isSwitch ? { flip(to: !row.isOn) } : nil, dismiss: { failure = nil })
@@ -1330,13 +1309,13 @@ struct PolicyRowView: View {
             switch item.kind {
             case .toggle(let on, let off):
                 // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
-                KitSwitchRow(key: rowKey, keys: keyActions, name: item.label,
+                KitSwitchRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label),
                              isOn: Binding(get: { shown == .text(on) }, set: { store.set(item, .text($0 ? on : off)) }),
                              permission: on == "allow", pending: pendingChange?.since, note: note, failure: failure,
                              slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp)
             case .segmented(let opts):
-                KitRow(key: rowKey, keys: keyActions, name: item.label, note: note, failure: failure,
+                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
                        pending: pendingChange?.since,
                        control: {
                            KitSegment(options: opts.map { (id: $0, label: word(.text($0))) },
@@ -1347,7 +1326,7 @@ struct PolicyRowView: View {
                        slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
             case .menu(let opts):
-                KitRow(key: rowKey, keys: keyActions, name: item.label, note: note, failure: failure,
+                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
                        pending: pendingChange?.since,
                        control: {
                            Picker("", selection: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) })) {
@@ -1362,7 +1341,7 @@ struct PolicyRowView: View {
                        slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
             case .slider(let lo, let hi, let step, let unit):
-                KitRow(key: rowKey, keys: keyActions, name: item.label,
+                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label),
                        state: KitState("\(Int(dragging ? draft : numeric(shown)))\(unit)"),
                        note: note, failure: failure, pending: pendingChange?.since,
                        control: {

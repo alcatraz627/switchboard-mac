@@ -254,18 +254,20 @@ final class CommandHold {
 
 // ── Views ───────────────────────────────────────────────────────────────────
 
-/// The colour of a key: the crimson that inline code wears, not alarm red.
-let keyTint = Color(red: 0.80, green: 0.18, blue: 0.33)
-
-/// A key, drawn as a small pill.
+/// A key, drawn as a small neutral keycap: a pale face with a heavier lower edge.
 struct KeyPill: View {
     let text: String
+    @Environment(\.look) private var look
     var body: some View {
-        Text(text).font(.sb(10, weight: .semibold).monospaced())
-            .foregroundStyle(keyTint)
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 3).fill(keyTint.opacity(0.14)))
+        let shape = RoundedRectangle(cornerRadius: look.radius.keycap)
+        Text(text).font(.sb(10.5, weight: .bold))
+            .foregroundStyle(look.keycapText.color)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(shape.fill(look.keycapLine.color).offset(y: 1))
+            .background(shape.fill(look.keycapFill.color))
+            .overlay(shape.strokeBorder(look.keycapLine.color, lineWidth: 1))
             .lineLimit(1).fixedSize()
+            .padding(.bottom, 1)
     }
 }
 
@@ -273,8 +275,10 @@ struct KeyPill: View {
 /// columns, five rows, nothing wrapping.
 struct HintStrip: View {
     @ObservedObject private var reg = ActionRegistry.shared
+    @Environment(\.look) private var look
     private let columns = [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)]
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: look.radius.card)
         LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
             ForEach(Array(reg.hintRows().prefix(10))) { r in
                 HStack(spacing: 5) {
@@ -284,7 +288,8 @@ struct HintStrip: View {
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+        .background(shape.fill(look.cardFill.color))
+        .overlay(shape.strokeBorder(look.cardLine.color))
         .accessibilityIdentifier("hint-strip")
     }
 }
@@ -293,6 +298,8 @@ struct HintStrip: View {
 /// Drawn over the content, so the panel keeps its height while it is open.
 struct PaletteView: View {
     @ObservedObject private var reg = ActionRegistry.shared
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
     @FocusState private var typing: Bool
 
     private var prompt: String {
@@ -305,9 +312,10 @@ struct PaletteView: View {
 
     var body: some View {
         let rows = reg.rows()
+        let line = look.line(lineSpace).color
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Image(systemName: "command").font(.sbIcon(11)).foregroundStyle(keyTint)
+                Image(systemName: "command").font(.sbIcon(11)).foregroundStyle(line)
                 TextField(prompt, text: $reg.query)
                     .textFieldStyle(.plain).font(PT.label)
                     .focused($typing)
@@ -332,7 +340,7 @@ struct PaletteView: View {
                                     KeyPill(text: r.key)
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(i == reg.chosen ? keyTint.opacity(0.16) : .clear))
+                                .background(RoundedRectangle(cornerRadius: 5).fill(i == reg.chosen ? line.opacity(0.16) : .clear))
                                 .contentShape(Rectangle())
                                 .onTapGesture { reg.chosen = i; reg.runChosen() }
                                 .id(r.id)
@@ -352,7 +360,7 @@ struct PaletteView: View {
                 .fill(.regularMaterial)
                 .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
         )
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(keyTint.opacity(0.45), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(line.opacity(0.45), lineWidth: 1))
         .onAppear { typing = true }
         .accessibilityIdentifier("palette")
     }
