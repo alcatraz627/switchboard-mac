@@ -95,8 +95,9 @@ You suspected the animations. They are not the idle cost.
 - **The one-shot motion is cheap and stays.** That covers section opens, the
   hover card's page turn, the reveal ring and the bar fill: all 130 or 260 ms,
   all on a change, all silenced by Reduce Motion.
-- **One loop breaks the rules.** The pulse on a working session's dot runs
-  forever while that row is on screen.
+- **One loop runs, by your choice.** The pulse on a working session's dot
+  loops while that row is on screen. The Mac app guide bans endless loops, but
+  you approved this one on 3 Oct, so it stays as a kept exception.
 
 What does cost:
 
@@ -229,8 +230,9 @@ open, and port only the pick.
    - one motion vocabulary, with what each piece costs
    - the background cost cut: the session count follows changes instead of
      a 15 s scan, notes sync on an edit instead of every 30 s, the menu bar
-     icon redraws only when its count changes, the endless pulse becomes a
-     one-shot, and each surface keeps one blur.
+     icon redraws only when its count changes (done, b6b7cb3), and each
+     surface keeps one blur. The working-session pulse stays: you approved it
+     on 3 Oct, and it runs only while that list is on screen.
 3. **A variant round where taste is open.** Three or four metaphors compete:
    - each mocked as HTML at the panel's real size, in dark and light
    - all on the same frozen data, covering the same surfaces (question 1)
