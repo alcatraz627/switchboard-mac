@@ -1,6 +1,6 @@
 ---
 reader: the owner, deciding how the Switchboard design round runs, then the agents that run it
-status: plan with diagnosis done, 2026-12-11, waiting on three answers, nothing built
+status: plan answered 2026-12-11 (1a 2b 3a), shared fixes and the variant round next
 ---
 
 # Switchboard design round: the plan
@@ -109,9 +109,35 @@ What does cost:
 | Whole hover pages redrawn every second | The Sessions and Timers pages, while the card is open |
 | Two blurs stacked | The panel and the hover card each draw a blur inside a popover that already blurs |
 
-Not measured yet: CPU while the panel or hover card is open. That needs the
-panel open on your screen, and it is the figure most likely to explain
-"clunky when open".
+With the panel or card open, CPU stays low. Measured on your screen on 11 Dec,
+60 seconds each, with a frame at the start and end of each minute:
+
+| State | CPU |
+|---|---|
+| Closed | 0.23% |
+| Hover card open (Now page) | 0.45% |
+| Usage | 0.43% |
+| Claude MCP | 0.45% |
+| Agents | 0.45% and 0.65% (two runs) |
+| Ledger | 0.45% |
+| Queue | 0.48% |
+| Notes | 0.45% |
+| Runtime | 0.42% |
+
+Every open state is under a fifth of the guide's 2% budget. So when it feels
+clunky on opening, the cause is not CPU. The likelier causes are the waits
+and the jumps:
+
+- Tabs take 0.4 to 0.8 s to fill.
+- The panel resizes as content lands.
+- The hover card's height changes by up to 500 px between pages.
+
+Those belong to the kit and the variant round, not to a speed fix.
+
+One check could not be made by simulation. A simulated pointer never
+triggered the hover card, on Switchboard or on Audio Doctor, so whether the
+card opens on a real hover is still unconfirmed. The card was measured by
+opening it with a right-click.
 
 ### The mental model behind both
 
@@ -192,8 +218,7 @@ open, and port only the pick.
 
 1. **Diagnose.** Frames of every surface in dark and light, a motion and
    performance inventory, and the mental model behind the problems. It is
-   done and written above, except the open-panel figure, which needs the
-   panel open on your screen.
+   done and written above.
 2. **One kit before any look.** Problems that come from each tab doing its own
    thing get fixed once, in shared parts. It is not a taste call, so it needs
    no round, and every variant is built on it. The parts:
@@ -232,7 +257,18 @@ open, and port only the pick.
 Estimated cost: the round is about $10 to $20 in seats (three or four variant
 seats plus one review), the same order as the i-dream round.
 
-## Questions for you
+## Your answers, 11 Dec 2026
+
+You answered "1a 2b 3a", and asked me to take over the laptop to measure the
+open panel (done, above). That means:
+
+| Question | Answer |
+|---|---|
+| 1. Surfaces in the round | The hover card, the panel chrome and navigation, Usage, Controls and Notes. Every other tab gets the kit and the picked look's tokens |
+| 2. Metaphors | Four, including a wildcard |
+| 3. Motion speeds | Keep the two approved on 3 Oct (130 ms and 260 ms), and correct the Mac app guide to match |
+
+The questions as asked:
 
 1. **Which surfaces go into the variant round?** Recommended: the hover card,
    the panel chrome and navigation (header, spaces, tab bar, footer), Usage,
