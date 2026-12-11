@@ -10,7 +10,10 @@ enum PiLink {
     static var baseOverride: String?
     static var tokenOverride: String?
 
+    /// The last known address, used only when the csync agent cannot be asked.
     static let defaultHost = "100.65.188.9"
+    /// The csync agent on this Mac knows where the Pi is; this is where it answers.
+    static let agentPiURL = URL(string: "http://127.0.0.1:8790/local/pi")!
     static let port = 8792
     static var tokenPath: String { NSHomeDirectory() + "/.config/csync/mesh.token" }
 
@@ -53,13 +56,27 @@ enum PiLink {
         return r
     }
 
+    /// Asks the csync agent for the Pi's address; nil when the agent does not answer within a second.
+    static func agentHost(done: @escaping (String?) -> Void) {
+        URLSession.shared.dataTask(with: URLRequest(url: agentPiURL, timeoutInterval: 1)) { data, _, _ in
+            let ip = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["ip"] as? String
+            done(ip?.isEmpty == false ? ip : nil)
+        }.resume()
+    }
+
     /// Shows the note on the Pi screen; `done` hears a sentence for the owner, on the main thread.
     static func show(_ note: Note, remote: String, done: @escaping (_ ok: Bool, _ message: String) -> Void) {
+        // a notes remote that names the Pi, or a probe's stand-in, wins; otherwise the agent says where it is
+        guard baseOverride == nil, host(remote: remote) == defaultHost else { send(note, base: base(remote: remote), done: done); return }
+        agentHost { ip in send(note, base: "http://\(ip ?? defaultHost):\(port)", done: done) }
+    }
+
+    private static func send(_ note: Note, base: String, done: @escaping (_ ok: Bool, _ message: String) -> Void) {
         guard let token = token() else {
-            done(false, "The Pi was not reached: there is no mesh token at ~/.config/csync/mesh.token."); return
+            DispatchQueue.main.async { done(false, "The Pi was not reached: there is no mesh token at ~/.config/csync/mesh.token.") }; return
         }
-        guard let req = request(title: note.title, body: note.body, base: base(remote: remote), token: token) else {
-            done(false, "This note has no words to show."); return
+        guard let req = request(title: note.title, body: note.body, base: base, token: token) else {
+            DispatchQueue.main.async { done(false, "This note has no words to show.") }; return
         }
         URLSession.shared.dataTask(with: req) { data, resp, err in
             let message: (Bool, String)
