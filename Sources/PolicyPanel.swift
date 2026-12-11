@@ -1581,7 +1581,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     let controls = ControlsStore()
     private var concerns: [SwitchboardConcern] = []
     private let item: NSStatusItem
-    private let popover = NSPopover()
+    /// The panel under the icon; named for the popover it replaced, whose calls it answers.
+    private let popover = AnchoredPanel()
     private var ticker: Timer?
     private var peek: HoverPeek?
     private var dot: IconDot?
@@ -1706,7 +1707,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             SessionsStore.shared.start()
         }
         concerns = SwitchboardConcerns.all(policy: store, usage: usage, lights: lights, controls: controls)
-        let host = NSHostingController(rootView: ScaledRoot { PolicyPanel(concerns: concerns, store: store) })
+        let host = NSHostingController(rootView: ScaledRoot { PolicyPanel(concerns: concerns, store: store) }.panelSurface())
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
         popover.behavior = PanelPin.shared.on ? .applicationDefined : .transient

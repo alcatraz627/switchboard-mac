@@ -82,12 +82,14 @@ final class HoverPeek: NSObject {
     /// ⌘1 to ⌘5 on the card: open the panel on that space. Set by the panel.
     var openSpace: ((Int) -> Void)?
     private var closeWork: DispatchWorkItem?
-    private var poll: Timer?
     private var scrollWatch: Any?
     private var keyWatch: Any?
     private var middleWatch: Any?
     private var cycle = QuickCycle()
     private var inside = false
+    /// Where the pointer is, as the tracking areas last reported: over the icon, over the card.
+    private var overIcon = false
+    private var overCard = false
     /// How long the card stays after the pointer leaves, so a chip can still be reached.
     /// Set in Settings (Hover pages); read on every leave, so a change applies at once.
     static var linger: TimeInterval { PolicyStore.savedLinger }
@@ -105,10 +107,11 @@ final class HoverPeek: NSObject {
         let host = NSHostingController(rootView: card)
         host.sizingOptions = [.preferredContentSize]   // the card resizes as pages change
         popover.contentViewController = host
-        // A tracking area on a status item never reaches a non-view owner, so the
-        // pointer is checked against the icon's frame about sixteen times a second instead.
-        poll = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in self?.check() }
-        poll?.tolerance = 0.02
+        // AppKit says when the pointer crosses the icon or the card, so nothing runs while it rests elsewhere.
+        button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                              owner: self, userInfo: ["at": "icon"]))
+        host.view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                                 owner: self, userInfo: ["at": "card"]))
         // Scrolling over the icon or the card's title bar turns the page; over the content it does not.
         scrollWatch = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             guard let self else { return e }
@@ -169,12 +172,18 @@ final class HoverPeek: NSObject {
         state.page = cycle.page
     }
 
+    @objc func mouseEntered(with e: NSEvent) { track(e, over: true) }
+    @objc func mouseExited(with e: NSEvent) { track(e, over: false) }
+
+    private func track(_ e: NSEvent, over: Bool) {
+        if (e.trackingArea?.userInfo?["at"] as? String) == "card" { overCard = over } else { overIcon = over }
+        check()
+    }
+
+    /// The card counts as inside too, so moving onto it keeps it open; crossing the
+    /// gap between icon and card is covered by the linger before it closes.
     private func check() {
-        guard let b = button, let win = b.window else { return }
-        let frame = win.convertToScreen(b.convert(b.bounds, to: nil))
-        // The card counts as inside too, so moving onto it keeps it open.
-        let card = popover.isShown ? popover.contentViewController?.view.window?.frame : nil
-        let now = frame.contains(NSEvent.mouseLocation) || (card?.insetBy(dx: -4, dy: -8).contains(NSEvent.mouseLocation) ?? false)
+        let now = overIcon || (overCard && popover.isShown)
         guard now != inside else { return }
         inside = now
         if now { entered() } else { exited() }
@@ -207,7 +216,7 @@ final class HoverPeek: NSObject {
     }
 
     /// Closes it at once, as when the panel opens.
-    func hide() { closeWork?.cancel(); popover.performClose(nil) }
+    func hide() { closeWork?.cancel(); popover.performClose(nil); overCard = false; inside = overIcon }
     /// Opens it at once (a right click on the icon), as if the pointer had rested there.
     func showNow() { inside = true; entered() }
 }
