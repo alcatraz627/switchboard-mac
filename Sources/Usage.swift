@@ -257,6 +257,9 @@ extension Names {
         "ops.usage5h_amber_pct": "Warn at", "ops.usage5h_red_pct": "Danger at", "ops.usage5h_brake_pct": "Stand down at",
         "model.fable": "Fable seats", "ops.fable_warn_pct": "Warn at", "ops.fable_strong_pct": "Strong warn at",
         "model.codex": "Codex seats", "ops.codex_gate_pct": "Stand down at",
+        "review.quick_model": "Quick review", "review.quick_effort": "Astra effort",
+        "review.premium_model": "Premium review", "review.premium_effort": "Effort",
+        "ops.astra_warn_pct": "Astra warn at", "ops.astra_strong_pct": "Astra strong warn at",
     ]
 }
 
@@ -364,10 +367,25 @@ struct UsageTabView: View {
                 KitRule()
                 ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
                 policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+                // The two review lanes: which model each runs, and how hard it thinks.
+                policyRow("review.quick_model", mark: Names.policyMark("review.quick_model"))
+                KitFold(quickIsAstra) {
+                    policyRow("review.quick_effort", mark: Names.policyMark("review.quick_effort"), indent: true)
+                }
+                policyRow("review.premium_model", mark: Names.policyMark("review.premium_model"))
+                policyRow("review.premium_effort", mark: Names.policyMark("review.premium_effort"), indent: true)
+                // Astra's own lines on Codex's week, shown while either lane runs astra.
+                KitFold(astraInUse) {
+                    policyRow("ops.astra_warn_pct", mark: .lamp(.caution), indent: true)
+                    policyRow("ops.astra_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
+                }
             }
         }
-        .foldMotion([isOn("model.codex")])
+        .foldMotion([isOn("model.codex"), quickIsAstra, astraInUse])
     }
+
+    private var quickIsAstra: Bool { pol("review.quick_model")?.value == .text("astra") }
+    private var astraInUse: Bool { quickIsAstra || pol("review.premium_model")?.value == .text("astra") }
 
     // ── Bars ──
 
@@ -421,7 +439,8 @@ struct UsageTabView: View {
     private static let placed: Set<String> = [
         "ops.usage_gate_pct", "ops.usage_watch_7d", "ops.usage_watch_5h", "ops.usage5h_amber_pct",
         "ops.usage5h_red_pct", "ops.usage5h_brake_pct", "model.fable", "ops.fable_warn_pct",
-        "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct"]
+        "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct", "review.quick_model", "review.quick_effort",
+        "review.premium_model", "review.premium_effort", "ops.astra_warn_pct", "ops.astra_strong_pct"]
 
     /// One policy row as the Agents tab draws it, under a rule, wearing this tab's name for it and
     /// the lamp and indent of the group it hangs from.

@@ -1,6 +1,6 @@
 ---
 reader: the owner, then the agent that builds the next round
-status: open; the owner said more items are coming, so the list is not ruled yet
+status: ruled 12 Dec (the owner's batch is complete); building
 ---
 
 # Owner feedback, 12 Dec: the Signal box look is only skin deep
@@ -56,12 +56,32 @@ would have drawn the same complaint.
    possibly two tabs. See "What runs" below.
 7. **The look is surface level everywhere.** The replacement model above,
    applied tab by tab.
+8. **Animations.** Make load, change, click, hover and expand feel better, with
+   performance first: nothing new that runs while the panel is closed, no
+   endless loops beyond the approved working-session pulse, the two speeds only.
 
-### Candidates (rule on these)
+### Defaults taken (silence means agreement)
 
 - Queue's Scheduled and Cron duties, and Runtime's Schedules, show the same
-  jobs from two places. Fold them into one place under item 6.
-- The fold memory should also cover the hover card's sections.
+  jobs from two places. They merge into the new Schedules tab under item 6.
+- Fold memory covers the hover card's sections too.
+- Runtime splits into two tabs, Services and Schedules.
+- The composition pass is specced and built directly, with frames for review,
+  rather than another round of HTML mocks.
+- The Claude Remote row is another session's uncommitted edit in `App.swift`.
+  It is live in the installed app. The Services rework absorbs it and commits
+  it, naming where it came from.
+
+## Build order
+
+| Step | What | Who |
+|---|---|---|
+| 1 | Codex lanes and Astra limits: gcc registry, `policy.sh`, `review-lane.py`, then the Codex card | main session |
+| 2 | Composition spec for every tab, the What-runs model, folding sections, the motion pass | one Opus seat, then a review |
+| 3 | Shared parts: folding remembered sections, motion pass | Sonnet seat |
+| 4 | Services and Schedules tabs on the What-runs model | Sonnet seat |
+| 5 | Composition of Agents, Queue, Ledger, Library, Hooks, MCP, Machine, Remote, Around | Sonnet seats, split by file owner |
+| 6 | Notes (the old slice 7, widened), raw colours, docs | Sonnet seat |
 
 ## Codex lanes
 

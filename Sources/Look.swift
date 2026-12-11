@@ -121,6 +121,12 @@ enum Names {
     static let rowNotes: [String: String] = [
         "up to 3 sessions, bypass mode": "3 sessions, bypass",
     ]
+    /// The mark a policy row wears wherever it is drawn. The two Codex review lanes each have one
+    /// icon, so a quick and a premium review read apart at a glance on every tab.
+    static let policyIcons: [String: String] = [
+        "review.quick_model": "hare.fill", "review.quick_effort": "hare.fill",
+        "review.premium_model": "crown.fill", "review.premium_effort": "crown.fill",
+    ]
     static func policy(_ key: String, _ label: String) -> String { policyLabels[key] ?? label }
     static func rowNote(_ note: String) -> String { rowNotes[note] ?? note }
     static func tab(_ id: String) -> String { tabs[id] ?? id.capitalized }

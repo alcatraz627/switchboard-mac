@@ -729,7 +729,7 @@ private struct PolicyGroupView: View {
             Card {
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                     if i > 0 { KitRule() }
-                    PolicyRowView(item: item, store: store)
+                    PolicyRowView(item: item, store: store).kitRowDecor(mark: Names.policyMark(item.key))
                 }
             }
         }

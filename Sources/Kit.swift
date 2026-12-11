@@ -204,6 +204,11 @@ enum KitMark {
     case none
 }
 
+extension Names {
+    /// A policy row's own mark, the same on every tab that draws it.
+    static func policyMark(_ key: String) -> KitMark { policyIcons[key].map { .symbol($0) } ?? .none }
+}
+
 /// A row's state word. A figure is the big condensed number a level reads as.
 struct KitState {
     var text: String
