@@ -171,7 +171,7 @@ Steps 4 to 8 follow, then csync.
 ## Where it stands, 2026-12-11 18:30
 
 Every step except 10 is built, installed and pushed. The suite passes (129
-passed, 0 failed) after each one. Step 8 waits on your ruling.
+passed, 0 failed) after each one. You approved step 8 on 11 Dec; its gateway is built.
 
 | Step | State |
 |---|---|
@@ -179,7 +179,7 @@ passed, 0 failed) after each one. Step 8 waits on your ruling.
 | 5. Panel shape and hover | Built |
 | 6. Records | Built |
 | 7. Settings | Built |
-| 8. One phone entry | Design waiting on you |
+| 8. One phone entry | Approved; gateway built |
 | 10. One Pi address | Waits on step 8 |
 | csync reads tokens | Built and running on the Mac |
 | Approvals title | Renamed |
@@ -214,8 +214,11 @@ passed, 0 failed) after each one. Step 8 waits on your ruling.
 
 ### 8 and 10. Phone entry and Pi address
 
-The design is in `docs/plans/20261211-phone-protocol.md`, with three questions
-at the end. The single Pi address is its last row.
+The design is in `docs/plans/20261211-phone-protocol.md`. You approved it with
+two conditions: nothing may depend on the csync app or the Pi, and pages must
+not break on path prefixes. The csync agent now serves each app's pages on the
+tailnet at the app's own port and its data under `/app/<name>/`. What is left
+is listed in that doc. The single Pi address is still to do.
 
 ### csync and the Approvals title
 
@@ -296,4 +299,4 @@ Where each fact comes from:
 Commits for the 18:30 status: Usage 4cbceac; panel and hover 191c2ee, with
 the standard fix in gcc aaadce1; Records dafdcc5; Settings 86125f3; phone
 design and the Approvals rename fea50d9; csync tokens 63f320b in the csync
-repo.
+repo. The phone gateway: csync 978be78.

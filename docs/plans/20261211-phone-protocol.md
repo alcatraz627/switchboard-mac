@@ -1,6 +1,6 @@
 ---
 reader: the owner, deciding whether to build this, then the agent that builds it
-status: proposal, waiting on your ruling
+status: approved 2026-12-11, gateway built, phone app and notify still to do
 ---
 
 # One phone entry for every Mac app
@@ -10,6 +10,61 @@ status: proposal, waiting on your ruling
 You asked for one phone entry and one shared protocol that every app plugs
 into, both ways, generalised from how frontdesk already does it (decision D8,
 11 Dec 2026). This is the design. Nothing is built yet.
+
+## Your ruling, 11 Dec 2026
+
+You approved the recommendations, with two conditions, quoted:
+
+> "The csync agent -> I do intend to use things via csync, just ensure the
+> bridge isn't contingent on my phone having a running csync app or the raspi
+> being on; tailnet is good to have though"
+
+> "Webpages under one address: AS LONG AS PATH ALIASING WON'T BE AN ISSUE, or we
+> can do ports or even local tailent dns with subdomains if you want; whatever
+> works, and having multiple ways as an escape atch can be fine too. All under
+> tailnet"
+
+What that changes in the design:
+
+- **No phone app or Pi needed.** The bridge is the agent on the Mac. A phone
+  browser on the tailnet reaches every app's pages with no csync app running
+  and the Pi off. The Pi's hold queue stays optional, for writes made while the
+  Mac is away.
+- **Pages by port, not by path.** Path prefixes break any page that links to
+  `/something` at its root, which is most of them. So each app's pages get a
+  tailnet port of their own, served by the agent and passed to the app on
+  localhost. The app keeps the port it has today, so every saved link still
+  works. `/app/<name>/` stays for data calls from the csync app, where no page
+  links are involved.
+- **Subdomains later, as an escape hatch.** Tailscale can name each app
+  (`bfb.<tailnet>.ts.net`), but that needs a change in the tailnet's admin
+  settings, so it waits until you want it.
+
+## Built so far, 11 Dec 2026 18:30
+
+The gateway is live on this Mac. A browser on the tailnet opens each app's
+pages with no token, no csync app and no Pi:
+
+| App | Pages on the tailnet | Data through the agent |
+|---|---|---|
+| Sessions (hub) | `http://<mac>:5400` | `/app/hub/` |
+| Frontdesk | `http://<mac>:5127` | `/app/frontdesk/`, and `/desk/` as before |
+| Docs (bfb) | `http://<mac>:5123`, once bfb's server is on | `/app/bfb/` |
+| Decision pages | `http://<mac>:5106`, served by itself as before | `/app/dp/` (only `/dp` and `/api/waiting`) |
+| Switchboard | none, it has no pages | `/app/switchboard/`, and `/switchboard/` as before |
+
+`<mac>` is the Mac's tailnet name or address. bfb's own phone port (8446)
+still works when you switch it on in bfb, as a second way in.
+
+Still to do:
+
+- **The csync app reads `/apps`.** It still has its own Switchboard and
+  frontdesk pages. Drawing its menu from `/apps` is an Android release.
+- **`/notify` and a hold queue for every app.** Only frontdesk has offline
+  holding today.
+- **One Pi address.** Still written out in many places in csync.
+- **Signed calls through `/app/`.** Only Switchboard's own route checks your
+  fingerprint signature. Any other app's signed call is refused for now.
 
 ## The short version
 
