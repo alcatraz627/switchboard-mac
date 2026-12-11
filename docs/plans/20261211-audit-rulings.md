@@ -168,6 +168,29 @@ pushed, with csync last. Done and pushed so far:
 
 Steps 4 to 8 follow, then csync.
 
+## Where it stands, 2026-12-11 18:30
+
+Every step except 10 is built, installed and pushed. The suite passes (129
+passed, 0 failed) after each one.
+
+| Step | State | Commit |
+|---|---|---|
+| 4. Usage as the limits cockpit | Built. Thresholds sit by family under their bars, the 5h sliders fold away while that watch is off, the read age sits beside refresh, Codex resets show as a badge, and number thresholds can be snoozed | 4cbceac |
+| 5. Panel shape and hover | Built. The panel hangs flush under the icon with no arrow. The hover listens to tracking areas instead of a 16 Hz timer: idle wakeups fell from about 45 to 3 per 5 seconds. The Mac app standard's hover section was corrected (gcc aaadce1) | 191c2ee |
+| 6. Records | Built. Queue reads frontdesk cards and claude-ipc's open asks beside schedules, duties and deploys. Ledger keeps mistakes, proposals and checkpoints. Old items fold | dafdcc5 |
+| 7. Settings | Built. Its own window in the System Settings layout, with Keyboard as its own page. The Dock entry is off unless switched on, and long tips are cut down (relayed rulings from 11 Dec) | 86125f3 |
+| 8. One phone entry | Design written, waiting on your ruling: `docs/plans/20261211-phone-protocol.md` | fea50d9 |
+| 10. One Pi address | Waits on step 8. It is the last row of that design | none |
+| csync tokens | Built in csync (63f320b) and the Mac's agent restarted. The phone reads Approvals, Queue, Usage and Library | 63f320b |
+| Approvals title | Renamed "Ended sessions" now that csync reads tokens | fea50d9 |
+
+Not checked on screen:
+
+- The hover card opening on a real pointer hover. The tracking-area pattern
+  matches audio-doctor and ntfsutil, but no hover was driven here.
+- A click outside the new panel closing it.
+- The Pi's own csync agent. Only the Mac's was rebuilt.
+
 ## Sources
 
 Decision page `sb-audit-20261211`. The page's item ids map to the text above:
