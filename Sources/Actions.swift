@@ -91,7 +91,7 @@ enum KeyTable {
     ]
 
     static let home: [KeyAction] = [
-        a("home.list.move", "Move between bulbs", "Bulbs", "↑/↓", "home", "tab"),
+        a("home.list.move", "Move between lights", "Lights", "↑/↓", "home", "tab"),
         a("home.row.switch", "Switch the bulb on or off", "On · off", "Space", "home", "row"),
         a("home.row.dim", "Brightness", "Brightness", "←/→", "home", "row"),
         a("home.row.warm", "Warmth", "Warmth", "⇧←/⇧→", "home", "row"),

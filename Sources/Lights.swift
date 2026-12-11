@@ -122,7 +122,7 @@ enum LocalNetwork {
 
     /// The same note without the network detail, for a narrow row.
     static func shortNote() -> String {
-        searched().isEmpty ? "No network address. Bulbs may be elsewhere." : "Bulbs may be on another network."
+        searched().isEmpty ? "No network address. Lights may be elsewhere." : "Lights may be on another network."
     }
 }
 
@@ -386,7 +386,7 @@ struct LightsTabView: View {
                 ViewThatFits(in: .horizontal) {
                     Label(full, systemImage: "network").lineLimit(1).fixedSize()
                     Label(LocalNetwork.shortNote(), systemImage: "network").lineLimit(1).fixedSize()
-                    Label("Bulbs may be elsewhere", systemImage: "network").lineLimit(1).truncationMode(.tail)
+                    Label("Lights may be elsewhere", systemImage: "network").lineLimit(1).truncationMode(.tail)
                 }
                 .font(SBStyle.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

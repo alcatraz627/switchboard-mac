@@ -1,7 +1,7 @@
 // QuickPages.swift
 // The pages the hover card cycles through when the owner scrolls over the
 // menu-bar icon: Home (the usual lines plus a row of status chips), then
-// Limits, Approvals, Bulbs and Pinned notes. Each page lists what is active
+// Limits, Approvals, Lights and Notes. Each page lists what is active
 // at full width and squeezes the rest into small chips; a chip makes its
 // thing active, and every page has a button that opens its full tab.
 
@@ -11,19 +11,7 @@ import SwiftUI
 enum QuickPage: String, CaseIterable {
     case sessions, home, limits, approvals, bulbs, notes, timers, controls, models
 
-    var title: String {
-        switch self {
-        case .sessions: return "Sessions"
-        case .home: return "Now"
-        case .limits: return "Limits"
-        case .approvals: return "Approvals"
-        case .bulbs: return "Bulbs"
-        case .notes: return "Pinned notes"
-        case .timers: return "Timers"
-        case .controls: return "Controls"
-        case .models: return "Local models"
-        }
-    }
+    var title: String { Names.page(rawValue) }
     var icon: String {
         switch self {
         case .sessions: return "person.2.wave.2"
@@ -683,7 +671,7 @@ struct QuickCard: View {
             if !chips.isEmpty {
                 ChipFlow(items: chips.map { b in
                     ChipItem(id: b.mac, icon: "lightbulb", text: b.title, enabled: b.reachable && !lights.busy.contains(b.mac),
-                             help: b.reachable ? "Turn \(b.title) on. Middle-click to open it in Home." : "\(b.title) is not answering",
+                             help: b.reachable ? "Turn \(b.title) on. Middle-click to open it in Lights." : "\(b.title) is not answering",
                              middle: { openReveal("home", BulbRow.revealKey(b.mac)) }) { lights.set(b, ["state=on"]) }
                 })
             }
@@ -1084,7 +1072,7 @@ struct QuickBulbRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(bulb.on ? "Turn \(bulb.title) off. Middle-click to open it in Home." : "Turn \(bulb.title) on. Middle-click to open it in Home.")
+            .help(bulb.on ? "Turn \(bulb.title) off. Middle-click to open it in Lights." : "Turn \(bulb.title) on. Middle-click to open it in Lights.")
             if bulb.on {
                 Slider(value: Binding(get: { level }, set: { change($0) }), in: 10...100).sbControlSize(.mini)
                     .frame(width: sc(110))
