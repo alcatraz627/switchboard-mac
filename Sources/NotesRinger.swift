@@ -89,6 +89,7 @@ final class ReminderRinger: ObservableObject {
     func start() {
         guard tick == nil else { return }
         tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.check(NotesStore.shared.notes) }
+        tick?.tolerance = 1
         DispatchQueue.main.async { self.check(NotesStore.shared.notes) }
     }
 

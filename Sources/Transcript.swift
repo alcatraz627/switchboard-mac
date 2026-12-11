@@ -130,7 +130,7 @@ enum TranscriptWindow {
     /// Show the session's transcript, reusing its window if one is open.
     static func show(sessionID: String, title: String) {
         guard let url = url(for: sessionID) else { return }
-        show(url: url, key: sessionID, title: title, loading: "Loading the transcript…")
+        show(url: url, key: sessionID, title: title, loading: "Loading the transcript")
     }
 
     /// A page the session hub serves, which opens in Switchboard's window by default.
@@ -141,7 +141,7 @@ enum TranscriptWindow {
     /// The hub's board of every session, in its own window rather than the browser.
     static func showBoard() {
         guard let url = URL(string: "http://127.0.0.1:5400/") else { return }
-        show(url: url, key: "board", title: "Session hub", loading: "Loading the session hub…")
+        show(url: url, key: "board", title: "Session hub", loading: "Loading the session hub")
     }
 
     /// Any hub page in a window of its own, one window per key.
@@ -200,7 +200,7 @@ func openLink(_ url: URL) {
     // /s/<id>/… (with any fragment) is that session's window, the whole URL kept; anything else on the hub is the board
     let parts = url.pathComponents
     if parts.count >= 3, parts[1] == "s" {
-        TranscriptWindow.show(url: url, key: parts[2], title: "Transcript", loading: "Loading the transcript…")
+        TranscriptWindow.show(url: url, key: parts[2], title: "Transcript", loading: "Loading the transcript")
     } else {
         TranscriptWindow.showBoard()
     }

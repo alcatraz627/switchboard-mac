@@ -11,7 +11,7 @@ import SwiftUI
 struct PendingMark: View {
     let since: Date
     /// What the spinner's tooltip says; most waits are a save.
-    var help = "Saving…"
+    var help = "Saving"
     @State private var visible = false
 
     var body: some View {
@@ -74,7 +74,8 @@ struct ReadingStatus: View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             switch state {
             case .loading:
-                Text("Reading…").foregroundStyle(.secondary)
+                ProgressView().sbControlSize(.mini)
+                Text("Reading").foregroundStyle(.secondary)
             case .fresh(let d):
                 Text(age(d))
                     .foregroundStyle(Date().timeIntervalSince(d) > staleAfter ? AnyShapeStyle(amber) : AnyShapeStyle(.tertiary))

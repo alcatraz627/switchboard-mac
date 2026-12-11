@@ -816,7 +816,7 @@ struct NoteRow: View {
     }
     private func showOnPi() {
         let n = draft ?? note
-        notes.say("Sending to the Pi…")
+        notes.say("Sending to the Pi")
         PiLink.show(n, remote: NotesSync.shared.remote) { ok, message in notes.say(message, ok: ok) }
     }
     private func copy(_ s: String) {

@@ -468,7 +468,7 @@ final class PolicyStore: ObservableObject {
     }
     /// How long a list tab counts as fresh after it is read.
     static let catalogFresh: TimeInterval = 20
-    private var catalogReadAt: [String: Date] = [:]
+    private(set) var catalogReadAt: [String: Date] = [:]
     /// The refresh button asks for a real re-read, fresh or not.
     func expireCatalog(_ tab: String) { catalogReadAt[tab] = nil }
     /// Flip a system switch now and back at a time; cancel keeps the current

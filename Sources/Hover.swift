@@ -106,7 +106,7 @@ final class HoverPeek: NSObject {
         host.sizingOptions = [.preferredContentSize]   // the card resizes as pages change
         popover.contentViewController = host
         // A tracking area on a status item never reaches a non-view owner, so the
-        // pointer is checked against the icon's frame five times a second instead.
+        // pointer is checked against the icon's frame about sixteen times a second instead.
         poll = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in self?.check() }
         poll?.tolerance = 0.02
         // Scrolling over the icon or the card's title bar turns the page; over the content it does not.

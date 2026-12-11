@@ -66,6 +66,41 @@ struct SwitchboardConcern: Identifiable {
     var isShown: () -> Bool = { true }
     /// A number on the tab label, or nil for none.
     var badge: () -> Int? = { nil }
+    /// When the tab's data was last read, for the footer's age; nil where it is read live.
+    var readAt: () -> Date? = { nil }
+    /// What the tab's data comes from, as an SF Symbol and a few words, for the footer.
+    var dependsOn: (icon: String, text: String)? = nil
+}
+
+/// The footer's facts for each tab: when its data was read and what it depends on.
+/// A tab read live, or polled every few seconds, gets no age, since "just now" forever says nothing.
+enum FooterFacts {
+    static let dependsOn: [String: (icon: String, text: String)] = [
+        "approvals": ("hand.raised", "Claude sessions"),
+        "agents": ("bolt", "Claude hooks"),
+        "usage": ("chart.bar", "Claude and Codex"),
+        "plugins": ("folder", "~/.claude"), "rules": ("folder", "~/.claude"), "queue": ("folder", "~/.claude"),
+        "ledger": ("folder", "~/.claude"), "library": ("folder", "~/.claude"),
+        "system": ("desktopcomputer", "this Mac"), "runtime": ("desktopcomputer", "this Mac"),
+        "controls": ("apple.logo", "macOS"),
+        "home": ("wifi", "bulbs on the LAN"),
+        "remote": ("terminal", "csync"),
+        "notes": ("arrow.triangle.2.circlepath", "GitHub"),
+        "saved": ("bookmark", "the notes folder"),
+    ]
+
+    static func decorate(_ c: SwitchboardConcern, policy: PolicyStore, lights: LightsStore) -> SwitchboardConcern {
+        var c = c
+        c.dependsOn = dependsOn[c.id]
+        switch c.id {
+        case "agents": c.readAt = { policy.loadedAt }
+        case "plugins", "rules", "queue", "ledger", "library": let id = c.id; c.readAt = { policy.catalogReadAt[id] }
+        case "home": c.readAt = { lights.lastScan }
+        case "notes": c.readAt = { NotesSync.shared.lastSync }
+        default: break
+        }
+        return c
+    }
 }
 
 /// The registry: every concern, in tab order.
@@ -89,7 +124,7 @@ enum SwitchboardConcerns {
                                           pinned: AnyView(SearchField(text: Binding(get: { policy.queries["settings"] ?? "" },
                                                                                     set: { policy.queries["settings"] = $0 }),
                                                                       prompt: "Search tabs, sections and preview items")))
-        return tabs + [settings]
+        return (tabs + [settings]).map { FooterFacts.decorate($0, policy: policy, lights: lights) }
     }
 
     private static func registry(policy: PolicyStore, usage: UsageStore, lights: LightsStore, controls: ControlsStore) -> [SwitchboardConcern] {
@@ -419,15 +454,50 @@ struct PolicyPanel: View {
         return store.catalogReading.contains(current.id) || (readsMachine && store.systemRefreshing)
     }
 
+    /// The build's id from Info.plist (26-Dec-11_14-52), or the commit for a build made before the stamp.
+    static let buildStamp: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return info["SBBuildStamp"] as? String ?? info["CFBundleVersion"] as? String ?? "dev"
+    }()
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+
+    /// "⏱ Read 2m ago · 📁 ~/.claude": when the tab's data was read and what it comes from.
+    /// Either half is left out when the tab has nothing true to put there.
+    /// The age is redrawn by the panel's 30-second ticker, which runs only while the panel is open.
+    private var restingFacts: some View {
+        HStack(spacing: 5) {
+            if let d = current.readAt() {
+                Image(systemName: "stopwatch").font(.sbIcon(9))
+                Text("Read " + age(d)).monospacedDigit()
+                    .help(d.formatted(date: .abbreviated, time: .shortened))
+            }
+            if let dep = current.dependsOn {
+                if current.readAt() != nil { Text("·").foregroundStyle(.tertiary) }
+                Image(systemName: dep.icon).font(.sbIcon(9))
+                Text(dep.text)
+            }
+        }
+        .font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+    }
+
     private var footer: some View {
         HStack(spacing: 6) {
-            Image(systemName: current.footerIcon).font(.sbIcon(9)).foregroundStyle(.secondary)
-            // what a key just did, briefly, in place of the tab's own line
-            Text(toast.text ?? current.footer).font(PT.caption).foregroundStyle(toast.text == nil ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let t = toast.text {
+                // what a key just did, briefly, in place of the resting line
+                Text(t).font(PT.caption).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            } else if actions.showHints {
+                // the tab's own explanation lives behind the (i), beside the key hints
+                Image(systemName: current.footerIcon).font(.sbIcon(9)).foregroundStyle(.secondary)
+                Text(current.footer).font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                restingFacts
+            }
             Spacer(minLength: 4)
             // A Machine read can take a minute; the spinner says the click was heard.
-            if let since = busySince { PendingMark(since: since, help: "Reading…") }
+            if let since = busySince { PendingMark(since: since, help: "Reading") }
+            // which build is running, so a report or a phone call can name it
+            Text(Self.buildStamp).font(PT.caption).monospacedDigit().foregroundStyle(.tertiary)
+                .help("Build \(Self.buildStamp), version \(Self.version)")
             Button { store.expireCatalog(current.id); current.refresh() } label: {
                 Image(systemName: "arrow.clockwise").font(.sbIcon(11))
             }
@@ -1481,6 +1551,8 @@ private func countdown(to date: Date, now: Date) -> String {
 // ── The menu bar icon that opens the panel ─────────────────────────────────
 
 final class PolicyStatusController: NSObject, NSPopoverDelegate {
+    /// The menu bar item this copy of the app owns, so a second launch can ask it to open.
+    static weak var current: PolicyStatusController?
     let store = PolicyStore()
     let usage = UsageStore()
     let lights = LightsStore()
@@ -1557,6 +1629,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // variable width: the icon carries the number of open Claude sessions beside it
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
+        Self.current = self
         item.autosaveName = "switchboard"
         store.liveDirs = liveDirs
         store.requestSystemRefresh = requestSystemRefresh
@@ -1721,6 +1794,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
                             guard let self, DeskPanels.shared.isPinned(.page, QuickPage.home.rawValue) else { return }
                             self.refreshQuick()
                         }
+                        self.deskRefresh?.tolerance = 6
                     }
                 }
                 return AnyView(QuickCard(state: st, policy: self.store, usage: self.usage, lights: self.lights,
@@ -2009,6 +2083,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             self?.store.reload()
             self?.usage.loadClaude()
         }
+        ticker?.tolerance = 6
     }
 
     /// The icon dot: red while something is broken, yellow while something waits.

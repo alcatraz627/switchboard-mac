@@ -68,6 +68,9 @@ cp -f "$ROOT"/Resources/lib/*.py "$STAGE/Contents/Resources/lib/"
 # The app icon, made from assets/icon.svg by assets/make-icon.sh.
 cp -f "$ROOT/Resources/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)"
+# The build's own id, shown in the panel footer: agents rebuild from a dirty tree many
+# times a day, so the commit alone cannot tell two builds apart. Reads 26-Dec-11_14-52.
+STAMP="$(date +%y-%b-%d_%H-%M)"
 cat > "$STAGE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,6 +83,7 @@ cat > "$STAGE/Contents/Info.plist" <<EOF
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$COMMIT</string>
+  <key>SBBuildStamp</key><string>$STAMP</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>

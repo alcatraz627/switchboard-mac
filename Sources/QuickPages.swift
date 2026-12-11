@@ -675,7 +675,7 @@ struct QuickCard: View {
         let rows = lights.bulbs.filter { LightsStore.keepsRow($0, lastOn: lights.lastOn[$0.mac]) }
         let chips = lights.bulbs.filter { !LightsStore.keepsRow($0, lastOn: lights.lastOn[$0.mac]) }
         return VStack(alignment: .leading, spacing: 5) {
-            if lights.bulbs.isEmpty { empty(lights.discovering ? "Looking for bulbs…" : "No bulbs found") }
+            if lights.bulbs.isEmpty { empty(lights.discovering ? "Looking for bulbs" : "No bulbs found") }
             ForEach(rows) { b in
                 QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
                     .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }

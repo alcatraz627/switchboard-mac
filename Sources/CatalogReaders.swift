@@ -73,6 +73,19 @@ enum RulesCatalog {
                 }
             }
         }
+        // Stop gates are listed in a text file that stop-arbiter.py runs as one Stop hook, so they
+        // never appear in settings.json themselves. Commented lines are switched off.
+        for line in ((try? String(contentsOfFile: hookDir + "/stop-gates.txt", encoding: .utf8)) ?? "").components(separatedBy: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty, !t.hasPrefix("#") else { continue }
+            for p in scriptPaths(in: t) { wiring[p, default: Wiring()].events.append("Stop (stop-arbiter)") }
+        }
+        // The git and GitHub checks run from gcc-gh's own table, one PreToolUse hook for all of them.
+        let ghChecks = Catalog.readObject(gcc + "/scripts/gcc-gh/checks.json")?["checks"] as? [[String: Any]] ?? []
+        for c in ghChecks {
+            guard let run = c["run"] as? String else { continue }
+            for p in scriptPaths(in: run) { wiring[p, default: Wiring()].events.append("PreToolUse (gcc-gh)") }
+        }
         let files = names.filter { ($0.hasSuffix(".sh") || $0.hasSuffix(".py")) && !$0.contains(".test.") && !$0.hasPrefix("test-") }
             .map { hookDir + "/" + $0 }
         // A script another script runs is in use even with no event of its
@@ -139,10 +152,17 @@ enum RulesCatalog {
     static func scriptCallers(_ bodies: [(String, String)]) -> [String: [String]] {
         let nameChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_.-"))
         var out: [String: [String]] = [:]
+        // A Python hook pulls in a helper with "import hookpop", which never spells "hookpop.py".
+        let importLine = try? NSRegularExpression(pattern: #"(?m)^\s*(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)"#)
         for (path, code) in bodies {
-            let names = Set(code.components(separatedBy: nameChars.inverted)
+            var names = Set(code.components(separatedBy: nameChars.inverted)
                 .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
                 .filter { $0.hasSuffix(".sh") || $0.hasSuffix(".py") })
+            if path.hasSuffix(".py"), let re = importLine {
+                for m in re.matches(in: code, range: NSRange(code.startIndex..., in: code)) {
+                    if let r = Range(m.range(at: 1), in: code) { names.insert(String(code[r]) + ".py") }
+                }
+            }
             for n in names { out[n, default: []].append(path) }
         }
         return out
@@ -446,6 +466,16 @@ func probeCheckpoints() -> [String] {
           cps.last?.tag?.contains("file gone") == true && cps.last?.actions.isEmpty == true)
     check("the list stops at its limit", ((try? LedgerCatalog.checkpoints(limit: 1, index: idx)) ?? []).count == 1)
     return lines
+}
+
+/// Which scripts the Hooks tab counts as in use though no event names them.
+func probeHookCallers() -> [String] {
+    let callers = RulesCatalog.scriptCallers([("/h/gate.py", "import os\nimport hookpop  # noqa\n"),
+                                              ("/h/run.sh", "python3 ~/x/lint.py \"$1\"")])
+    return [
+        (callers["hookpop.py"] == ["/h/gate.py"], "an imported Python helper counts as called"),
+        (callers["lint.py"] == ["/h/run.sh"], "a script named in a shell line counts as called"),
+    ].map { "\($0.0 ? "ok  " : "FAIL") \($0.1)\($0.0 ? "" : " (got: \(callers))")" }
 }
 
 func probeRedaction() -> [String] {

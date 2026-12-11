@@ -31,8 +31,43 @@ func argAfter(_ flag: String) -> String? {
 let args = CommandLine.arguments
 // headless renders at a chosen size (sm, md, lg) without touching the saved choice
 if let z = argAfter("--size").flatMap(UISize.init(rawValue:)) { UIScale.override = z }
+if args.contains("--help") || args.contains("-h") {
+    print("""
+    Switchboard: the menu bar app. With no flags it runs in the menu bar; a second
+    launch opens the running copy's panel instead.
+
+      --open                 open the panel shortly after launch
+      --version              print the version
+      --dump                 print every Machine-tab row
+      --dump-policy          print the agent policy rows
+      --snapshot <out.png> [--tab <id>] [--light]   draw one tab to an image
+      --time-tabs            how long each list tab takes to read
+      --json <tab>           one list tab's rows as JSON, for the phone
+      --act <tab> --key <row> [--button <b>] [--value <v>] [--confirmed]
+                             press a row's control headlessly
+
+    The full list, with every probe, is at the top of Sources/main.swift.
+    """)
+    exit(0)
+}
+// What this build can do headlessly, for the csync agent to check before it calls a flag.
+// Each name is a stable token, never UI wording, so rewording a screen cannot make the
+// phone think the app is too old. The agent may also find "sb-export:<name>" in the binary.
+let headlessExports = ["sb-export:json", "sb-export:act", "sb-export:phone-tabs", "sb-export:approvals"]
 if args.contains("--version") {
-    print(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")
+    let info = Bundle.main.infoDictionary ?? [:]
+    let version = info["CFBundleShortVersionString"] as? String ?? "dev"
+    if args.contains("--json") {
+        let out: [String: Any] = ["version": version,
+                                  "commit": info["CFBundleVersion"] as? String ?? "dev",
+                                  "build": info["SBBuildStamp"] as? String ?? "dev",
+                                  "exports": headlessExports.map { String($0.dropFirst("sb-export:".count)) }]
+        if let d = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
+            print(String(decoding: d, as: UTF8.self))
+        }
+    } else {
+        print(version)
+    }
     exit(0)
 }
 if args.contains("--dump") {
@@ -60,7 +95,7 @@ if args.contains("--probe-shell") {
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
 if args.contains("--probe-catalog") {
-    let lines = probeCatalog().components(separatedBy: "\n").dropLast() + probeCheckpoints() + probeRedaction() + probeToggles() + probeReorder() + probeWhen()
+    let lines = probeCatalog().components(separatedBy: "\n").dropLast() + probeCheckpoints() + probeHookCallers() + probeRedaction() + probeToggles() + probeReorder() + probeWhen()
     print((lines + [lines.contains { $0.hasPrefix("FAIL") } ? "some failed" : "all passed"]).joined(separator: "\n"))
     exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }
@@ -413,6 +448,23 @@ if let out = argAfter("--drive-notes") {
     let drive = KeyDrive(out: out)
     DispatchQueue.main.async { drive.run() }
     app.run()
+}
+
+// One copy in the menu bar. A second launch asks the running copy to open its panel and
+// leaves, so a stray run of the build (or a mistyped flag) never displaces the owner's copy.
+// The lock dies with the process, so build.sh's kill-then-launch still replaces it.
+let showRequest = Notification.Name("io.github.alcatraz627.switchboard.show")
+let lockDir = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Switchboard")
+try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
+let instanceLock = open(lockDir.appendingPathComponent("app.lock").path, O_CREAT | O_RDWR, 0o600)
+if instanceLock >= 0, flock(instanceLock, LOCK_EX | LOCK_NB) != 0 {
+    DistributedNotificationCenter.default().postNotificationName(showRequest, object: nil, deliverImmediately: true)
+    print("Switchboard is already running; asked it to open its panel.")
+    exit(0)
+}
+DistributedNotificationCenter.default().addObserver(forName: showRequest, object: nil, queue: .main) { _ in
+    PolicyStatusController.current?.show()
 }
 
 app.delegate = delegate
