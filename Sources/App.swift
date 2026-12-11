@@ -360,7 +360,6 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 s.connectorsOn = ContextSwitches.connectorsOn()
                 s.browserToolsOn = ContextSwitches.browserToolsOn()
             }
-            s.boardSync = BoardSync.enabled()
             // Services are several network and login-shell probes; hidden, none run.
             let servicesShown = timersPending || !Visibility.groupHidden("Services")
             if servicesShown, Integrations.hubScript != nil {
@@ -386,7 +385,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 if let n = Int(PolicyCLI.run(["get", "ops.usage_gate_pct"]).out
                     .trimmingCharacters(in: .whitespacesAndNewlines)) { s.wardenGatePct = n }
             }
-            let kanban = servicesShown && Integrations.kanban ? Services.probeHTTP("http://127.0.0.1:5106/api/boards") : nil
+            let kanban = servicesShown && Integrations.kanban ? Services.probeHTTP("http://127.0.0.1:5106/?view=waiting") : nil
             s.awakeHolders = Self.sleepHolders()
             group.wait()
             s.jobs = p.jobs; s.wolTargets = p.wolTargets; s.drives = p.drives
@@ -531,7 +530,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
 
     /// The pm2 services whose return after a restart the panel can switch.
-    static let pm2LoginNames = ["kanban", "session-hub", "decision-pages"]
+    static let pm2LoginNames = ["kanban", "session-hub"]
 
     /// The "Start at login" switch under a pm2 service row: what pm2 will really bring
     /// back after a restart, read from its saved list, changed for this service alone.
@@ -560,20 +559,21 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         var rows: [SBRow] = []
 
         if Integrations.kanban {
-            let note = kanbanBusy ? "working…" : kanbanError.map { "couldn't switch: \($0)" }
-                ?? (kanbanUp == nil ? "probing…" : kanbanUp! ? "serving :5106" : "not running")
-            rows.append(SBRow(label: "Kanban Board", badge: kanbanUp == true ? .on(menuGreen) : .off, note: note,
+            // The kanban board was retired on 2026-12-11; the same pm2 app now serves decision pages only.
+            let note = kanbanBusy ? "Working" : kanbanError.map { "couldn't switch: \($0)" }
+                ?? (kanbanUp == nil ? "Checking" : kanbanUp! ? "serving :5106" : "not running")
+            rows.append(SBRow(label: "Decision Pages", badge: kanbanUp == true ? .on(menuGreen) : .off, note: note,
                               enabled: !kanbanBusy, onClick: { [weak self] in self?.toggleKanban() },
-                              tip: "The kanban board server on port 5106.",
-                              link: kanbanUp == true ? "http://localhost:5106" : nil,
-                              children: [atLoginRow("kanban", title: "the kanban board")]))
+                              tip: "The decision-page server on port 5106: every page and its Submit.",
+                              link: kanbanUp == true ? "http://localhost:5106/?view=decisions" : nil,
+                              children: [atLoginRow("kanban", title: "decision pages")]))
         }
 
         if let hub = Integrations.hubScript {
             // Reachability, not just liveness: a listener on a tailnet address
             // that no longer resolves is up and unreachable at once.
             let ok = s.hubReachable == true
-            let note = s.hubReachable == nil ? "probing…" : ok ? "serving :5400"
+            let note = s.hubReachable == nil ? "Checking" : ok ? "serving :5400"
                 : s.hubHost != nil ? "up, \(s.hubHost!) unreachable" : "not running"
             rows.append(SBRow(label: "Session Hub", badge: ok ? .on(menuGreen) : .off, note: note,
                               onClick: { [weak self, host = s.hubHost] in
@@ -597,22 +597,6 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               enabled: false, tip: "The cross-session message broker. Read-only here: it runs under launchd.",
                               buttons: [RowButton(label: "Copy", kind: .copy("claude-ipc -i"),
                                                   help: "Copy claude-ipc -i, the broker's interactive view, to paste in a terminal")]))
-        }
-
-        if let dp = s.decisionPages {
-            rows.append(SBRow(label: "Decision Pages", badge: dp == "online" ? .on(menuGreen) : .off,
-                              note: dp == "online" ? "serving :5197" : "pm2, \(dp)",
-                              onClick: { [weak self] in
-                                  // pm2 runs through a login shell: seconds, so never on main.
-                                  DispatchQueue.global(qos: .userInitiated).async {
-                                      let err = Services.pm2(dp == "online" ? "stop" : "start", "decision-pages")
-                                      self?.reportFlip("Decision Pages", err)
-                                      self?.refreshSnapshot()
-                                  }
-                              },
-                              tip: "The decision-page server used for batched human feedback.",
-                              link: dp == "online" ? "http://localhost:5197" : nil,
-                              children: [atLoginRow("decision-pages", title: "decision pages")]))
         }
 
         if let wr = s.wardenRunning {
@@ -648,7 +632,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
     }
 
     private func sessionRows() -> [SBRow] {
-        var rows = [SBRow(label: "Keep Awake", badge: keepAwakeOn ? .on(menuTeal) : .off,
+        let rows = [SBRow(label: "Keep Awake", badge: keepAwakeOn ? .on(menuTeal) : .off,
                           note: keepAwakeOn ? "sleep blocked"
                               : (sbSnapshot.awakeHolders.isEmpty ? "system may sleep"
                                  : "also held awake by " + sbSnapshot.awakeHolders.joined(separator: ", ")),
@@ -658,18 +642,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               self.refreshPanel()
                           },
                           tip: "Prevent idle system sleep so remote sessions stay connected on battery. The display still sleeps and locks normally.")]
-        if BoardSync.installed() {
-            rows.append(SBRow(label: "Board sync", badge: sbSnapshot.boardSync ? .on(menuGreen) : .off,
-                              note: sbSnapshot.boardSync ? "todos to kanban" : "hooks skip",
-                              onClick: { [weak self] in
-                                  let on = !(self?.sbSnapshot.boardSync ?? false)
-                                  DispatchQueue.global(qos: .userInitiated).async {
-                                      self?.reportFlip("Board sync", BoardSync.change(on))
-                                      self?.refreshSnapshot()
-                                  }
-                              },
-                              tip: "Whether session hooks sync the todo list to the kanban board."))
-        }
+        // The "Board sync" switch went with the kanban board (retired 2026-12-11): it synced todos to it.
         return rows
     }
 
