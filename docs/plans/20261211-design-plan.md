@@ -270,6 +270,23 @@ open panel (done, above). That means:
 | 2. Metaphors | Four, including a wildcard |
 | 3. Motion speeds | Keep the two approved on 3 Oct (130 ms and 260 ms), and correct the Mac app guide to match |
 
+## The look, 11 Dec 2026
+
+Four directions were mocked on the same data: Flight deck, Hardware, Signal box
+and Exchange. You answered "D1c D2b", with the note "3 default, will add the
+others later":
+
+- **Signal box is the default look.** Each space is a coloured line, its tabs
+  are stations, states are signal aspects, and the hover card is a departure
+  board.
+- **The other three come later as switchable themes.** They differ in
+  structure, not only colour, so each is its own port after Signal box ships.
+- **One flaw to fix in the spec:** the mock files Claude's own weekly
+  thresholds under "Heavy models" instead of under Claude's week bar.
+
+Mocks and frames: `.claude/output/20261211-sb-round/`. Decision page
+`sb-look-round1`.
+
 The questions as asked:
 
 1. **Which surfaces go into the variant round?** Recommended: the hover card,
