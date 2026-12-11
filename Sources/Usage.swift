@@ -53,7 +53,10 @@ final class UsageStore: ObservableObject {
         codexWarnPct = AppDefaults.store.integer(forKey: "codexWarningThreshold")
     }
 
-    static var widgetsDir = NSString(string: "~/.claude/widgets").expandingTildeInPath
+    /// SWITCHBOARD_WIDGETS_DIR points the reader at a scratch folder, so a picture can show a
+    /// window the real statusline has not sent (a 5h bar) without touching the real files.
+    static var widgetsDir = ProcessInfo.processInfo.environment["SWITCHBOARD_WIDGETS_DIR"]
+        ?? NSString(string: "~/.claude/widgets").expandingTildeInPath
     static var codexGate = NSString(string: "~/.claude/adapters/codex/bin/codex-usage-gate.py").expandingTildeInPath
     private let queue = DispatchQueue(label: "usage.store", qos: .userInitiated)
 
@@ -245,85 +248,167 @@ final class UsageStore: ObservableObject {
 
 // ── The tab ─────────────────────────────────────────────────────────────────
 
+extension Names {
+    /// What each Usage row is called. The policy registry's labels describe the machinery
+    /// ("Background stand-down"); beside a bar the reader wants the threshold's own name.
+    static let usageRows: [String: String] = [
+        "ops.usage_watch_7d": "Weekly window", "ops.usage_watch_5h": "5h window",
+        "ops.usage_gate_pct": "Stand down at",
+        "ops.usage5h_amber_pct": "Warn at", "ops.usage5h_red_pct": "Danger at", "ops.usage5h_brake_pct": "Stand down at",
+        "model.fable": "Fable seats", "ops.fable_warn_pct": "Warn at", "ops.fable_strong_pct": "Strong warn at",
+        "model.codex": "Codex seats", "ops.codex_gate_pct": "Stand down at",
+    ]
+}
+
 struct UsageTabView: View {
     @ObservedObject var usage: UsageStore
     @ObservedObject var policy: PolicyStore
+    @Environment(\.look) private var look
     private var now: Date { policy.now }
 
     // Usage is where limits get decided, while the bars are in view (owner, 2026-12-11).
     // Each model family is one card: its bars, then its switch, then the thresholds that
-    // switch governs, which fold away while it is off.
+    // switch governs, which fold away while it is off. Claude's weekly thresholds are the
+    // bar's own posts and stay put.
     var body: some View {
         VStack(alignment: .leading, spacing: SBStyle.gap) {
             if !policy.hiddenSections.contains("usage::Claude") {
-            section("Claude", link: ("Usage page", "https://claude.ai/settings/usage"), state: usage.claudeState,
-                    asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again") {
-                ForEach(usage.claude) { w in
-                    UsageBarRow(window: w, now: now,
-                                color: zoneColor(w.pct, warn: usage.warnPct, danger: usage.dangerPct),
-                                ticks: w.id == "seven_day" || w.id == "five_hour"
-                                    ? [(usage.warnPct, "warn"), (usage.dangerPct, "danger"), (standDown, "stand-down")]
-                                    : [(usage.warnPct, "warn"), (usage.dangerPct, "danger")])
+                section("Claude", link: ("Usage page", "https://claude.ai/settings/usage"), state: usage.claudeState,
+                        asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again") {
+                    claudeCard
                 }
-                ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, tint: .orange)
-                ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, tint: .red)
-                policyRow("ops.usage_gate_pct")
-                policyRow("ops.usage_watch_7d")
-                policyRow("ops.usage_watch_5h")
-                if isOn("ops.usage_watch_5h") {
-                    Group {
-                        policyRow("ops.usage5h_amber_pct", indent: true)
-                        policyRow("ops.usage5h_red_pct", indent: true)
-                        policyRow("ops.usage5h_brake_pct", indent: true)
-                    }
-                    .transition(Motion.arrive)
-                }
-            }
-            .animation(Motion.slow, value: isOn("ops.usage_watch_5h"))
             }
             if pol("model.fable") != nil {
-                family("Heavy models", icon: "bolt.horizontal") {
-                    policyRow("model.fable", divider: false)
-                    if isOn("model.fable") {
-                        Group {
-                            policyRow("ops.fable_warn_pct", indent: true)
-                            policyRow("ops.fable_strong_pct", indent: true)
+                VStack(alignment: .leading, spacing: 5) {
+                    KitSection(title: "Heavy models", icon: "cpu")
+                    KitCard {
+                        VStack(spacing: 0) {
+                            policyRow("model.fable", divider: false)
+                            if isOn("model.fable") {
+                                VStack(spacing: 0) {
+                                    policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
+                                    policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
+                                }
+                                .transition(Motion.arrive)
+                            }
                         }
-                        .transition(Motion.arrive)
+                        .animation(Motion.slow, value: isOn("model.fable"))
                     }
                 }
-                .animation(Motion.slow, value: isOn("model.fable"))
             }
             if !policy.hiddenSections.contains("usage::Codex") {
-            section("Codex", link: ("Usage page", "https://chatgpt.com/settings/usage?tab=overview"),
-                    state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
-                    refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers") {
-                ForEach(usage.codex) { w in
-                    UsageBarRow(window: w, now: now,
-                                color: zoneColor(w.pct, warn: usage.codexWarnPct, danger: codexGate),
-                                ticks: w.id.hasPrefix("codex") ? [(usage.codexWarnPct, "warn"), (codexGate, "seat stand-down")]
-                                                               : [(usage.codexWarnPct, "warn")],
-                                resets: w.id.contains("seven") || w.label == "Week" ? usage.codexResets : [])
+                section("Codex", link: ("Usage page", "https://chatgpt.com/settings/usage?tab=overview"),
+                        state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
+                        refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers") {
+                    codexCard
                 }
-                ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, tint: .orange)
-                policyRow("model.codex")
-                if isOn("model.codex") {
-                    policyRow("ops.codex_gate_pct", indent: true).transition(Motion.arrive)
-                }
-            }
-            .animation(Motion.slow, value: isOn("model.codex"))
             }
             let rest = policy.items.filter { PolicyItem.isUsageLimit($0) && !Self.placed.contains($0.key) }
             if !rest.isEmpty {
-                family("Other limits", icon: "slider.horizontal.3") {
-                    ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in
-                        policyRow(item.key, divider: i > 0)
+                VStack(alignment: .leading, spacing: 5) {
+                    KitSection(title: "Other limits", icon: "slider.horizontal.3")
+                    KitCard {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in
+                                policyRow(item.key, divider: i > 0)
+                            }
+                        }
                     }
                 }
             }
         }
         .padding(SBStyle.gap)
     }
+
+    // ── Claude ──
+
+    /// The week first, then the weekly switch with the thresholds that are its bar's posts, then the
+    /// 5h window with its own switch and rows, which fold away while that watch is off.
+    private var claudeCard: some View {
+        let fiveHour = usage.claude.filter { $0.id == "five_hour" }
+        let others = usage.claude.filter { $0.id != "five_hour" }
+        return VStack(spacing: 0) {
+            ForEach(Array(others.enumerated()), id: \.element.id) { i, w in
+                if i > 0 { KitRule() }
+                windowBlock(w, size: w.id == "seven_day" ? .regular : .small)
+            }
+            policyRow("ops.usage_watch_7d", divider: !others.isEmpty)
+            KitRule()
+            ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
+            KitRule()
+            ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
+            policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+            ForEach(fiveHour) { w in
+                KitRule()
+                windowBlock(w, size: .small)
+            }
+            policyRow("ops.usage_watch_5h")
+            if isOn("ops.usage_watch_5h") {
+                VStack(spacing: 0) {
+                    policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
+                    policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
+                    policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
+                }
+                .transition(Motion.arrive)
+            }
+        }
+        .animation(Motion.slow, value: isOn("ops.usage_watch_5h"))
+    }
+
+    // ── Codex ──
+
+    private var codexCard: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(usage.codex.enumerated()), id: \.element.id) { i, w in
+                if i > 0 { KitRule() }
+                windowBlock(w, size: .small, credits: true)
+            }
+            policyRow("model.codex", divider: !usage.codex.isEmpty)
+            KitRule()
+            ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
+            if isOn("model.codex") {
+                policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true).transition(Motion.arrive)
+            }
+        }
+        .animation(Motion.slow, value: isOn("model.codex"))
+    }
+
+    // ── Bars ──
+
+    /// One window's block: its bar, with the posts that belong to that window and the colour its own
+    /// warn and danger lines give it.
+    private func windowBlock(_ w: UsageWindow, size: KitBarSize, credits: Bool = false) -> some View {
+        let t = thresholds(for: w)
+        let aspect: Aspect = w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
+        return UsageWindowBlock(window: w, now: now, aspect: aspect, posts: t.posts, size: size,
+                                resets: credits && (w.id.contains("seven") || w.label == "Week") ? usage.codexResets : [])
+    }
+
+    /// Where a window turns amber and red, and the posts that stand on its bar. Each window uses its own
+    /// numbers: the 5h bar answers to the 5h sliders, never to the weekly ones.
+    private func thresholds(for w: UsageWindow) -> (warn: Int, danger: Int, posts: [KitPost]) {
+        if w.id.hasPrefix("codex") || w.id.contains(".") {
+            let warn = usage.codexWarnPct
+            let gate = codexGate
+            var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn")]
+            if w.id.hasPrefix("codex") { posts.append(KitPost(pct: gate, aspect: .stop, hold: true, name: "Seat stand-down")) }
+            return (warn, gate, posts)
+        }
+        if w.id == "five_hour" {
+            let warn = policyNumber("ops.usage5h_amber_pct") ?? 80
+            let danger = policyNumber("ops.usage5h_red_pct") ?? 90
+            let brake = policyNumber("ops.usage5h_brake_pct") ?? 96
+            return (warn, danger, [KitPost(pct: warn, aspect: .caution, name: "Warn"),
+                                   KitPost(pct: danger, aspect: .stop, name: "Danger"),
+                                   KitPost(pct: brake, aspect: .stop, hold: true, name: "Stand down")])
+        }
+        let warn = usage.warnPct, danger = usage.dangerPct
+        var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn"), KitPost(pct: danger, aspect: .stop, name: "Danger")]
+        if w.id == "seven_day" { posts.append(KitPost(pct: standDown, aspect: .stop, hold: true, name: "Stand down")) }
+        return (warn, danger, posts)
+    }
+
+    // ── Policy rows ──
 
     private func pol(_ key: String) -> PolicyItem? { policy.items.first { $0.key == key } }
 
@@ -340,22 +425,23 @@ struct UsageTabView: View {
         "ops.usage5h_red_pct", "ops.usage5h_brake_pct", "model.fable", "ops.fable_warn_pct",
         "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct"]
 
-    /// One policy row as the Agents tab draws it, under a divider, indented when it hangs off a switch.
-    @ViewBuilder private func policyRow(_ key: String, indent: Bool = false, divider: Bool = true) -> some View {
+    /// One policy row as the Agents tab draws it, under a rule, wearing this tab's name for it and
+    /// the lamp and indent of the group it hangs from.
+    @ViewBuilder private func policyRow(_ key: String, mark: KitMark = .none, indent: Bool = false,
+                                        divider: Bool = true) -> some View {
         if let item = pol(key) {
             VStack(spacing: 0) {
-                if divider { Divider().padding(.leading, SBStyle.rowH + (indent ? 14 : 0)) }
-                PolicyRowView(item: item, store: policy).padding(.leading, indent ? 14 : 0)
+                if divider { KitRule() }
+                PolicyRowView(item: renamed(item), store: policy).kitRowDecor(mark: mark, indent: indent)
             }
         }
     }
 
-    /// A card for a model family that has no usage reading of its own.
-    private func family<C: View>(_ title: String, icon: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            SBGroupHeader(name: title)
-            SBCard { content() }
-        }
+    private func renamed(_ i: PolicyItem) -> PolicyItem {
+        guard let label = Names.usageRows[i.key] else { return i }
+        return PolicyItem(key: i.key, label: label, group: i.group, help: i.help, kind: i.kind, value: i.value,
+                          defaultValue: i.defaultValue, source: i.source, globalValue: i.globalValue,
+                          projectValue: i.projectValue, projectScoped: i.projectScoped, snooze: i.snooze)
     }
 
     private var standDown: Int { policyNumber("ops.usage_gate_pct") ?? 90 }
@@ -366,150 +452,135 @@ struct UsageTabView: View {
         return nil
     }
 
-    private func zoneColor(_ pct: Int, warn: Int, danger: Int) -> Color {
-        pct >= danger ? .red : pct >= warn ? .orange : .green
-    }
+    // ── A reading's section ──
 
-    private func note(_ s: String) -> some View {
-        Text(s).font(SBStyle.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, SBStyle.rowH).padding(.vertical, 4)
-    }
-
-    /// A reading's section: header and link, its status line (age, failure,
-    /// or why there is nothing), then the card.
+    /// A reading's section: the plate with its age, refresh and link, its status line when there
+    /// is trouble or nothing to show, then the card.
     private func section<C: View>(_ title: String, link: (String, String), state: ReadingState,
                                   asOf: Date? = nil, busySince: Date? = nil, refresh: (() -> Void)? = nil,
                                   refreshLabel: String = "Refresh",
                                   @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                SBGroupHeader(name: title)
-                Spacer()
-                // how old the reading is, on the header's own line, just left of refresh
-                if let d = asOf {
-                    HStack(spacing: 3) {
-                        Image(systemName: "stopwatch").font(.sbIcon(9))
-                        Text(age(d)).monospacedDigit()
+            KitSection(title: title) {
+                HStack(spacing: sc(6)) {
+                    // how old the reading is, on the plate's own line, just left of refresh
+                    if let d = asOf {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stopwatch").font(.sbIcon(9))
+                            Text(age(d)).monospacedDigit()
+                        }
+                        .font(SBStyle.caption)
+                        .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
+                        .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
+                        .padding(.trailing, 4)
                     }
-                    .font(SBStyle.caption)
-                    .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                    .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
-                    .padding(.trailing, 4)
-                }
-                if let r = refresh {
-                    if let since = busySince { PendingMark(since: since) }
-                    else {
-                        Button(action: r) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
-                            .buttonStyle(.borderless).foregroundStyle(.secondary)
-                            .help(refreshLabel)
-                            .keyRow("usage-refresh-" + title, RowKeyActions(primary: r))
+                    if let r = refresh {
+                        if let since = busySince { PendingMark(since: since) }
+                        else {
+                            Button(action: r) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
+                                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                                .help(refreshLabel)
+                                .keyRow("usage-refresh-" + title, RowKeyActions(primary: r))
+                        }
                     }
+                    Link(destination: URL(string: link.1)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
+                        .foregroundStyle(.secondary)
+                        .help(link.0 + ": " + link.1)
+                        .keyRow("usage-link-" + title, RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link.1)!) }))
                 }
-                Link(destination: URL(string: link.1)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                    .foregroundStyle(.secondary)
-                    .help(link.0 + ": " + link.1)
-                    .keyRow("usage-link-" + title, RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link.1)!) }))
             }
-            .padding(.trailing, 4)
-            // a fresh reading's age already sits in the header; only trouble gets its own line
+            // a fresh reading's age already sits on the plate; only trouble gets its own line
             if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(.horizontal, 4) }
-            SBCard { content() }
+            KitCard { content() }
         }
     }
 }
 
-/// One window: label, a bar with threshold ticks, the percentage, and when it resets.
-struct UsageBarRow: View {
+/// One window: its label, a small badge for when it resets, the figure, and the bar.
+struct UsageWindowBlock: View {
     let window: UsageWindow
     let now: Date
-    let color: Color
-    let ticks: [(Int, String)]
+    let aspect: Aspect
+    let posts: [KitPost]
+    var size: KitBarSize = .regular
     /// Free full resets the provider reports for this window; nothing shows when there are none.
     var resets: [CodexResetCredit] = []
+    @Environment(\.look) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 Text(window.label).font(SBStyle.label)
-                if !resets.isEmpty { resetBadge }
-                Spacer()
-                Text("\(window.pct)%").font(SBStyle.mono).contentTransition(.numericText()).animation(Motion.fast, value: window.pct)
                 if let r = window.resetsAt, r > now {
-                    Text("resets in \(countdownText(to: r, now: now))").font(SBStyle.caption).foregroundStyle(.secondary)
+                    badge(text: "resets in \(countdownText(to: r, now: now))", tint: nil)
+                        .help("Resets " + r.formatted(date: .abbreviated, time: .shortened))
                 }
+                if !resets.isEmpty { creditBadge }
+                Spacer(minLength: 4)
+                KitFigure(pct: window.pct, size: size == .regular ? 22 : 16)
             }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.08))
-                    // the fill brightens toward its leading edge, so the eye lands where the bar has reached
-                    Capsule().fill(LinearGradient(colors: [color.opacity(0.55), color], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(4, g.size.width * CGFloat(min(window.pct, 100)) / 100))
-                        .shadow(color: window.pct >= 80 ? color.opacity(0.5) : .clear, radius: 3)
-                        .animation(Motion.slow, value: window.pct)
-                    ForEach(Array(ticks.enumerated()), id: \.offset) { _, t in
-                        Rectangle().fill(Color.primary.opacity(0.45))
-                            .frame(width: si(1.5), height: si(10))
-                            .offset(x: g.size.width * CGFloat(min(max(t.0, 0), 100)) / 100 - 0.75)
-                            .help("\(t.1) at \(t.0)%")
-                    }
-                }
-            }
-            .frame(height: 7)
+            KitWeekBar(pct: window.pct, aspect: aspect, posts: posts, size: size)
         }
-        .padding(.horizontal, SBStyle.rowH).padding(.vertical, SBStyle.rowV + 1)
+        .padding(.horizontal, sc(12)).padding(.top, sc(8)).padding(.bottom, 1)
     }
 
-    private var resetBadge: some View {
+    private func badge(text: String, icon: String? = nil, tint: Color?) -> some View {
+        HStack(spacing: 3) {
+            if let icon { Image(systemName: icon).font(.sbIcon(9)) }
+            Text(text)
+        }
+        .font(SBStyle.caption)
+        .foregroundStyle(tint ?? Color.secondary)
+        .padding(.horizontal, 6).padding(.vertical, 1)
+        .background(Capsule().fill(tint.map { $0.opacity(0.14) } ?? look.trackFill.color))
+    }
+
+    private var creditBadge: some View {
         let f = DateFormatter()
         f.dateFormat = "d MMM"
         let first = resets.compactMap { $0.expiresAt }.min()
-        return HStack(spacing: 3) {
-            Image(systemName: "arrow.counterclockwise.circle.fill").font(.sbIcon(9))
-            Text("\(resets.count) reset\(resets.count == 1 ? "" : "s")")
-        }
-        .font(SBStyle.caption)
-        .foregroundStyle(Color.accentColor)
-        .padding(.horizontal, 5).padding(.vertical, 1)
-        .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-        .help("\(resets.count) free full reset\(resets.count == 1 ? "" : "s") available"
-              + (first.map { ", first expires " + f.string(from: $0) } ?? ""))
+        return badge(text: "\(resets.count) reset\(resets.count == 1 ? "" : "s")",
+                     icon: "arrow.counterclockwise.circle.fill", tint: look.aspect.changed.color)
+            .help("\(resets.count) free full reset\(resets.count == 1 ? "" : "s") available"
+                  + (first.map { ", first expires " + f.string(from: $0) } ?? ""))
     }
 }
 
-/// A 50–100% slider for one of the Claude usage zones.
+/// A 50 to 100 percent slider for one of the usage thresholds the bars carry as posts.
+/// These are Switchboard's own settings and have no default, undo or timed change, so the
+/// "Default is" line that policy rows can carry does not apply to them.
 struct ZoneSlider: View {
     /// What the slider sets, unique on the page: two sliders may share a label but never an id.
     let id: String
     let label: String
     @Binding var value: Int
-    let tint: Color
+    let aspect: Aspect
+    var hold = false
     @State private var draft: Double = 0
     @State private var dragging = false
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(tint).frame(width: si(6), height: si(6))
-            Text(label).font(SBStyle.label)
-            Spacer()
-            Slider(value: Binding(get: { dragging ? draft : Double(value) },
-                                  set: { draft = ($0 / 5).rounded() * 5 }),
-                   in: 50...100,
-                   onEditingChanged: { editing in
-                       if editing { draft = Double(value); dragging = true }
-                       else { dragging = false; value = Int(draft) }
-                   })
-                .sbControlSize(.small)
-                .frame(width: sc(108))
-                // up raises the threshold, 5 points a notch, as every slider in the app turns
-                .scrollSteps("usage-threshold-" + id, inContent: true, stepper: .slider()) { by in
-                    value = min(100, max(50, value - by * 5))
-                }
-            Text("\(dragging ? Int(draft) : value)%").font(SBStyle.mono).frame(width: sw(36), alignment: .trailing)
-        }
-        .padding(.horizontal, SBStyle.rowH).padding(.vertical, SBStyle.rowV)
         // ←/→ move the threshold 5 points, the same step the wheel takes
-        .keyRow("usage-" + id, RowKeyActions(step: { by in value = min(100, max(50, value + by * 5)) }))
+        KitRow(key: "usage-" + id, keys: RowKeyActions(step: { by in value = min(100, max(50, value + by * 5)) }),
+               mark: .lamp(aspect, hold: hold), name: label,
+               state: KitState("\(dragging ? Int(draft) : value)%"), indent: true,
+               control: {
+                   Slider(value: Binding(get: { dragging ? draft : Double(value) },
+                                         set: { draft = ($0 / 5).rounded() * 5 }),
+                          in: 50...100,
+                          onEditingChanged: { editing in
+                              if editing { draft = Double(value); dragging = true }
+                              else { dragging = false; value = Int(draft) }
+                          })
+                       .sbControlSize(.mini)
+                       .tint(look.line(lineSpace).color)
+                       // up raises the threshold, 5 points a notch, as every slider in the app turns
+                       .scrollSteps("usage-threshold-" + id, inContent: true, stepper: .slider()) { by in
+                           value = min(100, max(50, value - by * 5))
+                       }
+               })
     }
 }
 

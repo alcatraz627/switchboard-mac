@@ -24,6 +24,28 @@ extension EnvironmentValues {
     }
 }
 
+/// What a group of rows wants every row inside it to wear without each row being told: a lamp in
+/// the mark column, an indent under the switch above. A row's own mark and indent win.
+struct KitRowDecor {
+    var mark: KitMark = .none
+    var indent = false
+}
+
+private struct KitRowDecorKey: EnvironmentKey { static let defaultValue = KitRowDecor() }
+extension EnvironmentValues {
+    var kitRowDecor: KitRowDecor {
+        get { self[KitRowDecorKey.self] }
+        set { self[KitRowDecorKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Rows inside this view get a mark and an indent unless they bring their own.
+    func kitRowDecor(mark: KitMark = .none, indent: Bool = false) -> some View {
+        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent))
+    }
+}
+
 /// What a lamp or a state word is saying: all clear, take care, stop, nothing happening, or changed.
 enum Aspect { case clear, caution, stop, idle, changed }
 
@@ -308,10 +330,13 @@ struct KitRow<Control: View, Slot: View>: View {
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     @Environment(\.panelSpace) private var space
+    @Environment(\.kitRowDecor) private var decor
     @State private var hover = false
 
+    private var shownMark: KitMark { if case .none = mark { return decor.mark }; return mark }
+    private var shownIndent: Bool { indent || decor.indent }
     private var hasControl: Bool { !controlHidden && !(Control.self is EmptyView.Type) }
-    private var hasMark: Bool { if case .none = mark { return false }; return true }
+    private var hasMark: Bool { if case .none = shownMark { return false }; return true }
     private var detailUnder: Bool { noteBelow || detailLines > 1 }
 
     private func with<V>(_ path: WritableKeyPath<Self, V>, _ value: V) -> Self {
@@ -381,7 +406,7 @@ struct KitRow<Control: View, Slot: View>: View {
                 slotColumn(showSlot)
                 if let tail { tail }
             }
-            .padding(.leading, KitCol.lead + (indent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
+            .padding(.leading, KitCol.lead + (shownIndent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: KitCol.height)
             if let below {
                 below.padding(.leading, KitCol.lead + markInset)
@@ -393,7 +418,7 @@ struct KitRow<Control: View, Slot: View>: View {
         }
         .background(hover && !focused ? look.cardHover.color.opacity(0.55) : .clear)
         .overlay(alignment: .leading) {
-            if indent {
+            if shownIndent {
                 Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
             }
         }
@@ -412,7 +437,7 @@ struct KitRow<Control: View, Slot: View>: View {
     }
 
     @ViewBuilder private var markView: some View {
-        switch mark {
+        switch shownMark {
         case .symbol(let s):
             Image(systemName: s).font(.sbIcon(12)).foregroundStyle(look.line(lineSpace).color)
         case .lamp(let a, let hold):

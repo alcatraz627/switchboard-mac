@@ -1,0 +1,131 @@
+import SwiftUI
+
+// ── KitBar: how full a limit is, and where it acts ───────────────────────────
+// A length of railway track that fills as a window is used up, with a signal post
+// standing at every threshold that acts on it, and the big plain number beside it.
+// Colours come from `Look`; the fill is the only moving part.
+
+/// One threshold on a bar: where it is, what its lamp says, and what it is called.
+struct KitPost: Identifiable {
+    let pct: Int
+    let aspect: Aspect
+    /// A held-back threshold (a stand-down) draws a ring instead of a lit lamp.
+    var hold = false
+    let name: String
+    var id: String { name + "\(pct)" }
+}
+
+enum KitBarSize {
+    case regular, small
+    var track: CGFloat { self == .regular ? 14 : 10 }
+}
+
+private extension Tone {
+    /// The value for a scheme, resolved now: a `Canvas` draws outside the view tree's
+    /// appearance, so it is handed plain colours.
+    func resolved(_ scheme: ColorScheme) -> Color { Color(nsColor: scheme == .dark ? dark : light) }
+}
+
+/// The track and its fill. A `Canvas` redraws only with its final value, so this wrapper
+/// hands the in-between percentages to it: that is what lets the fill slide instead of snap.
+private struct WeekFill: View, Animatable {
+    var pct: Double
+    let height: CGFloat
+    let fill: Color
+    let track: Color
+    let rail: Color
+    let sleeper: Color
+
+    var animatableData: Double {
+        get { pct }
+        set { pct = newValue }
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let shape = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4)
+            ctx.fill(shape, with: .color(track))
+            var inner = ctx
+            inner.clip(to: shape)
+
+            let p = min(max(pct, 0), 100)
+            if p > 0 {
+                let w = max(3, size.width * p / 100)
+                inner.fill(Path(CGRect(x: 0, y: 0, width: w, height: size.height)),
+                           with: .linearGradient(Gradient(colors: [fill.opacity(0.45), fill]),
+                                                 startPoint: .zero, endPoint: CGPoint(x: w, y: 0)))
+                // the head of the fill, so the eye lands where the bar has reached
+                inner.fill(Path(CGRect(x: w - 2.5, y: 0, width: 2.5, height: size.height)), with: .color(.white.opacity(0.85)))
+            }
+            for f in [0.27, 0.73] {
+                inner.fill(Path(CGRect(x: 0, y: size.height * f, width: size.width, height: 1)), with: .color(rail))
+            }
+            var x: CGFloat = 7
+            while x < size.width {
+                inner.fill(Path(CGRect(x: x, y: 0, width: 1, height: size.height)), with: .color(sleeper))
+                x += 8
+            }
+            ctx.stroke(Path(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5),
+                       with: .color(rail), lineWidth: 1)
+        }
+        .frame(height: height)
+    }
+}
+
+/// A week-long track that fills to `pct`, in the colour of `aspect`, with a signal post at each threshold.
+struct KitWeekBar: View {
+    let pct: Int
+    var aspect: Aspect = .clear
+    var posts: [KitPost] = []
+    var size: KitBarSize = .regular
+    @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    private var lamp: CGFloat { si(9) }
+    private var top: CGFloat { sc(12) }
+    private var bottom: CGFloat { sc(12) }
+    private var track: CGFloat { sc(size.track) }
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                WeekFill(pct: Double(min(max(pct, 0), 100)), height: track,
+                         fill: look.tone(aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
+                         rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
+                    .offset(y: top)
+                    .animation(Motion.slow, value: pct)
+                ForEach(posts) { post in
+                    let x = g.size.width * CGFloat(min(max(post.pct, 0), 100)) / 100
+                    postView(post).frame(width: sc(26)).offset(x: x - sc(13))
+                }
+            }
+        }
+        .frame(height: top + track + bottom)
+    }
+
+    /// The lamp on its mast, and the number under the track.
+    private func postView(_ post: KitPost) -> some View {
+        ZStack(alignment: .top) {
+            Rectangle().fill(Color.secondary).frame(width: 1, height: top + 3 - lamp).offset(y: lamp)
+            KitLamp(aspect: post.aspect, hold: post.hold)
+            Text("\(post.pct)").font(.sb(10, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(look.faint.color).offset(y: top + track + 1)
+        }
+        .frame(height: top + track + bottom, alignment: .top)
+        .contentShape(Rectangle())
+        .help("\(post.name) at \(post.pct)%")
+    }
+}
+
+/// The number a bar stands for, large and narrow so it reads at a glance.
+/// It counts up and down when the reading changes.
+struct KitFigure: View {
+    let pct: Int
+    var size: CGFloat = 22
+
+    var body: some View {
+        Text("\(pct)%").font(PT.figure(size))
+            .contentTransition(.numericText())
+            .animation(Motion.fast, value: pct)
+    }
+}
