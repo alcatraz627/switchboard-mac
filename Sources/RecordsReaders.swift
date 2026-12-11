@@ -1,0 +1,157 @@
+import AppKit
+
+// Records has two tabs with one question each. Queue: what is waiting to happen,
+// whether a timer, a deploy, a frontdesk card or an agent's unanswered ask. Ledger:
+// what already happened and is kept, mistakes, proposals and checkpoints. Anything
+// older than a day folds into one row that opens to list it.
+
+/// One row that stands for many old ones: its name says how many, and opening it lists them.
+func foldRow(_ entries: [CatalogEntry], named: String, tag: String, limit: Int = 40) -> CatalogEntry {
+    var details = entries.prefix(limit).map { ($0.name, $0.tag ?? "") }
+    if entries.count > limit { details.append(("", "and \(entries.count - limit) more")) }
+    return CatalogEntry(name: named, summary: "", details: details, tag: tag)
+}
+
+private func ageWords(_ seconds: Double) -> String {
+    let s = Int(seconds)
+    if s < 3600 { return "\(max(1, s / 60))m" }
+    if s < 86_400 { return "\(s / 3600)h" }
+    return "\(s / 86_400)d"
+}
+
+/// A claude-ipc address in words: a project mailbox reads as its folder's name.
+func ipcName(_ alias: String) -> String {
+    guard alias.hasPrefix("proj:") else { return alias }
+    return (String(alias.dropFirst(5)) as NSString).lastPathComponent + " mailbox"
+}
+
+private func copyButton(_ label: String, _ text: String, _ help: String) -> RowButton {
+    RowButton(label: label, kind: .copy(text), help: help)
+}
+
+// ── Frontdesk: the owner's cards and where each one stands ──────────────────
+
+enum FrontdeskRecords {
+    /// The desk CLI ships in the frontdesk repo and is not always on PATH.
+    static var desk: String? {
+        let home = NSHomeDirectory()
+        return [home + "/Code/Claude/frontdesk/bin/desk", home + "/.local/bin/desk", "/opt/homebrew/bin/desk"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    static func read() throws -> [CatalogEntry] {
+        guard let exe = desk else { throw CatalogError("frontdesk's desk command is not installed") }
+        let r = Services.run(exe, ["list", "--all", "--json"], timeout: 8)
+        guard r.ok else { throw CatalogError(r.failure ?? "frontdesk did not answer") }
+        guard let cards = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [[String: Any]] else {
+            throw CatalogError("frontdesk answered with something that is not a card list")
+        }
+        return rows(cards, now: Date())
+    }
+
+    /// Cards still in play first (with an agent, then unsorted, then drafts), and
+    /// everything answered or closed folded into one row.
+    static func rows(_ cards: [[String: Any]], now: Date) -> [CatalogEntry] {
+        let rank = ["waiting": 0, "seen": 1, "unsorted": 2, "draft": 3]
+        var live: [(Int, Double, CatalogEntry)] = [], done: [CatalogEntry] = []
+        for c in cards {
+            let stage = (c["stage"] as? String) ?? (c["state"] as? String) ?? "?"
+            let text = ((c["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // a markdown heading's hashes are formatting, not part of the title
+            let first = (text.split(separator: "\n").first.map(String.init) ?? "(empty card)")
+                .replacingOccurrences(of: #"^#+\s*"#, with: "", options: .regularExpression)
+            let ref = (c["ref"] as? Int).map { "FD-\($0)" } ?? ((c["id"] as? String).map { String($0.prefix(8)) } ?? "?")
+            let updated = (c["updated"] as? Double) ?? (c["created"] as? Double) ?? 0
+            let age = updated > 0 ? ageWords(now.timeIntervalSince1970 - updated) : ""
+            let who = ((c["routedTo"] as? String) ?? (c["session"] as? String)).map(ipcName)
+            var details: [(String, String)] = [("Card", text.isEmpty ? "(empty)" : text), ("Stage", stage)]
+            if let who { details.append(("With", who)) }
+            if let p = c["project"] as? String { details.append(("Project", abbreviateHome(p))) }
+            let show = "desk show \(ref)"
+            let e = CatalogEntry(name: String(first.prefix(90)), summary: text, details: details,
+                                 tag: [ref, Self.word(stage), who, age].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                                 actions: [copyButton("Copy", text, "Copy the card's text"),
+                                           copyButton("Command", show, "Copy: \(show)")])
+            if let r = rank[stage] { live.append((r, -updated, e)) } else { done.append(e) }
+        }
+        let open = live.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
+        return done.isEmpty ? open : open + [foldRow(done, named: "\(done.count) answered or closed", tag: "settled")]
+    }
+
+    static func word(_ stage: String) -> String {
+        ["waiting": "with an agent", "seen": "seen", "unsorted": "unsorted", "draft": "draft"][stage] ?? stage
+    }
+}
+
+// ── Agent asks: claude-ipc questions still waiting for an answer ────────────
+
+enum IpcRecords {
+    static func read() throws -> [CatalogEntry] {
+        let exe = [NSHomeDirectory() + "/.local/bin/claude-ipc", "/opt/homebrew/bin/claude-ipc"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+        guard let exe else { throw CatalogError("claude-ipc is not installed") }
+        let r = Services.run(exe, ["asks", "--all", "--json"], timeout: 8)
+        guard r.ok else { throw CatalogError(r.failure ?? "claude-ipc did not answer") }
+        guard let o = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any],
+              let asks = o["asks"] as? [[String: Any]] else {
+            throw CatalogError("claude-ipc answered with something that is not a list of asks")
+        }
+        return rows(asks)
+    }
+
+    /// Asks from the last day, newest first; older ones fold into one row per recipient.
+    static func rows(_ asks: [[String: Any]]) -> [CatalogEntry] {
+        var fresh: [(Double, CatalogEntry)] = [], old: [String: Int] = [:]
+        for a in asks where ((a["ask_state"] as? String) ?? "open") == "open" {
+            let from = ipcName((a["from_alias"] as? String) ?? "?"), to = ipcName((a["to_alias"] as? String) ?? "?")
+            let age = (a["age_s"] as? Double) ?? Double((a["age_s"] as? Int) ?? 0)
+            guard age < 86_400 else { old[to, default: 0] += 1; continue }
+            let id = (a["corr_id"] as? String) ?? "?"
+            let show = "claude-ipc show \(id)"
+            var details: [(String, String)] = [("From", from), ("To", to), ("Kind", (a["kind"] as? String) ?? "?")]
+            if let p = a["project_cwd"] as? String { details.append(("Project", abbreviateHome(p))) }
+            details.append(("Message", id))
+            fresh.append((age, CatalogEntry(name: "\(from) → \(to)", summary: "", details: details,
+                                            tag: [(a["kind"] as? String) ?? "ask", ageWords(age)].joined(separator: " · "),
+                                            actions: [copyButton("Command", show, "Copy: \(show)")])))
+        }
+        let out = fresh.sorted { $0.0 < $1.0 }.map { $0.1 }
+        guard !old.isEmpty else { return out }
+        let total = old.values.reduce(0, +)
+        let byRecipient = old.sorted { $0.value > $1.value }.map {
+            CatalogEntry(name: $0.key, summary: "", tag: "\($0.value) unanswered")
+        }
+        return out + [foldRow(byRecipient, named: "\(total) older than a day", tag: "most went to sessions that have ended")]
+    }
+}
+
+/// Fixed inputs for the Records readers: card order, the folds, the copy actions.
+func probeRecords() -> [String] {
+    var lines: [String] = []
+    func check(_ name: String, _ ok: Bool, _ got: String = "") {
+        lines.append("\(ok ? "ok  " : "FAIL") \(name)\(ok || got.isEmpty ? "" : " (got: \(got))")")
+    }
+    let now = Date(timeIntervalSince1970: 2_000_000)
+    let cards: [[String: Any]] = [
+        ["ref": 1, "text": "Draft idea\nmore", "stage": "draft", "updated": 1_999_000.0],
+        ["ref": 2, "text": "Fix the build", "stage": "waiting", "routedTo": "sb", "updated": 1_990_000.0],
+        ["ref": 3, "text": "Old thing", "stage": "answered", "updated": 1_000_000.0],
+    ]
+    let rows = FrontdeskRecords.rows(cards, now: now)
+    check("a card with an agent comes before a draft", rows.map(\.name) == ["Fix the build", "Draft idea", "1 answered or closed"],
+          rows.map(\.name).joined(separator: ","))
+    check("a card's row offers its text and its desk command to copy",
+          rows.first?.actions.map(\.label) == ["Copy", "Command"]
+          && rows.first?.actions.last.map { if case .copy(let s) = $0.kind { return s == "desk show FD-2" }; return false } == true)
+    let asks: [[String: Any]] = [
+        ["corr_id": "msg-a", "from_alias": "a", "to_alias": "b", "kind": "request", "age_s": 600, "ask_state": "open"],
+        ["corr_id": "msg-b", "from_alias": "a", "to_alias": "gone", "kind": "request", "age_s": 200_000, "ask_state": "open"],
+        ["corr_id": "msg-c", "from_alias": "a", "to_alias": "gone", "kind": "request", "age_s": 300_000, "ask_state": "open"],
+        ["corr_id": "msg-d", "from_alias": "a", "to_alias": "b", "kind": "request", "age_s": 60, "ask_state": "answered"],
+    ]
+    let ipc = IpcRecords.rows(asks)
+    check("a fresh ask shows, an answered one does not, and old ones fold by recipient",
+          ipc.map(\.name) == ["a → b", "2 older than a day"] && ipc.last?.details.first?.0 == "gone",
+          ipc.map(\.name).joined(separator: ","))
+    return lines
+}

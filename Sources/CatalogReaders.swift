@@ -542,9 +542,8 @@ func probeToggles() -> [String] {
 
 enum QueueCatalog {
     static func groups() -> [SystemGroup] {
-        Catalog.sections("queue", [("Scheduled", scheduled), ("Cron duties", cronDuties),
-                                   ("Deploy queue", deployQueue),
-                                   ("Open proposals", { try LedgerCatalog.proposals().filter { $0.tag?.hasPrefix("open") == true } })])
+        Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Agent asks", IpcRecords.read),
+                                   ("Scheduled", scheduled), ("Cron duties", cronDuties), ("Deploy queue", deployQueue)])
     }
 
     /// gcc-schedule's registry: one-shots and adopted launchd jobs.
@@ -665,11 +664,14 @@ enum QueueCatalog {
 
 enum LedgerCatalog {
     static func groups() -> [SystemGroup] {
-        let props = lazyRead(proposals)
-        func part(_ open: Bool) -> () throws -> [CatalogEntry] {
-            { try props().filter { ($0.tag?.hasPrefix("open") ?? false) == open } }
+        // open proposals are the backlog; closed ones are history and fold into one row
+        let proposalRows: () throws -> [CatalogEntry] = {
+            let all = try proposals()
+            let open = all.filter { $0.tag?.hasPrefix("open") ?? false }
+            let closed = all.filter { !($0.tag?.hasPrefix("open") ?? false) }
+            return closed.isEmpty ? open : open + [foldRow(closed, named: "\(closed.count) closed", tag: "done or turned down")]
         }
-        return Catalog.sections("ledger", [("Mistakes", mistakes), ("Open proposals", part(true)), ("Closed proposals", part(false)),
+        return Catalog.sections("ledger", [("Mistakes", mistakes), ("Proposals", proposalRows),
                                            ("Checkpoints", { try checkpoints() })])
     }
 
