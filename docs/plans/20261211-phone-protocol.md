@@ -1,6 +1,6 @@
 ---
 reader: the owner, deciding whether to build this, then the agent that builds it
-status: approved 2026-12-11, gateway built, phone app and notify still to do
+status: approved and built 2026-12-11, with the Pi agent rebuild and a page design review left
 ---
 
 # One phone entry for every Mac app
@@ -8,10 +8,32 @@ status: approved 2026-12-11, gateway built, phone app and notify still to do
 <!-- sessions: sb-audit-4e@2026-12-11 -->
 
 You asked for one phone entry and one shared protocol that every app plugs
-into, both ways, generalised from how frontdesk already does it (decision D8,
-11 Dec 2026). This is the design. Nothing is built yet.
+into, both ways, generalised from how frontdesk already does it. That was the
+eighth decision on the Switchboard audit page, 11 Dec 2026. This is the design,
+and it is now built.
 
-## Your ruling, 11 Dec 2026
+## Where it stands
+
+Your phone reaches every Mac app with no csync app running and the Pi off. You
+pin one page, Home, and find the rest from it.
+
+| What | Where | State |
+|---|---|---|
+| Home, the one page to pin | `http://<device>:5000/` on every device running the agent | Live on the Mac and the Pi |
+| Home as a phone app | `https://aakarshs-m5-pro.tail905820.ts.net:5443/`, then Install app | Live on the Mac |
+| Each app's pages | Its own tailnet port, listed on Home | Live |
+| Notices, held writes, signed calls, one Pi address | The csync agent | Live |
+| csync app's Mac page | Lists Home first, then every app | Released in 3.92 |
+| Pi control panel | Links to Home | Live |
+
+Two things remain:
+
+- **The Pi's agent needs a rebuild.** Until then the Pi's own Home lacks the
+  install files and tile icons. The csync session has it.
+- **Every page Home lists gets a design review.** You deferred this on 11 Dec
+  2026. It is on the csync session's backlog and not started.
+
+## What you decided, 11 Dec 2026
 
 You approved the recommendations, with two conditions, quoted:
 
@@ -56,24 +78,8 @@ pages with no token, no csync app and no Pi:
 `<mac>` is the Mac's tailnet name or address. bfb's own phone port (8446)
 still works when you switch it on in bfb, as a second way in.
 
-Since then, all built and pushed:
-
-- `/notify`, held writes for any app with `hold`, signed calls through `/app/`,
-  and one Pi address (`/local/pi`), in csync 203373c.
-- Home, the one page to pin, on every device's agent at port 5000 (csync 2e068b7,
-  redesigned in 95e650d). It installs as a phone app from
-  `https://aakarshs-m5-pro.tail905820.ts.net:5443/`, with tile icons, colours,
-  motion and an offline state (csync f168265).
-- csync app 3.92 lists Home first on its Mac page, then every app from `/apps`.
-- The Pi control panel links to Home (csync 6b4e93d).
-
-Still open:
-
-- **The Pi's agent** needs a rebuild from f168265 for its Home to carry the
-  install files and tile icons. Handed to the csync session.
-- **Deferred (owner, 11 Dec 2026):** review every page Home lists, on the Mac
-  and the Pi, and improve their designs. On the csync session's backlog; not
-  started.
+Everything after this point was built the same day. "Where it stands" at the
+top has the current state, and Sources at the end has the commits.
 
 ## The short version
 
@@ -247,3 +253,20 @@ Switchboard. Nothing on the phone changes until the csync app reads `/apps`.
 3. **Approving on the Mac versus the phone.** The phone needs a signed request
    to approve. The Mac panel does not ask. Recommended: keep it that way, since
    the Mac panel is already behind your login.
+
+## Sources
+
+Commits in the csync repo, all on main:
+
+| Commit | What it added |
+|---|---|
+| 978be78 | App files, `/apps`, `/app/<name>/` and the tailnet page ports |
+| 203373c | `/notify`, held writes, signed calls and `/local/pi` |
+| 2e068b7 | Home at port 5000 |
+| 95e650d | Home's five looks and the asleep state |
+| 6b4e93d | The Pi control panel's link to Home |
+| f168265 | Home as a phone app: manifest, offline worker, icons, colours, motion |
+
+The Switchboard side is in switchboard-mac da8b8a3 and d77c563. The Pi rebuild
+and the deferred review were handed to the csync session over claude-ipc on
+11 Dec 2026.
