@@ -15,11 +15,12 @@ import SwiftUI
 enum Attention: String {
     case needsYou = "needs_you", working, idle
 
-    var color: Color {
+    /// The signal aspect its lamp shows: waiting on you is caution, working is clear, idle is idle.
+    var aspect: Aspect {
         switch self {
-        case .needsYou: return Color(nsColor: menuYellow)
-        case .working: return Color(nsColor: menuGreen)
-        case .idle: return .secondary
+        case .needsYou: return .caution
+        case .working: return .clear
+        case .idle: return .idle
         }
     }
 }
@@ -274,12 +275,13 @@ enum SessionActions {
 
 // ── The page ────────────────────────────────────────────────────────────────
 
-/// The Sessions page of the hover card: a status strip, the session that has
-/// waited longest, every other session on one line, and a way to the hub.
+/// The Sessions page of the hover card: a sum line, the session that has waited longest as a
+/// bubble, every other session as a line of a board under its group's plate.
+/// The hub is the card foot's Hub row; a desk panel has no foot, so it carries its own.
 struct SessionsPage: View {
     @ObservedObject var store: SessionsStore
-    var now: Date = Date()
     @Environment(\.cardSpace) private var cardSpace
+    @Environment(\.look) private var look
     @State private var opening: String?
     @State private var failed: String?
 
@@ -287,7 +289,7 @@ struct SessionsPage: View {
         let list = store.sessions
         let hero = SessionScan.hero(list)
         let rest = list.filter { $0.id != hero?.id }
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: sc(6)) {
             if !store.loaded {
                 ReadingStatus(state: .loading)
             } else if let f = store.failure, list.isEmpty {
@@ -296,30 +298,35 @@ struct SessionsPage: View {
             } else if list.isEmpty {
                 Text("No Claude sessions are open").font(.sb(11.5)).foregroundStyle(.secondary)
             } else {
-                strip(list)
+                sumLine(list)
                 if let h = hero {
-                    HeroCard(session: h, now: now) { open(h) }
+                    HeroCard(session: h) { open(h) }
                         .onMiddleClick("shero-" + h.id, space: cardSpace) { openInBrowser(h) }
                 }
                 ForEach([Attention.needsYou, .working, .idle], id: \.self) { a in
                     let group = rest.filter { $0.attention == a }
                     if !group.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(groupTitle(a)).font(.sb(10, weight: .semibold)).foregroundStyle(.tertiary)
-                            ForEach(group) { s in
-                                SessionRow(session: s, now: now, busy: opening == s.id) { open(s) }
-                                    .onMiddleClick("srow-" + s.id, space: cardSpace) { openInBrowser(s) }
+                        KitSection(title: groupTitle(a)) {
+                            Text("\(group.count)").font(PT.caption).foregroundStyle(look.faint.color)
+                        }
+                        KitCard(board: true) {
+                            VStack(spacing: 0) {
+                                ForEach(Array(group.enumerated()), id: \.element.id) { i, s in
+                                    if i > 0 { KitRule() }
+                                    SessionRow(session: s, busy: opening == s.id) { open(s) }
+                                        .onMiddleClick("srow-" + s.id, space: cardSpace) { openInBrowser(s) }
+                                }
                             }
                         }
                     }
                 }
             }
             if let f = failed {
-                Text(f).font(.sb(10.5)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(f).font(.sb(10.5)).foregroundStyle(look.word(.stop).color).fixedSize(horizontal: false, vertical: true)
             }
             // the hover card's footer carries Hub under every page; a desk panel has no footer
             if cardSpace != ScrollTargets.cardSpace {
-                Divider().padding(.horizontal, -12)
+                KitRule()
                 HStack {
                     Button {
                         failed = nil
@@ -351,36 +358,45 @@ struct SessionsPage: View {
         SessionActions.openTranscript(s) { err in opening = nil; failed = err }
     }
 
-    /// "2 need you · 3 working · 2 idle · $41 spent", then the scan's age in light grey.
-    private func strip(_ list: [LiveSession]) -> some View {
+    /// "1 needs you, 1 working, 2 idle", each behind its lamp, then what the open sessions have cost
+    /// and the scan's age in light grey. Only the age redraws as time passes.
+    private func sumLine(_ list: [LiveSession]) -> some View {
         let c = store.counts
         let spend = list.compactMap(\.costUSD).reduce(0, +)
-        var parts: [(String, Color)] = []
-        if c.needsYou > 0 { parts.append(("\(c.needsYou) need\(c.needsYou == 1 ? "s" : "") you", Attention.needsYou.color)) }
-        if c.working > 0 { parts.append(("\(c.working) working", Attention.working.color)) }
-        if c.idle > 0 { parts.append(("\(c.idle) idle", .secondary)) }
-        parts.append((String(format: "$%.0f spent", spend), .primary))
-        return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
-                if i > 0 { Text(" · ").foregroundStyle(.tertiary) }
-                Text(p.0).foregroundStyle(p.1)
+        func item(_ a: Aspect, _ n: Int, _ words: String) -> some View {
+            HStack(spacing: 5) {
+                KitLamp(aspect: a)
+                Text("\(n)").fontWeight(.semibold).monospacedDigit()
+                Text(words).foregroundStyle(.secondary)
             }
-            Spacer(minLength: 6)
+            .lineLimit(1).fixedSize()
+        }
+        return HStack(spacing: sc(10)) {
+            if c.needsYou > 0 { item(.caution, c.needsYou, c.needsYou == 1 ? "needs you" : "need you") }
+            if c.working > 0 { item(.clear, c.working, "working") }
+            if c.idle > 0 { item(.idle, c.idle, "idle") }
+            Spacer(minLength: 4)
+            Text(String(format: "$%.0f", spend)).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize()
+                .help("What the open sessions have cost so far: $\(String(format: "%.2f", spend))")
             if let t = store.lastScan {
-                Text(SessionScan.age(since: t, now: now) == "now" ? "\(max(0, Int(now.timeIntervalSince(t))))s ago" : SessionScan.age(since: t, now: now) + " ago")
-                    .foregroundStyle(.quaternary)
-                    .help("When the list was last read")
+                LiveClock(every: 1) { now in
+                    Text(SessionScan.age(since: t, now: now) == "now" ? "\(max(0, Int(now.timeIntervalSince(t))))s ago" : SessionScan.age(since: t, now: now) + " ago")
+                        .foregroundStyle(look.faint.color).lineLimit(1).fixedSize()
+                }
+                .help("When the list was last read")
             }
         }
-        .font(.sb(11, weight: .medium))
-        .help("What the open sessions have cost so far: $\(String(format: "%.2f", spend))")
+        .font(.sb(11.5)).frame(minHeight: sc(24)).padding(.horizontal, 2)
     }
 }
 
-/// The three icon buttons every session carries.
+/// The three icon buttons every session carries, drawn at rest wherever the session is.
 struct SessionIcons: View {
     let session: LiveSession
     @State private var copied: String?
+
+    /// The room the three icons take, for a row that reserves it as its slot.
+    static var width: CGFloat { si(14) * 3 + 6 * 2 + 4 }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -404,74 +420,69 @@ struct SessionIcons: View {
                 .frame(width: si(14))
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(copied == name ? Color(nsColor: menuGreen) : .secondary)
+        .foregroundStyle(copied == name ? Look.signal.aspect.clear.color : .secondary)
         .help(copied == name ? "Copied" : help)
     }
 }
 
-/// The session that has waited longest: its name, how long, and Claude's last words in full.
+/// The session that has waited longest, as a bubble: its name, how long, and Claude's last words.
 struct HeroCard: View {
     let session: LiveSession
-    let now: Date
     let open: () -> Void
+    @Environment(\.look) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Circle().fill(Attention.needsYou.color).frame(width: si(7), height: si(7))
-                Text(session.title).font(.sb(12, weight: .semibold))
-                Text("waiting \(SessionScan.age(since: session.since, now: now))")
-                    .font(.sb(11)).foregroundStyle(Attention.needsYou.color)
+        let shape = RoundedRectangle(cornerRadius: look.radius.card)
+        let caution = look.aspect.caution.color
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: sc(7)) {
+                KitLamp(aspect: .caution)
+                Text(session.title).font(.sb(12, weight: .semibold)).lineLimit(1)
+                LiveClock(every: 15) { now in
+                    Text("waiting \(SessionScan.age(since: session.since, now: now))")
+                        .font(.sb(11.5)).foregroundStyle(look.word(.caution).color).lineLimit(1).fixedSize()
+                }
                 Spacer(minLength: 4)
                 SessionIcons(session: session)
             }
             Text(session.lastReply.isEmpty ? "Claude finished its turn." : session.lastReply)
-                .font(.sb(11.5)).fixedSize(horizontal: false, vertical: true)
+                .font(.sb(12)).foregroundStyle(.secondary).lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
             Button(action: open) { Label("Open transcript", systemImage: "text.bubble") }
                 .sbControlSize(.small)
                 .help("Read the whole session in the hub")
         }
-        .padding(9)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-        .help(SessionRow.detail(session))
+        .padding(.horizontal, sc(10)).padding(.vertical, sc(8))
+        .background(shape.fill(look.boardFill.color).overlay(shape.fill(caution.opacity(0.09))))
+        .overlay(shape.strokeBorder(caution.opacity(0.55)))
+        .help(SessionRow.detail(session) + (session.lastReply.isEmpty ? "" : "\n\n" + session.lastReply))
     }
 }
 
-/// One session on one line: state dot, name, what it is doing, for how long,
-/// context left, and the three icons. A click opens the transcript.
+/// One session as a line of the board: lamp, name, what it is doing in grey, for how long,
+/// context left, and the three icons, always drawn. A click opens the transcript.
 struct SessionRow: View {
     let session: LiveSession
-    let now: Date
     var busy = false
     let open: () -> Void
-    @State private var hover = false
+    @Environment(\.look) private var look
 
     var body: some View {
-        HStack(spacing: 6) {
-            // a Button, not a tap gesture: the card is not the key window, and only buttons take that first click
-            Button(action: open) { HStack(spacing: 6) {
-                Circle().fill(session.attention.color).frame(width: si(6), height: si(6))
-                    // a working session looks alive; waiting is not activity, so needs-you stays still
-                    .overlay { if session.attention == .working { AlivePulse(color: session.attention.color, size: si(6)) } }
-                Text(session.title).font(.sb(11.5, weight: .medium)).lineLimit(1)
-                Text(stateWord).font(.sb(10.5))
-                    .foregroundStyle(session.attention == .needsYou ? session.attention.color : .secondary).lineLimit(1)
-                Spacer(minLength: 4)
+        // a Button inside the row, not a tap gesture: the card is not the key window, and only buttons take that first click
+        KitBoardRow(lamp: session.attention.aspect, name: session.title, small: stateWord, slot: { SessionIcons(session: session) })
+            .stateView(HStack(spacing: sc(6)) {
                 if busy { ProgressView().sbControlSize(.mini) }
-                Text(SessionScan.age(since: session.since, now: now))
-                    .font(.sb(10.5).monospacedDigit()).foregroundStyle(.secondary)
+                LiveClock(every: 15) { now in
+                    Text(SessionScan.age(since: session.since, now: now))
+                        .font(PT.label.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
                 if let c = session.ctxLeft { ctxBar(c) }
-            }
-            .contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            SessionIcons(session: session)
-        }
-        .padding(.vertical, 3).padding(.horizontal, 4)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(hover ? 0.07 : 0)))
-        .padding(.horizontal, -4)
-        .onHover { hover = $0 }
-        .help(Self.detail(session))
+            })
+            .onTap(open)
+            // a working session looks alive; waiting is not activity, so needs-you stays still
+            .pulsing(session.attention == .working)
+            .slotShown().slotWidth(SessionIcons.width)
+            .rowHelp(Self.detail(session))
     }
 
     private var stateWord: String {
@@ -483,10 +494,10 @@ struct SessionRow: View {
     }
 
     private func ctxBar(_ left: Int) -> some View {
-        let tint: Color = left < 25 ? .red : Attention.working.color
+        let tint: Color = left < 25 ? look.aspect.stop.color : look.aspect.clear.color
         return ZStack(alignment: .leading) {
             Capsule().fill(Color.primary.opacity(0.1))
-            Capsule().fill(tint).frame(width: max(2, 26 * CGFloat(min(left, 100)) / 100))
+            Capsule().fill(tint).frame(width: max(2, sc(26) * CGFloat(min(left, 100)) / 100))
         }
         .frame(width: sc(26), height: sc(4))
         .help("\(left)% of its context left")

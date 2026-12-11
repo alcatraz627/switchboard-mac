@@ -208,14 +208,14 @@ func probeQuickCycle() -> String {
     check("scrolling over the content does not", !QuickCycle.turnsPage(at: .card(fromTop: 90), headerBottom: 34))
     check("scrolling anywhere else does not", !QuickCycle.turnsPage(at: .elsewhere, headerBottom: 34))
 
-    // Limits: Claude 5h and 7d, Codex 7d; no per-model or reserve rows.
+    // Limits: the week and the 5h window of Claude and of Codex; no per-model or reserve rows.
     let cl = [UsageWindow(id: "five_hour", label: "5 hours", pct: 10, resetsAt: nil),
               UsageWindow(id: "seven_day", label: "Week", pct: 20, resetsAt: nil),
               UsageWindow(id: "seven_day_opus", label: "Week · opus", pct: 5, resetsAt: nil)]
     let cx = [UsageWindow(id: "codex.primary", label: "5 hours", pct: 1, resetsAt: nil),
               UsageWindow(id: "codex.secondary", label: "Week", pct: 30, resetsAt: nil),
               UsageWindow(id: "gpt-reserve.secondary", label: "Week · gpt-reserve", pct: 2, resetsAt: nil)]
-    let bars = QuickCard.limitBars(claude: cl, codex: cx).map { "\($0.icon) \($0.span) \($0.w.pct)" }
+    let bars = QuickCard.limitSources(claude: cl, codex: cx).map { "\($0.name): " + $0.windows.map { "\($0.label) \($0.pct)" }.joined(separator: ", ") }
     check("Settings knows every hover page", PolicyStore.quickPageIDs == QuickPage.allCases.map(\.rawValue))
     check("the mouse-away delay snaps to its steps, 0 included, and tops out at 15 s",
           PolicyStore.clampedLinger(0) == 0 && PolicyStore.clampedLinger(0.4) == 0.5 && PolicyStore.clampedLinger(40) == 15
@@ -243,7 +243,16 @@ func probeQuickCycle() -> String {
           PolicyStore.mergedOrder(saved: ["notes", "gone", "home"], all: ["home", "limits", "notes"]) == ["notes", "home", "limits"])
     check("the Sessions page joins a saved order at the front",
           PolicyStore.mergedOrder(saved: ["home", "limits"], all: ["sessions", "home", "limits", "notes"]) == ["sessions", "home", "limits", "notes"])
-    check("limits are Claude 5h, Claude 7d, Codex 7d", bars == ["sparkle 5h 10", "sparkle 7d 20", "terminal 7d 30"], bars.joined(separator: ", "))
+    check("limits are each source's week then its 5h window, with no per-model or reserve rows",
+          bars == ["Claude: Week 20, 5 hours 10", "Codex: Week 30, 5 hours 1"], bars.joined(separator: " | "))
+    let badge = StatusBadge(problem: Problem(text: "refresh failed", tab: "runtime", level: .error), index: 0)
+    check("a problem badge names its tab and states its sentence until it carries its own words",
+          badge.boardName == "Runtime" && badge.stateText(at: Date()) == "refresh failed" && badge.aspect == .stop)
+    check("a badge made without a name reads its whole sentence as the name", tick.boardName == "Tea" && StatusBadge(id: "x", icon: "bell", text: "Whole sentence", kind: .info, help: "").boardName == "Whole sentence")
+    check("a countdown badge's state word is the clock", tick.stateText(at: Date(timeIntervalSince1970: 970)) == "0:30")
+    check("a Now board over its lines folds the rest behind one more row, and open shows all",
+          QuickMetrics.boardSplit(count: 4, open: false) == (4, 0) && QuickMetrics.boardSplit(count: 8, open: false) == (4, 4)
+          && QuickMetrics.boardSplit(count: 8, open: true) == (8, 0))
     let many = Array(repeating: "Release work", count: 30)
     let fit = ChipFlow.fitting(many, rows: 2)
     check("thirty chips are cut to what two rows hold", fit > 2 && fit < 12, "\(fit)")
@@ -293,6 +302,8 @@ final class QuickState: ObservableObject {
 
 /// One standard badge for something that needs the owner, coloured by how
 /// much: broken, could use a look, waiting on you, or just running.
+/// On the Now board it is a row: `name` and `state` are its two words, `detail` a grey word after
+/// the name. A badge built without them reads as one sentence in the name.
 struct StatusBadge: Identifiable {
     enum Kind { case error, warn, waiting, info }
     let id: String
@@ -306,6 +317,11 @@ struct StatusBadge: Identifiable {
     var query: String? = nil
     /// A countdown badge: `text` is its lead ("Tea") and the time left to this moment follows it, redrawn each second.
     var until: Date? = nil
+    var name = ""
+    var state = ""
+    var detail = ""
+    /// How many wait on the owner, set on the approvals badge; the Now page's big figure reads it.
+    var count = 0
 
     /// What the badge says at a moment; a countdown badge reads the time left then.
     func text(at now: Date) -> String {
@@ -313,52 +329,39 @@ struct StatusBadge: Identifiable {
         return "\(text) · \(clock(max(0, until.timeIntervalSince(now))))"
     }
 
-    var tint: Color {
+    /// The board row's name: its own word, or the whole sentence for a badge that has none.
+    var boardName: String { name.isEmpty ? text : name }
+
+    /// The board row's state word at a moment; a countdown badge reads the time left.
+    func stateText(at now: Date) -> String {
+        guard let until else { return state }
+        return clock(max(0, until.timeIntervalSince(now)))
+    }
+
+    /// The signal aspect of its lamp: broken stops, a look or a wait is caution, running is clear.
+    var aspect: Aspect {
         switch kind {
-        case .error: return ProblemLevel.error.tint
-        case .warn: return ProblemLevel.warn.tint
-        case .waiting: return Color(nsColor: menuYellow)
-        case .info: return .teal
+        case .error: return .stop
+        case .warn, .waiting: return .caution
+        case .info: return .clear
         }
     }
+
+    /// Only a state that wants attention is coloured; a running one reads in plain text.
+    var stateAspect: Aspect? { kind == .info ? nil : aspect }
 
     init(id: String, icon: String, text: String, kind: Kind, help: String,
-         opens: QuickPage? = nil, tab: String? = nil, query: String? = nil, until: Date? = nil) {
+         opens: QuickPage? = nil, tab: String? = nil, query: String? = nil, until: Date? = nil,
+         name: String = "", state: String = "", detail: String = "", count: Int = 0) {
         self.id = id; self.icon = icon; self.text = text; self.kind = kind; self.help = help
         self.opens = opens; self.tab = tab; self.query = query; self.until = until
+        self.name = name; self.state = state; self.detail = detail; self.count = count
     }
 
+    /// A problem names its tab and says its sentence, until the problem carries a name and state of its own.
     init(problem p: Problem, index: Int) {
         self.init(id: "problem-\(index)", icon: p.level.icon, text: p.text, kind: p.level == .error ? .error : .warn,
-                  help: "Open it in the panel", tab: p.tab, query: p.query)
-    }
-}
-
-/// The badge itself, the one shape every status takes on the card.
-struct StatusBadgeView: View {
-    let badge: StatusBadge
-    let act: () -> Void
-
-    var body: some View {
-        Button(action: act) {
-            // the colour rides on the icon and the fill; the words stay full contrast to read
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: badge.icon).font(.sbIcon(9.5, weight: .semibold)).foregroundStyle(badge.tint)
-                if badge.until != nil {
-                    // ticks each second while the card is open, as the Timers page does
-                    TimelineView(.periodic(from: .now, by: 1)) { t in
-                        Text(badge.text(at: t.date)).font(.sb(10.5, weight: .medium).monospacedDigit()).fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    Text(badge.text).font(.sb(10.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 8).fill(badge.tint.opacity(0.22)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(badge.tint.opacity(0.45), lineWidth: 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain).help(badge.help)
+                  help: p.text, tab: p.tab, query: p.query, name: Names.tab(p.tab), state: p.text)
     }
 }
 
@@ -377,8 +380,29 @@ extension View {
     }
 }
 
-/// The hover card: a header with the page's name and dots for every page,
-/// then the page itself.
+/// Sizes the card keeps whatever page or data it shows.
+enum QuickMetrics {
+    /// One line of a board, the foot's rows and the waiting slots.
+    static var row: CGFloat { sc(26) }
+    /// The card's height in base points: the Now page's height with a full board, found from a
+    /// `--natural` frame at Small. It never changes with the page or the data; a page that is
+    /// longer scrolls inside the card.
+    static let cardHeight: CGFloat = 363
+    /// How many lines the Now board holds before it says how many more there are.
+    static let boardLines = 5
+    /// How many waiting rows the foot reserves when it shows what waits.
+    static let waitingSlots = 3
+
+    /// The board's rows split into those drawn and how many are folded behind "+N more".
+    /// A board over `lines` keeps one line for the "more" row.
+    static func boardSplit(count: Int, lines: Int = boardLines, open: Bool) -> (shown: Int, hidden: Int) {
+        guard count > lines, !open else { return (count, 0) }
+        return (lines - 1, count - (lines - 1))
+    }
+}
+
+/// The hover card: a header with a pill for every page, the page in an area that scrolls inside
+/// a card of one fixed height, and a foot that is the same under every page.
 struct QuickCard: View {
     @ObservedObject var state: QuickState
     @Namespace private var pillSpace
@@ -400,50 +424,72 @@ struct QuickCard: View {
     @State private var hubFailed: String?
     /// Which header control the keyboard is on; at most one, so at most one ring.
     @FocusState private var focus: String?
+    /// The Now board shows every row instead of folding the rest behind "+N more".
+    @State private var boardOpen = false
+    @Environment(\.look) private var look
+
+    /// A headless frame draws the card at its content's own height, to measure what the fixed height should be.
+    static var naturalHeight = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // a desk panel names its page in its own title row, so it carries no second header
-            if !state.onDesk {
-                header
+        VStack(alignment: .leading, spacing: 0) {
+            if state.onDesk {
+                // a desk panel names its page in its own title row and keeps its own size
+                page.id(state.page).transition(Motion.turn(forward: state.forward))
+                    .padding(.horizontal, sc(10)).padding(.top, sc(6)).padding(.bottom, sc(10))
+                    .scrollContentFrame().environment(\.panelSpace, state.space)
+            } else {
+                header.padding(.horizontal, sc(10)).frame(height: sc(38))
                     .background(GeometryReader { g in
                         Color.clear.onAppear { state.headerBottom = g.frame(in: .named(state.space)).maxY + 5 }
                     })
-                Divider().padding(.horizontal, -12)
-            }
-            Group {
-                switch state.page {
-                case .sessions:
-                    // ticks each second so "4s ago" and the waits stay current while it is open
-                    TimelineView(.periodic(from: .now, by: 1)) { t in SessionsPage(store: sessions, now: t.date) }
-                case .home: home
-                case .limits: limits
-                case .approvals: approvals
-                case .bulbs: bulbs
-                case .notes: pinned
-                // ticks each second while the card is open, as Sessions does; the store's own
-                // tick did not redraw an open card (owner: "only on close and reopen")
-                case .timers: TimelineView(.periodic(from: .now, by: 1)) { t in timerPage(now: t.date) }
-                case .controls: controlsPage
-                case .models: modelsPage
-                }
-            }
-            .id(state.page)
-            .transition(Motion.turn(forward: state.forward))
-            // the owner's footer, the same under every page: Hub, what waits, the Claude week
-            if !state.onDesk {
-                Divider().padding(.horizontal, -12)
-                footer
+                KitRule()
+                pageArea
+                foot
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        // the hover card is a fixed width; a pinned page fills the window it is given
-        .frame(width: state.onDesk ? nil : sw(320), alignment: .leading)
+        // the hover card is a fixed width and height; a pinned page fills the window it is given
+        .frame(width: state.onDesk ? nil : sw(320),
+               height: state.onDesk || Self.naturalHeight ? nil : sc(QuickMetrics.cardHeight), alignment: .top)
         .frame(minWidth: state.onDesk ? sw(320) : nil, maxWidth: state.onDesk ? .infinity : nil, alignment: .leading)
         .animation(Motion.fast, value: state.page)
-        .background(GlassBackground())
         .coordinateSpace(name: state.space)
         .environment(\.cardSpace, state.space)
+    }
+
+    /// The page, top-aligned in the room between header and foot; a longer page scrolls there.
+    @ViewBuilder private var pageArea: some View {
+        let content = page.padding(.horizontal, sc(10)).padding(.top, sc(4)).padding(.bottom, sc(8))
+        if Self.naturalHeight {
+            content.id(state.page)
+        } else {
+            // the wheel steps a slider only where the slider shows, so the scrolling area marks its frame
+            ScrollView(.vertical) { content }
+                .scrollContentFrame().environment(\.panelSpace, state.space)
+                .id(state.page).transition(Motion.turn(forward: state.forward))
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    /// Each page wears the line colour of the space its full tab lives in.
+    private var lineSpace: String { Visibility.space(of: state.page.tab ?? "") ?? "claude" }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: sc(6)) {
+            switch state.page {
+            case .sessions: SessionsPage(store: sessions)
+            case .home: home
+            case .limits: limits
+            case .approvals: approvals
+            case .bulbs: bulbs
+            case .notes: pinned
+            case .timers: timerPage
+            case .controls: controlsPage
+            case .models: modelsPage
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .environment(\.lineSpace, lineSpace)
     }
 
     /// One pill per page, the panel's tab grammar in small: an icon each, the
@@ -451,7 +497,6 @@ struct QuickCard: View {
     private var header: some View {
         HStack(spacing: 4) {
             // the current page is named when the row has room; with many pages on, every pill is an icon.
-            // A desk panel shows one page and names it in its own title row, so it needs no pills.
             if !state.onDesk { ViewThatFits(in: .horizontal) { pills(named: true); pills(named: false) } }
             Spacer(minLength: 4)
             if !state.onDesk, let plan = QuickCard.hidePlan(pages: state.pages, current: state.page) {
@@ -496,6 +541,15 @@ struct QuickCard: View {
         return (pages[i + 1 < pages.count ? i + 1 : i - 1], current.rawValue)
     }
 
+    /// How many things on a page wait on the owner, for the count on its pill.
+    private func needCount(_ p: QuickPage) -> Int {
+        switch p {
+        case .approvals: return policy.needsWaiting
+        case .sessions: return sessions.counts.needsYou
+        default: return 0
+        }
+    }
+
     private func pills(named: Bool) -> some View {
         HStack(spacing: 4) {
             ForEach(Array(state.pages.enumerated()), id: \.element) { i, p in
@@ -513,6 +567,10 @@ struct QuickCard: View {
                     }
                     .foregroundStyle(on ? .primary : .secondary)
                     .contentShape(Capsule())
+                    .overlay(alignment: .topTrailing) {
+                        let n = needCount(p)
+                        if n > 0 { TabBadge(count: n).offset(x: 5, y: -5) }
+                    }
                 }
                 .buttonStyle(.plain).headerRing("pill-" + p.rawValue, $focus, state, radius: 11).help("\(p.title) (\(i + 1))")
             }
@@ -521,67 +579,193 @@ struct QuickCard: View {
     }
 
     // ── Now ─────────────────────────────────────────────────────────────────
-    /// Two tiers: shortcuts to the tabs used most, then one badge per thing
-    /// that needs the owner. Limits live on their own page.
+    /// The signal head and the count of what waits, then the board: one line per thing that needs
+    /// the owner, then shortcuts to the tabs used most. The week sits in the foot.
     private var home: some View {
         let tabs = quickLaunchTabs.filter { !policy.hiddenTabs.contains($0.id) }.prefix(6)
-        return VStack(alignment: .leading, spacing: 9) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-                ForEach(Array(tabs), id: \.id) { t in
-                    Button { openTab(t.id) } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: Icons.tab[t.id] ?? "square").font(.sbIcon(10.5))
-                            Text(t.title).font(.sb(11.5)).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-                        .contentShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain).help("Open \(t.title) in the panel")
-                }
+        // the approvals badge is the big figure above, so the board holds the rest
+        let all = state.badges.filter { $0.id != "approvals" }
+        let split = QuickMetrics.boardSplit(count: all.count, open: boardOpen)
+        return VStack(alignment: .leading, spacing: sc(6)) {
+            if policy.hoverItems.contains(.approvals) { focal }
+            KitSection(title: "Board") {
+                if !all.isEmpty { Text("\(all.count)").font(PT.caption).foregroundStyle(look.faint.color) }
             }
-            if state.badges.isEmpty {
-                Text("Nothing needs you").font(.sb(11.5)).foregroundStyle(.secondary)
+            if all.isEmpty {
+                empty("Nothing needs you")
             } else {
-                FlowLayout(spacing: 5) {
-                    ForEach(state.badges) { b in
-                        StatusBadgeView(badge: b) {
-                            if let p = b.opens { state.page = p }
-                            else if let t = b.tab { if let q = b.query { openSearch(t, q) } else { openTab(t) } }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(all.prefix(split.shown).enumerated()), id: \.element.id) { i, b in
+                            if i > 0 { KitRule() }
+                            boardRow(b)
                         }
-                        // a middle click always goes to the full tab, even for a badge that opens a hover page
-                        .onMiddleClick("badge-" + b.id, space: state.space) {
-                            if let t = b.tab ?? b.opens?.tab { if let q = b.query { openSearch(t, q) } else { openTab(t) } }
+                        if all.count > QuickMetrics.boardLines {
+                            KitRule()
+                            KitBoardRow(lamp: .idle, name: boardOpen ? "Show fewer" : "+\(split.hidden) more",
+                                        slot: { chevron(boardOpen ? "chevron.up" : "chevron.down") })
+                                .mark(Image(systemName: "ellipsis").font(.sbIcon(10)).foregroundStyle(.secondary))
+                                .onTap { withAnimation(Motion.fast) { boardOpen.toggle() } }
+                                .slotShown().rowHelp(boardOpen ? "Fold the board back" : "Show every row of the board")
                         }
                     }
                 }
             }
+            links(Array(tabs))
         }
     }
 
-    // ── Limits ──────────────────────────────────────────────────────────────
-    private var limits: some View {
-        let bars = QuickCard.limitBars(claude: usage.claude, codex: usage.codex).map { icon, span, w in
-            HoverLine.bar(label: span, pct: w.pct,
-                          color: w.pct >= usage.dangerPct ? .red : w.pct >= usage.warnPct ? .orange : .green,
-                          resets: w.resetsAt.map { $0 > Date() ? "in " + countdownText(to: $0, now: Date()) : "" } ?? "",
-                          icon: icon)
+    /// What waits on the owner, large: a signal head, the count on flap tiles, and the way to Approvals.
+    private var focal: some View {
+        let n = state.badges.first { $0.id == "approvals" }?.count ?? 0
+        let shape = RoundedRectangle(cornerRadius: look.radius.card)
+        return HStack(spacing: sc(12)) {
+            KitSignalHead(aspect: n > 0 ? .caution : .clear)
+            KitFlap(value: n)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("WAITING").font(PT.figure(15)).tracking(1.2)
+                Button { state.page = .approvals } label: {
+                    HStack(spacing: 3) {
+                        Text("Approvals").font(.sb(12))
+                        Image(systemName: "chevron.right").font(.sbIcon(8, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Open Approvals")
+            }
+            Spacer(minLength: 0)
         }
-        return Group {
-            if bars.isEmpty { empty("No limits read yet") } else { HoverLinesView(lines: bars, labelWidth: 40) }
+        .padding(.horizontal, sc(11)).padding(.vertical, sc(8))
+        .background(shape.fill(look.boardFill.color))
+        .overlay(shape.strokeBorder(look.cardLine.color))
+    }
+
+    private func boardRow(_ b: StatusBadge) -> some View {
+        var row = KitBoardRow(lamp: b.aspect, name: b.boardName, small: b.detail.isEmpty ? nil : b.detail,
+                              state: b.until == nil && !b.state.isEmpty ? b.state : nil, tint: b.stateAspect,
+                              slot: { chevron("chevron.right") })
+            .onTap {
+                if let p = b.opens { state.page = p }
+                else if let t = b.tab { if let q = b.query { openSearch(t, q) } else { openTab(t) } }
+            }
+            .rowHelp(b.help).slotShown().slotWidth(sc(18))
+        if b.until != nil {
+            row = row.stateView(LiveClock(every: 1) { now in
+                Text(b.stateText(at: now)).font(PT.label.monospacedDigit()).lineLimit(1).fixedSize()
+            })
+        }
+        // a middle click always goes to the full tab, even for a badge that opens a hover page
+        return row.onMiddleClick("badge-" + b.id, space: state.space) {
+            if let t = b.tab ?? b.opens?.tab { if let q = b.query { openSearch(t, q) } else { openTab(t) } }
+        }
+    }
+
+    private func chevron(_ name: String) -> some View {
+        Image(systemName: name).font(.sbIcon(9, weight: .semibold)).foregroundStyle(.tertiary)
+    }
+
+    /// The tabs used most as underlined words, each underline in the line colour of the space it lives in.
+    private func links(_ tabs: [(id: String, title: String)]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(tabs.enumerated()), id: \.offset) { i, t in
+                if i > 0 { Spacer(minLength: 0) }
+                Button { openTab(t.id) } label: {
+                    Text(t.title).font(.sb(11.5)).lineLimit(1).foregroundStyle(.secondary)
+                        .padding(.horizontal, sc(4)).padding(.top, 3).padding(.bottom, 5)
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(look.line(Visibility.space(of: t.id) ?? "").color.opacity(0.85)).frame(height: 2)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Open \(t.title) in the panel")
+            }
+        }
+        .padding(.top, sc(2))
+    }
+
+    // ── Limits ──────────────────────────────────────────────────────────────
+    /// One block per source, each window it reports with its bar and the posts that act on it,
+    /// then the two switches that decide which windows are watched.
+    private var limits: some View {
+        let sources = QuickCard.limitSources(claude: usage.claude, codex: usage.codex)
+        let tab = UsageTabView(usage: usage, policy: policy)
+        return VStack(alignment: .leading, spacing: sc(6)) {
+            if sources.isEmpty { empty("No limits read yet") }
+            ForEach(sources, id: \.name) { src in
+                KitSection(title: src.name) {
+                    if let d = src.asOf(usage) {
+                        Text(relative(d, now: Date())).font(PT.caption).foregroundStyle(look.faint.color)
+                            .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(src.windows.enumerated()), id: \.element.id) { i, w in
+                            if i > 0 { KitRule() }
+                            limitWindow(w, in: tab, codex: src.name == "Codex")
+                        }
+                    }
+                }
+            }
+            watching
         }
         .onAppear { usage.loadClaude() }   // fresh numbers even when the Limits hover item is off
     }
 
-    /// The three limits the owner acts on: Claude 5h and 7d, Codex 7d. The
-    /// icon says whose; per-model and reserve windows stay in the Usage tab.
-    static func limitBars(claude: [UsageWindow], codex: [UsageWindow]) -> [(icon: String, span: String, w: UsageWindow)] {
-        let claudeIcon = Icons.section["Claude"] ?? "sparkle", codexIcon = Icons.section["Codex"] ?? "terminal"
-        let c = claude.compactMap { w -> (String, String, UsageWindow)? in
-            w.id == "five_hour" ? (claudeIcon, "5h", w) : w.id == "seven_day" ? (claudeIcon, "7d", w) : nil
+    private func limitWindow(_ w: UsageWindow, in tab: UsageTabView, codex: Bool) -> some View {
+        let t = tab.thresholds(for: w)
+        let aspect: Aspect = w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
+        let week = w.id.contains("seven") || w.label == "Week"
+        return VStack(alignment: .leading, spacing: 0) {
+            UsageWindowBlock(window: w, now: policy.now, aspect: aspect, posts: t.posts, size: week ? .regular : .small,
+                             resets: codex && week ? usage.codexResets : [])
+            if !t.posts.isEmpty {
+                HStack(spacing: sc(12)) {
+                    ForEach(t.posts) { post in
+                        HStack(spacing: 5) {
+                            KitLamp(aspect: post.aspect, hold: post.hold)
+                            Text("\(post.name) \(post.pct)").lineLimit(1)
+                        }
+                    }
+                }
+                .font(.sb(11.5)).foregroundStyle(.secondary)
+                .padding(.horizontal, sc(12)).padding(.bottom, sc(7))
+            }
         }
-        let x = codex.first { $0.id.hasPrefix("codex.") && $0.label == "Week" }
-        return c + (x.map { [(codexIcon, "7d", $0)] } ?? [])
+    }
+
+    /// The two switches that say which Claude windows the limits act on, read here and changed in Usage.
+    @ViewBuilder private var watching: some View {
+        let rows: [(String, Bool)] = ["ops.usage_watch_7d", "ops.usage_watch_5h"].compactMap { key in
+            guard let item = policy.items.first(where: { $0.key == key }) else { return nil }
+            var on = item.value != .text("off") && item.value != .text("block")
+            if case .toggle(let onValue, _) = item.kind { on = item.value == .text(onValue) }
+            return (Names.usageRows[key] ?? item.label, on)
+        }
+        if !rows.isEmpty {
+            KitSection(title: "Watching")
+            KitCard(board: true) {
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                        if i > 0 { KitRule() }
+                        KitBoardRow(lamp: r.1 ? .clear : .idle, name: r.0, state: r.1 ? "On" : "Off", slot: { chevron("chevron.right") })
+                            .onTap { openTab("usage") }.slotShown().slotWidth(sc(18)).rowHelp("Change it in Usage")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The windows the owner acts on, by source: the week and the 5h window of Claude and of Codex.
+    /// Per-model and reserve windows stay in the Usage tab.
+    static func limitSources(claude: [UsageWindow], codex: [UsageWindow]) -> [LimitSource] {
+        func pick(_ ws: [UsageWindow], _ keep: (UsageWindow) -> Bool) -> [UsageWindow] {
+            let kept = ws.filter(keep)
+            return kept.filter { $0.label == "Week" || $0.id == "seven_day" } + kept.filter { !($0.label == "Week" || $0.id == "seven_day") }
+        }
+        let c = pick(claude) { $0.id == "five_hour" || $0.id == "seven_day" }
+        let x = pick(codex) { $0.id.hasPrefix("codex.") && ($0.label == "Week" || $0.label == "5 hours") }
+        return [LimitSource(name: "Claude", windows: c), LimitSource(name: "Codex", windows: x)].filter { !$0.windows.isEmpty }
     }
 
     // ── Approvals ───────────────────────────────────────────────────────────
@@ -596,77 +780,131 @@ struct QuickCard: View {
             let take = Array(rows.prefix(left)); left -= take.count
             return take.isEmpty ? nil : (title, take)
         }
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: sc(6)) {
             if groups.isEmpty { empty("Nothing waits on you") }
             ForEach(shown, id: \.0) { title, rows in
-                Text(title).font(.sb(10, weight: .semibold)).foregroundStyle(.tertiary)
-                ForEach(rows) { r in
-                    QuickNeedRow(row: r, waiting: title == "Pushes" || title == "Policy asks" || title == "Claude asks")
-                        .onMiddleClick("qneed-" + (r.key ?? r.label), space: state.space) {
-                            openReveal("approvals", r.key ?? r.label)
+                KitSection(title: title) { Text("\(rows.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                            if i > 0 { KitRule() }
+                            QuickNeedRow(row: r, waiting: title == "Pushes" || title == "Policy asks" || title == "Claude asks")
+                                .onMiddleClick("qneed-" + (r.key ?? r.label), space: state.space) {
+                                    openReveal("approvals", r.key ?? r.label)
+                                }
                         }
+                    }
                 }
             }
             if total > 5 { more(total - 5, tab: "approvals") }
         }
     }
 
-    // ── The footer, under every page ────────────────────────────────────────
-    /// Hub, then each push, ask or Claude prompt waiting on the owner as a line with
-    /// its own answer buttons, then the Claude week bar, always. Nothing waiting
-    /// shows no line at all, rather than a sentence saying so.
-    private var footer: some View {
+    // ── The foot, under every page ──────────────────────────────────────────
+    /// Hub, then each push, ask or Claude prompt waiting on the owner when that is switched on, then
+    /// the Claude week. Its height depends on the settings and on nothing that changes while the card is
+    /// open: the waiting rows always take three lines, and the week goes only on the Limits page, which draws it.
+    private var foot: some View {
         // only what a live session waits on; leftovers from ended sessions stay on the Approvals page
         let live: Set<String> = ["Pushes", "Policy asks", "Claude asks"]
-        let rows = state.page == .approvals || !policy.approvalsUnderEveryPage ? []
-            : policy.needGroups.filter { live.contains($0.title) }.flatMap { g in g.rows.filter { !$0.buttons.isEmpty } }
-        // the Limits page already draws the week
-        let week = state.page == .limits ? nil : usage.claude.first { $0.id == "seven_day" }
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 12) {
-                Button { hubFailed = nil; SessionActions.openHub { hubFailed = $0 } } label: {
-                    Label("Hub", systemImage: "rectangle.grid.2x2")
-                }
-                .buttonStyle(.borderless).font(.sb(11.5))
-                .help("Open the session hub's board. Middle-click to open it in the browser.")
-                .onMiddleClick("fhub", space: state.space) { hubFailed = nil; SessionActions.openHub(inBrowser: true) { hubFailed = $0 } }
-                if !rows.isEmpty {
-                    Button { state.page = .approvals } label: {
-                        Label("\(rows.count) waiting on you", systemImage: "hand.raised.fill")
-                    }
-                    .buttonStyle(.borderless).font(.sb(11.5, weight: .medium)).foregroundStyle(Color(nsColor: menuYellow))
-                    .help("Open the Approvals page")
-                }
-                Spacer()
+        let rows = policy.needGroups.filter { live.contains($0.title) }.flatMap { g in g.rows.filter { !$0.buttons.isEmpty } }
+        return VStack(alignment: .leading, spacing: 0) {
+            KitRule()
+            hubRow
+            if policy.approvalsUnderEveryPage {
+                ForEach(0..<QuickMetrics.waitingSlots, id: \.self) { i in waitingSlot(i, of: rows) }
             }
-            if let f = hubFailed { Text(f).font(.sb(10.5)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-            ForEach(Array(rows.prefix(3))) { r in
-                QuickNeedRow(row: r)
-                    .onMiddleClick("fneed-" + (r.key ?? r.label), space: state.space) { openReveal("approvals", r.key ?? r.label) }
-            }
-            if rows.count > 3 { more(rows.count - 3, tab: "approvals") }
-            if let w = week {
-                HoverLinesView(lines: [.bar(label: "7d", pct: w.pct,
-                                            color: w.pct >= usage.dangerPct ? .red : w.pct >= usage.warnPct ? .orange : .green,
-                                            resets: w.resetsAt.map { $0 > Date() ? "in " + countdownText(to: $0, now: Date()) : "" } ?? "",
-                                            icon: Icons.section["Claude"] ?? "sparkle")], labelWidth: 40)
-                    .help("Claude's weekly limit")
-            }
+            if state.page != .limits { weekRow }
         }
         .onAppear { usage.loadClaude() }
     }
 
-    // ── Bulbs ───────────────────────────────────────────────────────────────
-    /// Bulbs that are on, or were on in the last two hours, as rows; the rest as chips.
-    /// A middle click on either opens the bulb in the Home tab and flashes it there.
+    private var hubRow: some View {
+        HStack(spacing: sc(10)) {
+            Button { hubFailed = nil; SessionActions.openHub { hubFailed = $0 } } label: {
+                Label("Hub", systemImage: "rectangle.grid.2x2")
+            }
+            .buttonStyle(.borderless).font(.sb(11.5))
+            .help("Open the session hub's board. Middle-click to open it in the browser.")
+            .onMiddleClick("fhub", space: state.space) { hubFailed = nil; SessionActions.openHub(inBrowser: true) { hubFailed = $0 } }
+            Spacer(minLength: sc(4))
+            if let f = hubFailed {
+                Text(f).font(.sb(10.5)).foregroundStyle(look.word(.stop).color).lineLimit(1).help(f)
+            } else {
+                keyHint("⌥Space", "Panel")
+                keyHint("1–9", "Page")
+            }
+        }
+        .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
+    }
+
+    private func keyHint(_ key: String, _ word: String) -> some View {
+        HStack(spacing: 4) {
+            KeyPill(text: key)
+            Text(word).font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .fixedSize()
+    }
+
+    /// One of the foot's three waiting lines: a row, "+N more" in the last when more wait, or blank.
+    @ViewBuilder private func waitingSlot(_ i: Int, of rows: [SystemRow]) -> some View {
+        let last = QuickMetrics.waitingSlots - 1
+        Group {
+            if rows.count > QuickMetrics.waitingSlots && i == last {
+                KitBoardRow(lamp: .caution, name: "+\(rows.count - last) more", slot: { chevron("chevron.right") })
+                    .onTap { state.page = .approvals }.slotShown().slotWidth(sc(18)).rowHelp("Open the Approvals page")
+            } else if i < rows.count {
+                QuickNeedRow(row: rows[i], compact: true)
+                    .onMiddleClick("fneed-" + (rows[i].key ?? rows[i].label), space: state.space) { openReveal("approvals", rows[i].key ?? rows[i].label) }
+            } else if i == 0 {
+                Text("None waiting").font(.sb(11.5)).foregroundStyle(look.faint.color)
+                    .padding(.horizontal, sc(12)).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: QuickMetrics.row)
+    }
+
+    /// The Claude week as a thin bar, its figure and when it resets.
+    private var weekRow: some View {
+        let w = usage.claude.first { $0.id == "seven_day" }
+        return HStack(spacing: sc(8)) {
+            Text("Week").font(.sb(11.5)).foregroundStyle(.secondary).frame(width: sw(34), alignment: .leading)
+            if let w {
+                let aspect: Aspect = w.pct >= usage.dangerPct ? .stop : w.pct >= usage.warnPct ? .caution : .clear
+                KitWeekBar(pct: w.pct, aspect: aspect, size: .strip).frame(maxWidth: .infinity)
+                Text("\(w.pct)%").font(.sb(11.5, weight: .semibold).monospacedDigit()).frame(width: sw(34), alignment: .trailing)
+                Text(w.resetsAt.map { $0 > Date() ? countdownText(to: $0, now: Date()) : "" } ?? "")
+                    .font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1).frame(width: sw(54), alignment: .trailing)
+            } else {
+                Text("Not read").font(.sb(11.5)).foregroundStyle(look.faint.color)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
+        .help("Claude's weekly limit")
+    }
+
+    // ── Lights ──────────────────────────────────────────────────────────────
+    /// Lights that are on, or were on in the last two hours, as rows; the rest as chips.
+    /// A middle click on either opens the light in the Lights tab and flashes it there.
     private var bulbs: some View {
         let rows = lights.bulbs.filter { LightsStore.keepsRow($0, lastOn: lights.lastOn[$0.mac]) }
         let chips = lights.bulbs.filter { !LightsStore.keepsRow($0, lastOn: lights.lastOn[$0.mac]) }
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: sc(6)) {
             if lights.bulbs.isEmpty { empty(lights.discovering ? "Looking for bulbs" : "No bulbs found") }
-            ForEach(rows) { b in
-                QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
-                    .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }
+            if !rows.isEmpty {
+                KitSection(title: Names.page("bulbs")) { Text("\(rows.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, b in
+                            if i > 0 { KitRule() }
+                            QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
+                                .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }
+                        }
+                    }
+                }
             }
             if !chips.isEmpty {
                 ChipFlow(items: chips.map { b in
@@ -677,13 +915,13 @@ struct QuickCard: View {
             }
         }
         .onAppear {
-            // bulbs are scanned when their tab opens; a page reached first, or a
+            // lights are scanned when their tab opens; a page reached first, or a
             // list older than five minutes, scans now
             if !lights.discovering, (lights.lastScan?.timeIntervalSinceNow ?? -.infinity) < -300 { lights.discover() }
         }
     }
 
-    // ── Pinned notes ────────────────────────────────────────────────────────
+    // ── Notes ───────────────────────────────────────────────────────────────
     private var pinned: some View {
         // pinned notes and ones edited in the last two hours are rows; the rest are chips
         let live = notes.live
@@ -691,35 +929,11 @@ struct QuickCard: View {
         let row = Dictionary(live.map { ($0.id, Note.keepsRow(pinned: $0.pinned, modified: $0.modified)) }, uniquingKeysWith: { a, _ in a })
         let pins = live.filter { row[$0.id] == true }
         let rest = live.filter { row[$0.id] != true }
-        return VStack(alignment: .leading, spacing: 7) {
+        let pinnedRows = pins.filter(\.pinned), recent = pins.filter { !$0.pinned }
+        return VStack(alignment: .leading, spacing: sc(6)) {
             if pins.isEmpty { empty("No pinned notes. Pin one below or in the Notes tab.") }
-            ForEach(pins) { n in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: n.pinned ? "pin.fill" : "clock.arrow.circlepath").font(.sbIcon(9.5)).foregroundStyle(.secondary)
-                        .help(n.pinned ? "Pinned" : "Edited in the last two hours")
-                    // the note's colour, as the Notes tab shows it
-                    if let c = n.color { Circle().fill(timerColor(c)).frame(width: si(7), height: si(7)) }
-                    // one line however long the title; the tooltip carries all of it
-                    Text(n.heading).font(.sb(11.5)).nameFit(n.heading)
-                    Spacer(minLength: 6)
-                    Button { openReveal("notes", NotesNav.revealKey(n.id)) } label: { Image(systemName: "square.and.pencil").font(.sbIcon(10.5)) }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Open the note to read or edit")
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(n.content, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc").font(.sbIcon(10.5)) }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Copy the note")
-                    Button { var m = n; m.pinned.toggle(); notes.update(m) } label: {
-                        Image(systemName: n.pinned ? "pin.slash" : "pin").font(.sbIcon(10.5))
-                    }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary).help(n.pinned ? "Unpin" : "Pin")
-                }
-                // a click anywhere on the row opens the note, as its Open button does; the buttons keep their own clicks
-                .contentShape(Rectangle())
-                .onTapGesture { openReveal("notes", NotesNav.revealKey(n.id)) }
-                .help("Open the note")
-                .onMiddleClick("qnote-" + n.id, space: state.space) { openReveal("notes", NotesNav.revealKey(n.id)) }
-            }
+            if !pinnedRows.isEmpty { noteList("Pinned", pinnedRows) }
+            if !recent.isEmpty { noteList("Recent", recent) }
             createButton("New note", tab: "notes")
             if !rest.isEmpty {
                 ChipFlow(items: rest.map { n in
@@ -734,38 +948,87 @@ struct QuickCard: View {
         }
     }
 
-    // ── Timers ──────────────────────────────────────────────────────────────
-    private func timerPage(now: Date) -> some View {
-        let running = timers.timers.filter(\.running)
-        let ringing = timers.timers.filter { timers.ringing.contains($0.id) }
-        return VStack(alignment: .leading, spacing: 7) {
-            ForEach(ringing) { t in
-                HStack(spacing: 7) {
-                    Image(systemName: "bell.and.waves.left.and.right.fill").font(.sbIcon(10.5)).foregroundStyle(timerColor(t.color))
-                    Text(t.label).font(.sb(11.5, weight: .semibold)).nameFit(t.label)
-                    Spacer(minLength: 6)
-                    Button { timers.stopRinging(t.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
-                        .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).help("Stop the ring")
-                    Button { timers.extend(t, by: 60) } label: { Label("1 min", systemImage: "plus") }
-                        .sbControlSize(.small).help("Stop the ring and run it a minute more")
+    private func noteList(_ title: String, _ list: [Note]) -> some View {
+        VStack(alignment: .leading, spacing: sc(6)) {
+            KitSection(title: title) { Text("\(list.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+            KitCard(board: true) {
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, n in
+                        if i > 0 { KitRule() }
+                        noteRow(n)
+                    }
                 }
             }
-            if running.isEmpty && ringing.isEmpty { empty("No timers running") }
-            ForEach(running) { t in
-                HStack(spacing: 7) {
-                    Circle().fill(timerColor(t.color)).frame(width: si(8), height: si(8))
-                    Text(t.label).font(.sb(11.5)).nameFit(t.label)
-                    Spacer(minLength: 6)
-                    Text(clock(t.fireAt.timeIntervalSince(now))).font(.sb(12, weight: .semibold).monospacedDigit())
-                    Button { timers.extend(t, by: 60) } label: { Image(systemName: "plus.circle").font(.sbIcon(11)) }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Add a minute")
-                    Button { timers.remove(t) } label: { Image(systemName: "xmark.circle").font(.sbIcon(11)) }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Stop it")
+        }
+    }
+
+    /// A note as a board line: its colour as a flat dot (never a lamp), its title, and open, copy and pin always drawn.
+    private func noteRow(_ n: Note) -> some View {
+        KitBoardRow(lamp: .idle, name: n.heading, slot: {
+            HStack(spacing: sc(7)) {
+                Button { openReveal("notes", NotesNav.revealKey(n.id)) } label: { Image(systemName: "square.and.pencil").font(.sbIcon(10.5)) }
+                    .buttonStyle(.borderless).help("Open the note to read or edit")
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(n.content, forType: .string)
+                } label: { Image(systemName: "doc.on.doc").font(.sbIcon(10.5)) }
+                    .buttonStyle(.borderless).help("Copy the note")
+                Button { var m = n; m.pinned.toggle(); notes.update(m) } label: {
+                    Image(systemName: n.pinned ? "pin.slash" : "pin").font(.sbIcon(10.5))
                 }
-                .help("Scroll to add or take away a minute. Middle-click to open it in Timers.")
-                // the wheel over a timer moves it a minute a notch; a middle click opens it in the tab
-                .scrollSteps("q-timer-" + t.id, card: state.space, stepper: .slider()) { st in timers.nudge(t, minutes: -st) }
-                .onMiddleClick("qtimer-" + t.id, space: state.space) { openReveal("timers", "timer-" + t.id) }
+                .buttonStyle(.borderless).help(n.pinned ? "Unpin" : "Pin")
+            }
+            .foregroundStyle(.secondary)
+        })
+        .mark(noteMark(n))
+        .onTap { openReveal("notes", NotesNav.revealKey(n.id)) }
+        .rowHelp("Open the note").slotShown().slotWidth(sc(62))
+        .onMiddleClick("qnote-" + n.id, space: state.space) { openReveal("notes", NotesNav.revealKey(n.id)) }
+    }
+
+    @ViewBuilder private func noteMark(_ n: Note) -> some View {
+        if let c = n.color {
+            Circle().fill(timerColor(c)).frame(width: si(8), height: si(8)).help(n.pinned ? "Pinned" : "Edited in the last two hours")
+        } else {
+            Image(systemName: n.pinned ? "pin.fill" : "clock.arrow.circlepath").font(.sbIcon(9.5)).foregroundStyle(.secondary)
+                .help(n.pinned ? "Pinned" : "Edited in the last two hours")
+        }
+    }
+
+    // ── Timers ──────────────────────────────────────────────────────────────
+    private var timerPage: some View {
+        let running = timers.timers.filter(\.running)
+        let ringing = timers.timers.filter { timers.ringing.contains($0.id) }
+        return VStack(alignment: .leading, spacing: sc(6)) {
+            if running.isEmpty && ringing.isEmpty { empty("No timers running") }
+            if !ringing.isEmpty {
+                KitSection(title: "Ringing") { Text("\(ringing.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(ringing.enumerated()), id: \.element.id) { i, t in
+                            if i > 0 { KitRule() }
+                            KitBoardRow(lamp: .caution, name: t.label).slotWidth(0)
+                                .mark(Image(systemName: "bell.and.waves.left.and.right.fill").font(.sbIcon(10.5)).foregroundStyle(timerColor(t.color)))
+                                .stateView(HStack(spacing: sc(5)) {
+                                    Button { timers.stopRinging(t.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
+                                        .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).help("Stop the ring")
+                                    Button { timers.extend(t, by: 60) } label: { Label("1 min", systemImage: "plus") }
+                                        .sbControlSize(.small).help("Stop the ring and run it a minute more")
+                                }, tappable: false)
+                        }
+                    }
+                }
+            }
+            if !running.isEmpty {
+                KitSection(title: "Running") { Text("\(running.count)").font(PT.caption).foregroundStyle(look.faint.color) }
+                KitCard(board: true) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(running.enumerated()), id: \.element.id) { i, t in
+                            if i > 0 { KitRule() }
+                            runningRow(t)
+                        }
+                    }
+                }
             }
             createButton("New timer", tab: "timers")
             if !timers.recent.isEmpty {
@@ -779,55 +1042,81 @@ struct QuickCard: View {
         }
     }
 
+    /// A running timer: its colour as a flat dot, its name, the time left ticking, and a minute more or stop.
+    private func runningRow(_ t: SBTimer) -> some View {
+        KitBoardRow(lamp: .clear, name: t.label, slot: {
+            HStack(spacing: sc(6)) {
+                Button { timers.extend(t, by: 60) } label: { Image(systemName: "plus.circle").font(.sbIcon(11)) }
+                    .buttonStyle(.borderless).help("Add a minute")
+                Button { timers.remove(t) } label: { Image(systemName: "xmark.circle").font(.sbIcon(11)) }
+                    .buttonStyle(.borderless).help("Stop it")
+            }
+            .foregroundStyle(.secondary)
+        })
+        .mark(Circle().fill(timerColor(t.color)).frame(width: si(8), height: si(8)))
+        .stateView(LiveClock(every: 1) { now in
+            Text(clock(t.fireAt.timeIntervalSince(now))).font(.sb(12, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize()
+        }, tappable: false)
+        .slotShown().slotWidth(sc(44))
+        .rowHelp("Scroll to add or take away a minute. Middle-click to open it in Timers.")
+        // the wheel over a timer moves it a minute a notch; a middle click opens it in the tab
+        .scrollSteps("q-timer-" + t.id, inContent: true, card: state.space, stepper: .slider()) { st in timers.nudge(t, minutes: -st) }
+        .onMiddleClick("qtimer-" + t.id, space: state.space) { openReveal("timers", "timer-" + t.id) }
+    }
+
     /// The create action on a page: opens the full tab, whose create field takes the keyboard on open.
     private func createButton(_ title: String, tab: String) -> some View {
         Button { openTab(tab) } label: { Label(title, systemImage: "plus") }
-            .buttonStyle(.borderedProminent).tint(Color(nsColor: .controlAccentColor)).sbControlSize(.small)
+            .buttonStyle(.borderedProminent).tint(look.line(Visibility.space(of: tab) ?? "").color).sbControlSize(.small)
             .help("\(title): opens the panel with the input ready")
     }
 
     // ── Controls ────────────────────────────────────────────────────────────
     /// Volume and brightness as sliders, Wi-Fi and Bluetooth as switches; the full set is the Controls tab.
     private var controlsPage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let v = controls.volume {
-                level(icon: controls.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill", value: v,
-                      text: controls.muted == true ? "muted" : "\(Int((v * 100).rounded()))%") { controls.setVolume($0) }
-            }
-            if let b = controls.brightness {
-                level(icon: "sun.max.fill", value: b, text: "\(Int((b * 100).rounded()))%") { controls.setBrightness($0) }
-            }
-            HStack(spacing: 8) {
-                if let on = controls.wifiOn {
-                    switchItem(on ? "wifi" : "wifi.slash", "Wi-Fi", on, busy: controls.busy.contains("wifi")) { new in
-                        if !new && !confirmOff("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
-                        controls.setWiFi(new)
+        let nothing = controls.volume == nil && controls.brightness == nil && controls.wifiOn == nil && controls.btOn == nil
+        return VStack(alignment: .leading, spacing: sc(6)) {
+            if !nothing {
+                KitCard {
+                    VStack(spacing: 0) {
+                        if let v = controls.volume {
+                            levelRow(icon: controls.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill", name: "Volume", value: v,
+                                     text: controls.muted == true ? "muted" : "\(Int((v * 100).rounded()))%", dim: controls.muted == true) { controls.setVolume($0) }
+                        }
+                        if let b = controls.brightness {
+                            if controls.volume != nil { KitRule() }
+                            levelRow(icon: "sun.max.fill", name: "Display", value: b, text: "\(Int((b * 100).rounded()))%") { controls.setBrightness($0) }
+                        }
+                        if let on = controls.wifiOn {
+                            if controls.volume != nil || controls.brightness != nil { KitRule() }
+                            switchItem(on ? "wifi" : "wifi.slash", "Wi-Fi", on, busy: controls.busy.contains("wifi")) { new in
+                                if !new && !confirmOff("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
+                                controls.setWiFi(new)
+                            }
+                        }
+                        if let on = controls.btOn {
+                            if controls.volume != nil || controls.brightness != nil || controls.wifiOn != nil { KitRule() }
+                            switchItem("dot.radiowaves.left.and.right", "Bluetooth", on, busy: controls.busy.contains("bluetooth")) { new in
+                                if !new && !confirmOff("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
+                                controls.setBluetooth(new)
+                            }
+                        }
                     }
                 }
-                Spacer(minLength: 6)
-                if let on = controls.btOn {
-                    switchItem("dot.radiowaves.left.and.right", "Bluetooth", on, busy: controls.busy.contains("bluetooth")) { new in
-                        if !new && !confirmOff("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
-                        controls.setBluetooth(new)
-                    }
-                }
-            }
-            if controls.volume == nil && controls.brightness == nil && controls.wifiOn == nil && controls.btOn == nil {
-                if controls.loaded { empty("This Mac reports no volume, brightness, Wi-Fi or Bluetooth control to switch.") }
-                else { ReadingStatus(state: .loading) }
+            } else if controls.loaded {
+                empty("This Mac reports no volume, brightness, Wi-Fi or Bluetooth control to switch.")
+            } else {
+                ReadingStatus(state: .loading)
             }
         }
         .onAppear { controls.load(devices: false) }
     }
 
     private func switchItem(_ icon: String, _ title: String, _ on: Bool, busy: Bool = false, set: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(.secondary)
-            Text(title).font(.sb(11.5))
-            Toggle("", isOn: Binding(get: { on }, set: set)).toggleStyle(.switch).sbControlSize(.mini).labelsHidden()
-                .disabled(busy)
-        }
-        .fixedSize()
+        // the card is narrow, so the switch takes only the room it needs and the name keeps the rest
+        KitRow(mark: .symbol(icon), name: title, state: KitState(on ? "On" : "Off", dim: !on),
+               control: { KitToggle(isOn: Binding(get: { on }, set: set), disabled: busy) })
+            .controlWidth(sw(44))
     }
 
     /// The same question the Controls tab asks before switching something off that cuts a connection.
@@ -839,25 +1128,32 @@ struct QuickCard: View {
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    private func level(icon: String, value: Float, text: String, set: @escaping (Float) -> Void) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(.secondary).frame(width: si(16))
-            Slider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }), in: 0...1).sbControlSize(.mini)
-                .scrollSteps("q-level-" + icon, card: state.space, stepper: .slider()) { st in set(sliderStep(value, by: -st)) }
-            Text(text).font(.sb(10.5).monospacedDigit()).foregroundStyle(.secondary).frame(width: sw(38), alignment: .trailing)
-        }
+    private func levelRow(icon: String, name: String, value: Float, text: String, dim: Bool = false,
+                          set: @escaping (Float) -> Void) -> some View {
+        KitRow(mark: .symbol(icon), name: name, state: KitState(text, dim: dim), control: {
+            KitSlider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }))
+                .scrollSteps("q-level-" + icon, inContent: true, card: state.space, stepper: .slider()) { st in set(sliderStep(value, by: -st)) }
+        })
+        .controlWidth(sw(100))
     }
 
     // ── Local models ────────────────────────────────────────────────────────
     /// The Runtime tab's Local models rows as they are, so the keep-loaded menu and buttons work here too.
     private var modelsPage: some View {
         let group = policy.systemGroups.first { $0.title == "Local models" }
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: sc(6)) {
             if let st = group?.status {
                 ReadingStatus(state: st, retry: { policy.requestSystemRefresh() })
             }
             if let g = group, !g.rows.isEmpty {
-                ForEach(g.rows) { r in SystemRowView(row: r, store: policy) }
+                KitCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, r in
+                            if i > 0 { KitRule() }
+                            SystemRowView(row: r, store: policy)
+                        }
+                    }
+                }
             } else if group?.status == nil {
                 // A failed read still makes the group, with its status; none at all means not read yet or no suite.
                 if policy.systemReadOnce { empty("No local models suite on this Mac") } else { ReadingStatus(state: .loading) }
@@ -886,13 +1182,24 @@ struct QuickCard: View {
     }
 }
 
-/// One waiting push or ask, with the same Approve and Cancel the Approvals tab has.
+/// One source's windows on the Limits page, in the order the page draws them.
+struct LimitSource {
+    let name: String
+    let windows: [UsageWindow]
+    /// When the source was last read.
+    func asOf(_ usage: UsageStore) -> Date? { name == "Codex" ? usage.codexAsOf : usage.claudeAsOf }
+}
+
+/// One waiting push or ask as a line of the board, with the same Approve and Cancel the Approvals tab has,
+/// always drawn. `compact` is the foot's fixed line: a failure then replaces the name rather than adding a line.
 struct QuickNeedRow: View {
     let row: SystemRow
     /// A live session waits on it (not approved already, not left by an ended one).
     var waiting = true
+    var compact = false
     @State private var busy: String?
     @State private var failed: String?
+    @Environment(\.look) private var look
 
     /// The symbol beside each answer, so the buttons read at a glance.
     static func icon(for label: String) -> String {
@@ -905,12 +1212,17 @@ struct QuickNeedRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: waiting ? "hand.raised.fill" : "clock").font(.sbIcon(10))
-                    .foregroundStyle(waiting ? Color(nsColor: menuYellow) : .secondary)
-                Text(row.label).font(.sb(11.5)).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: sc(6)) {
+                KitLamp(aspect: waiting ? .caution : .idle).frame(width: si(18))
+                Group {
+                    if compact, let f = failed {
+                        Text(f).font(PT.label).foregroundStyle(look.word(.stop).color).lineLimit(1).help(f)
+                    } else {
+                        Text(row.label).font(PT.label).nameFit(row.label).help(row.note.isEmpty ? row.label : row.label + "\n" + row.note)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(Array(row.buttons.enumerated()), id: \.offset) { _, b in
                     if case .run(let act) = b.kind {
                         Button {
@@ -933,11 +1245,10 @@ struct QuickNeedRow: View {
                     }
                 }
             }
-            if !row.note.isEmpty {
-                Text(row.note).font(.sb(10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let f = failed {
-                Text(f).font(.sb(10.5)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, sc(9)).padding(.trailing, sc(4)).frame(minHeight: QuickMetrics.row)
+            if !compact, let f = failed {
+                Text(f).font(.sb(10.5)).foregroundStyle(look.word(.stop).color).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, sc(9)).padding(.bottom, sc(4))
             }
         }
     }
@@ -1041,7 +1352,7 @@ struct MiddleClickIfAny: ViewModifier {
     }
 }
 
-/// One bulb on the hover card. On: its name (a click turns it off), an
+/// One light on the hover card as a line of the board. On: its name (a click turns it off), an
 /// intensity slider the wheel steps, and the percentage at the far right.
 /// Off but recently on: a click turns it back on.
 struct QuickBulbRow: View {
@@ -1056,34 +1367,29 @@ struct QuickBulbRow: View {
     private var level: Double { dim ?? Double(bulb.dimming) }
     private var busy: Bool { lights.busy.contains(bulb.mac) }
 
-    var body: some View {
-        HStack(spacing: 8) {
-            Button { if !busy { lights.set(bulb, ["state=\(bulb.on ? "off" : "on")"]) } } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: bulb.on ? "lightbulb.fill" : "lightbulb").font(.sbIcon(11))
-                        .foregroundStyle(bulb.on ? Color.yellow : Color.secondary).frame(width: si(14))
-                    Text(bulb.title).font(.sb(11.5)).fixedSize(horizontal: false, vertical: true)
-                    if !bulb.on {
-                        Text(lastOn.map { "off · on \(relative($0, now: Date()))" } ?? "off")
-                            .font(.sb(10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 4)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(bulb.on ? "Turn \(bulb.title) off. Middle-click to open it in Lights." : "Turn \(bulb.title) on. Middle-click to open it in Lights.")
-            if bulb.on {
+    var body: some View { line }
+
+    private var line: some View {
+        let dimmable = bulb.on && bulb.reachable
+        var row = KitBoardRow(lamp: bulb.on ? .clear : .idle, name: bulb.title,
+                              small: !bulb.on && bulb.reachable ? lastOn.map { "on \(relative($0, now: Date()))" } : nil,
+                              state: dimmable ? nil : (bulb.reachable ? "Off" : "Not answering"))
+            .slotWidth(0)
+            .onTap { if !busy { lights.set(bulb, ["state=\(bulb.on ? "off" : "on")"]) } }
+            .rowHelp(bulb.on ? "Turn \(bulb.title) off. Middle-click to open it in Lights." : "Turn \(bulb.title) on. Middle-click to open it in Lights.")
+        if dimmable {
+            // a send in flight blocks a second on/off click, never the slider, so a wheel gesture keeps every notch
+            row = row.stateView(HStack(spacing: sc(6)) {
                 Slider(value: Binding(get: { level }, set: { change($0) }), in: 10...100).sbControlSize(.mini)
-                    .frame(width: sc(110))
-                    .scrollSteps("q-bulb-" + bulb.mac, card: cardSpace, stepper: .slider()) { st in change(level - Double(st) * 5) }
-                Text("\(Int(level.rounded()))%").font(.sb(10.5).monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(width: sc(96))
+                    .scrollSteps("q-bulb-" + bulb.mac, inContent: true, card: cardSpace, stepper: .slider()) { st in change(level - Double(st) * 5) }
+                Text("\(Int(level.rounded()))%").font(PT.label.monospacedDigit()).foregroundStyle(.secondary)
                     .frame(width: sw(32), alignment: .trailing)
-            }
+            }, tappable: false)
         }
-        // a send in flight blocks a second on/off click, never the slider, so a wheel gesture keeps every notch
-        .disabled(!bulb.reachable)
-        .opacity(bulb.reachable ? 1 : 0.55)
+        return row
+            .disabled(!bulb.reachable)
+            .opacity(bulb.reachable ? 1 : 0.55)
     }
 
     /// Shows the new level at once and sends it once the slider or wheel rests.

@@ -678,7 +678,9 @@ private struct KitRuler: View {
 // ── Board row ───────────────────────────────────────────────────────────────
 
 /// A line of a departure board: a lamp, a name with a grey small word, a state word in
-/// the colour of its aspect, and a slot of buttons that shows on hover.
+/// the colour of its aspect, and a slot of buttons. The slot shows on hover, or always
+/// where the row sits on a surface that is never hovered (the hover card).
+/// With `action` the lamp, name and state are one button; the slot's buttons stay their own.
 struct KitBoardRow<Slot: View>: View {
     let lamp: Aspect
     var hold = false
@@ -686,13 +688,84 @@ struct KitBoardRow<Slot: View>: View {
     var small: String?
     var state: String?
     var tint: Aspect?
-    @ViewBuilder let slot: Slot
+    let slot: Slot
+
+    private var action: (() -> Void)?
+    private var helpText: String?
+    private var markOverride: AnyView?
+    private var stateOverride: AnyView?
+    private var stateTappable = true
+    private var pulses = false
+    private var slotAlways = false
+    private var slotW: CGFloat?
     @Environment(\.look) private var look
     @State private var hover = false
 
+    init(lamp: Aspect, hold: Bool = false, name: String, small: String? = nil, state: String? = nil,
+         tint: Aspect? = nil, @ViewBuilder slot: () -> Slot) {
+        self.lamp = lamp; self.hold = hold; self.name = name; self.small = small
+        self.state = state; self.tint = tint; self.slot = slot()
+    }
+
+    private func with<V>(_ path: WritableKeyPath<Self, V>, _ value: V) -> Self {
+        var copy = self
+        copy[keyPath: path] = value
+        return copy
+    }
+    /// Makes the lamp, name and state one button.
+    func onTap(_ act: @escaping () -> Void) -> Self { with(\.action, act) }
+    /// What the row says when the pointer rests on it.
+    func rowHelp(_ text: String?) -> Self { with(\.helpText, text) }
+    /// Something other than the lamp in the mark column (a note's colour dot, a bell).
+    func mark<V: View>(_ view: V) -> Self { with(\.markOverride, AnyView(view)) }
+    /// Something other than the state word: a clock, a slider, a bar. `tappable` keeps it inside the row's button.
+    func stateView<V: View>(_ view: V, tappable: Bool = true) -> Self {
+        var c = self
+        c.stateOverride = AnyView(view); c.stateTappable = tappable
+        return c
+    }
+    /// A working row's lamp carries the hub's slow pulse.
+    func pulsing(_ on: Bool = true) -> Self { with(\.pulses, on) }
+    /// Keeps the slot's buttons drawn at rest, for a surface the pointer may never reach.
+    func slotShown(_ on: Bool = true) -> Self { with(\.slotAlways, on) }
+    /// A slot wider or narrower than the standard column; 0 draws none.
+    func slotWidth(_ w: CGFloat) -> Self { with(\.slotW, w) }
+
+    private var slotWide: CGFloat { slotW ?? KitCol.slot }
+
     var body: some View {
+        let core = HStack(spacing: KitCol.gap) {
+            if let action {
+                Button(action: action) { main.contentShape(Rectangle()) }.buttonStyle(.plain)
+            } else {
+                main
+            }
+            if !stateTappable, let stateOverride { stateOverride }
+            if slotWide > 0 {
+                ZStack(alignment: .trailing) {
+                    Color.clear.frame(width: slotWide, height: 0)
+                    slot.fixedSize().opacity(hover || slotAlways ? 1 : 0).animation(Motion.fast, value: hover)
+                }
+                .frame(width: slotWide, alignment: .trailing)
+            }
+        }
+        .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
+        .frame(minHeight: KitCol.height)
+        .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        if let helpText { core.help(helpText) } else { core }
+    }
+
+    private var main: some View {
         HStack(spacing: KitCol.gap) {
-            KitLamp(aspect: lamp, hold: hold).frame(width: KitCol.mark)
+            Group {
+                if let markOverride { markOverride } else {
+                    KitLamp(aspect: lamp, hold: hold)
+                        .overlay { if pulses { AlivePulse(color: look.tone(lamp).color, size: si(9)) } }
+                }
+            }
+            .frame(width: KitCol.mark)
             HStack(spacing: 0) {
                 Text(name).font(PT.label).nameFit(name).layoutPriority(1)
                 if let small {
@@ -700,27 +773,56 @@ struct KitBoardRow<Slot: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let state {
-                Text(state).font(PT.label.monospacedDigit()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(tint.map { look.word($0).color } ?? Color.primary)
-            }
-            ZStack(alignment: .trailing) {
-                Color.clear.frame(width: KitCol.slot, height: 0)
-                slot.opacity(hover ? 1 : 0).animation(Motion.fast, value: hover)
-            }
-            .frame(width: KitCol.slot, alignment: .trailing)
+            if stateTappable, let stateOverride { stateOverride }
+            else if let state { stateWord(state) }
         }
-        .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
-        .frame(minHeight: KitCol.height)
-        .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
+    }
+
+    /// A short state word keeps its whole width; a long one (a problem's sentence) gives way to the name.
+    @ViewBuilder private func stateWord(_ s: String) -> some View {
+        let t = Text(s).font(PT.label.monospacedDigit()).lineLimit(1)
+            .foregroundStyle(tint.map { look.word($0).color } ?? Color.primary)
+        if s.count > 16 { t.truncationMode(.tail) } else { t.fixedSize(horizontal: true, vertical: false) }
     }
 }
 
 extension KitBoardRow where Slot == EmptyView {
     init(lamp: Aspect, hold: Bool = false, name: String, small: String? = nil, state: String? = nil, tint: Aspect? = nil) {
         self.init(lamp: lamp, hold: hold, name: name, small: small, state: state, tint: tint, slot: { EmptyView() })
+    }
+}
+
+// ── Live clock ──────────────────────────────────────────────────────────────
+
+/// A part of a page that shows the time and must redraw as it passes: an age, a countdown.
+/// Only this view redraws on each tick, so the rows around it are left alone.
+struct LiveClock<Content: View>: View {
+    let every: TimeInterval
+    @ViewBuilder let content: (Date) -> Content
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: every)) { t in content(t.date) }
+    }
+}
+
+// ── Signal head ─────────────────────────────────────────────────────────────
+
+/// Three lenses in a dark housing, red over amber over green, with the one for `aspect` lit.
+struct KitSignalHead: View {
+    let aspect: Aspect
+    @Environment(\.look) private var look
+
+    var body: some View {
+        VStack(spacing: sc(4)) {
+            lens(.stop); lens(.caution); lens(.clear)
+        }
+        .padding(.vertical, sc(5)).frame(width: sc(22))
+        .background(RoundedRectangle(cornerRadius: 7).fill(look.inkFlap.color))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+    }
+
+    @ViewBuilder private func lens(_ a: Aspect) -> some View {
+        if a == aspect { KitLamp(aspect: a) }
+        else { Circle().fill(Color.white.opacity(0.09)).frame(width: si(9), height: si(9)) }
     }
 }
 

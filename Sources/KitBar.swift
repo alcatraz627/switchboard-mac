@@ -16,8 +16,14 @@ struct KitPost: Identifiable {
 }
 
 enum KitBarSize {
-    case regular, small
-    var track: CGFloat { self == .regular ? 14 : 10 }
+    case regular, small, strip
+    var track: CGFloat {
+        switch self {
+        case .regular: return 14
+        case .small: return 10
+        case .strip: return 8
+        }
+    }
 }
 
 private extension Tone {
@@ -82,8 +88,9 @@ struct KitWeekBar: View {
     @Environment(\.colorScheme) private var scheme
 
     private var lamp: CGFloat { si(9) }
-    private var top: CGFloat { sc(12) }
-    private var bottom: CGFloat { sc(12) }
+    // a bar with no posts needs no room for masts and numbers
+    private var top: CGFloat { posts.isEmpty ? 0 : sc(12) }
+    private var bottom: CGFloat { posts.isEmpty ? 0 : sc(12) }
     private var track: CGFloat { sc(size.track) }
 
     var body: some View {
@@ -127,5 +134,26 @@ struct KitFigure: View {
         Text("\(pct)%").font(PT.figure(size))
             .contentTransition(.numericText())
             .animation(Motion.fast, value: pct)
+    }
+}
+
+/// A count on split-flap tiles: one dark tile per digit with a hairline across the middle,
+/// the way a station board shows how many are waiting.
+struct KitFlap: View {
+    let value: Int
+    var size: CGFloat = 26
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(String(max(0, value)).enumerated()), id: \.offset) { _, digit in
+                Text(String(digit)).font(PT.figure(size)).foregroundStyle(look.inkFlapText.color)
+                    .frame(width: sc(size * 0.82), height: sc(size * 1.2))
+                    .background(RoundedRectangle(cornerRadius: 4).fill(look.inkFlap.color))
+                    .overlay { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+            }
+        }
+        .contentTransition(.numericText())
+        .animation(Motion.fast, value: value)
     }
 }

@@ -16,20 +16,24 @@ enum NotesWaiting {
         let missed = notes.filter { ReminderRinger.dueHere($0, now: now) && ringer.missed($0, now: now) }.count
         if ringingNow > 0 {
             out.append(StatusBadge(id: "notes-ringing", icon: "bell.badge.fill", text: "\(ringingNow) \(plural(ringingNow, "reminder", "reminders")) ringing",
-                                   kind: .waiting, help: "Dismiss it in Notes", tab: "notes"))
+                                   kind: .waiting, help: "Dismiss it in Notes", tab: "notes",
+                                   name: "Reminders", state: "\(ringingNow) ringing"))
         }
         if missed > 0 {
             out.append(StatusBadge(id: "notes-missed", icon: "bell.slash", text: "\(missed) missed \(plural(missed, "reminder", "reminders"))",
-                                   kind: .waiting, help: "A reminder's time passed and nobody dismissed it", tab: "notes"))
+                                   kind: .waiting, help: "A reminder's time passed and nobody dismissed it", tab: "notes",
+                                   name: "Reminders", state: "\(missed) missed"))
         }
         let mine = inbox.waiting(now: now).reduce(0) { $0 + ($1.count ?? 1) }, agents = inbox.lane(now: now).count
         if mine > 0 {
             out.append(StatusBadge(id: "notes-inbox", icon: "tray.and.arrow.down", text: "\(mine) in the inbox",
-                                   kind: .waiting, help: "Notes and saves that arrived from another device", tab: "notes"))
+                                   kind: .waiting, help: "Notes and saves that arrived from another device", tab: "notes",
+                                   name: "Notes inbox", state: "\(mine) new"))
         }
         if agents > 0 {
             out.append(StatusBadge(id: "notes-agents", icon: "cpu", text: "\(agents) from \(plural(agents, "an agent", "agents"))",
-                                   kind: .info, help: "Notes agents wrote, waiting in their own lane", tab: "notes"))
+                                   kind: .info, help: "Notes agents wrote, waiting in their own lane", tab: "notes",
+                                   name: "Agent notes", state: "\(agents) new"))
         }
         return out
     }

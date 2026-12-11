@@ -1551,7 +1551,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let n = store.needsWaiting
         if chosen.contains(.approvals), n > 0 {
             out.append(StatusBadge(id: "approvals", icon: "hand.raised.fill", text: "\(n) waiting", kind: .waiting,
-                                   help: "\(n) push\(n == 1 ? "" : "es") or ask\(n == 1 ? "" : "s") wait on you", opens: .approvals))
+                                   help: "\(n) push\(n == 1 ? "" : "es") or ask\(n == 1 ? "" : "s") wait on you", opens: .approvals,
+                                   name: "Approvals", state: "\(n) waiting", count: n))
         }
         // the notes side of what needs you: arrivals nobody has looked at, reminders that rang with nobody there, agents' notes
         if chosen.contains(.approvals) {
@@ -1563,20 +1564,27 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let down = chosen.contains(.services) ? appServicesDown() : []
         if !down.isEmpty {
             out.append(StatusBadge(id: "down", icon: "bolt.slash.fill", text: "Down: " + down.joined(separator: ", "),
-                                   kind: .error, help: "Open Runtime", tab: "runtime"))
+                                   kind: .error, help: "Down: " + down.joined(separator: ", ") + ". Open Runtime", tab: "runtime",
+                                   name: "Services", state: "\(down.count) down", detail: down.joined(separator: ", ")))
         }
         if chosen.contains(.timers) {
             for t in TimerStore.shared.running.prefix(2) {
                 out.append(StatusBadge(id: "timer-\(t.id)", icon: Icons.tab["timers"] ?? "timer",
                                        text: t.label.isEmpty ? "Timer" : t.label,
-                                       kind: .info, help: "Open Timers", tab: "timers", until: t.fireAt))
+                                       kind: .info, help: "Open Timers", tab: "timers", until: t.fireAt,
+                                       name: t.label.isEmpty ? "Timer" : t.label))
             }
             for (i, f) in appTimedFlips().enumerated() {
-                out.append(StatusBadge(id: "flip-\(i)", icon: "timer", text: f, kind: .info, help: "Open Machine", tab: "system"))
+                // "Keep Awake off in 20m": the switch and what it does is the name, the wait is the state
+                let cut = f.range(of: " in ", options: .backwards)
+                out.append(StatusBadge(id: "flip-\(i)", icon: "timer", text: f, kind: .info, help: "Open Machine", tab: "system",
+                                       name: cut.map { String(f[..<$0.lowerBound]) } ?? f,
+                                       state: cut.map { String(f[$0.upperBound...]) } ?? ""))
             }
             if let n = NotesStore.shared.notes.filter({ ($0.remindAt ?? .distantPast) > Date() }).min(by: { $0.remindAt! < $1.remindAt! }) {
                 out.append(StatusBadge(id: "reminder", icon: "bell", text: "\(n.heading) · \(WhenText.describe(n.remindAt!))",
-                                       kind: .info, help: "The next note reminder; open Notes", tab: "notes"))
+                                       kind: .info, help: "The next note reminder; open Notes", tab: "notes",
+                                       name: n.heading, state: WhenText.describe(n.remindAt!)))
             }
         }
         return out

@@ -239,10 +239,37 @@ if args.contains("--probe-sessions") {
 if let out = argAfter("--snapshot-quick") {
     // One quick page, drawn from the real stores (read only): --page home|limits|approvals|bulbs|notes|timers|controls|models
     let page = QuickPage(rawValue: argAfter("--page") ?? "home") ?? .home
+    // --demo-timers plants two running timers under a key of their own, in the scratch store only
+    if args.contains("--demo-timers"), ProcessInfo.processInfo.environment["SWITCHBOARD_STATE"] != nil {
+        TimerStore.key = "switchboard.timers.countdowns.demo"
+        let now = Date()
+        let demo = [SBTimer(label: "Tea", color: "green", start: now, fireAt: now.addingTimeInterval(245)),
+                    SBTimer(label: "Standup in the big room", color: "blue", start: now, fireAt: now.addingTimeInterval(1490))]
+        AppDefaults.store.set(try? JSONEncoder().encode(demo), forKey: TimerStore.key)
+    }
     let policy = PolicyStore()
-    policy.setNeeds(NeedsYou.items(), refresh: {})
+    var needs = NeedsYou.items()
+    // --demo-needs N adds N waiting pushes and asks, so the foot's waiting rows can be drawn
+    if let n = argAfter("--demo-needs").flatMap({ Int($0) }), n > 0 {
+        let titles = ["Push switchboard-mac", "Posting to Slack", "Delete 14 files in build", "Send the weekly report", "Run the migration"]
+        for i in 0..<min(n, titles.count) {
+            var item = NeedItem(id: "demo-\(i)", kind: i == 0 ? .push : .ask, title: titles[i],
+                                sessionID: "demo", sessionDir: NSHomeDirectory() + "/Code/Claude/switchboard-mac", since: Date().addingTimeInterval(-Double(240 + i * 600)),
+                                approveLine: "approve demo \(i)", files: [])
+            if i == 0 { item.approvedFile = NSTemporaryDirectory() + "sb-demo-never-written" }
+            needs.append(item)
+        }
+    }
+    policy.setNeeds(needs, refresh: {})
     let usage = UsageStore()
     usage.loadClaude()
+    // the Limits page reads the posts and the two watch switches from the policy store, and Codex from its cache
+    if page == .limits {
+        usage.reload()
+        policy.reload()
+        let until = Date().addingTimeInterval(8)
+        while policy.loading && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    }
     let lights = LightsStore()
     if page == .bulbs {
         lights.discover()
@@ -260,10 +287,24 @@ if let out = argAfter("--snapshot-quick") {
     let problems = [Problem(text: "refresh session index failed (exit 1)", tab: "runtime", level: .error, query: "refresh session index")]
         + [Problem(text: "1 gate is off", tab: "rules", level: .warn, query: "gates")]
         + Problem.hooks(unwired: 8, missing: 0)
-    state.badges = [StatusBadge(id: "approvals", icon: "hand.raised.fill", text: "12 waiting", kind: .waiting, help: "", opens: .approvals)]
+    state.badges = [StatusBadge(id: "approvals", icon: "hand.raised.fill", text: "12 waiting", kind: .waiting, help: "", opens: .approvals,
+                                name: "Approvals", state: "12 waiting", count: 12)]
         + problems.enumerated().map { StatusBadge(problem: $1, index: $0) }
-        + [StatusBadge(id: "down", icon: "bolt.slash.fill", text: "Down: kanban, session hub", kind: .error, help: "", tab: "runtime"),
-           StatusBadge(id: "timer", icon: Icons.tab["timers"] ?? "timer", text: "Tea", kind: .info, help: "", tab: "timers", until: Date().addingTimeInterval(245))]
+        + [StatusBadge(id: "down", icon: "bolt.slash.fill", text: "Down: kanban, session hub", kind: .error, help: "", tab: "runtime",
+                       name: "Services", state: "2 down", detail: "kanban, session hub"),
+           StatusBadge(id: "timer", icon: Icons.tab["timers"] ?? "timer", text: "Tea", kind: .info, help: "", tab: "timers",
+                       until: Date().addingTimeInterval(245), name: "Tea")]
+    // --demo-badges-many adds more than the Now board holds, so its "+N more" row can be drawn
+    if args.contains("--demo-badges-many") {
+        state.badges += [StatusBadge(id: "flip-0", icon: "timer", text: "Keep Awake off in 20m", kind: .info, help: "", tab: "system",
+                                     name: "Keep Awake off", state: "in 20m"),
+                         StatusBadge(id: "reminder", icon: "bell", text: "Call the bank", kind: .info, help: "", tab: "notes",
+                                     name: "Call the bank", state: "tomorrow 9:00"),
+                         StatusBadge(id: "notes-agents", icon: "cpu", text: "2 from agents", kind: .info, help: "", tab: "notes",
+                                     name: "Agent notes", state: "2 new")]
+    }
+    // --natural draws the card at its content's own height, to measure the fixed height by
+    QuickCard.naturalHeight = args.contains("--natural")
     // --demo-inbox plants what arrived and what was missed, so the notes badges on Now can be drawn
     if args.contains("--demo-inbox"), ProcessInfo.processInfo.environment["SWITCHBOARD_STATE"] != nil {
         NotesStore.remindersOff = true

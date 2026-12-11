@@ -7,58 +7,8 @@
 import AppKit
 import SwiftUI
 
-/// One line of the preview: a usage bar, or a short sentence with a symbol.
-enum HoverLine: Identifiable {
-    /// `icon` says whose bar it is (Claude, Codex) so the label can stay a bare span.
-    case bar(label: String, pct: Int, color: Color, resets: String, icon: String? = nil)
-    case note(icon: String, text: String, tint: Color)
-
-    var id: String {
-        switch self {
-        case .bar(let l, _, _, _, let icon): return "bar-" + (icon ?? "") + l
-        case .note(let i, let t, _): return i + t
-        }
-    }
-}
-
-/// Lines of bars and short notes, as the Limits quick page draws its bars.
-struct HoverLinesView: View {
-    let lines: [HoverLine]
-    var labelWidth: CGFloat = 34
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(lines) { line in
-                switch line {
-                case .bar(let label, let pct, let color, let resets, let icon):
-                    HStack(spacing: 8) {
-                        HStack(spacing: 4) {
-                            if let icon { Image(systemName: icon).font(.sbIcon(10, weight: .semibold)).foregroundStyle(.secondary) }
-                            Text(label).font(.sb(11, weight: .medium))
-                        }
-                        .frame(width: sw(labelWidth), alignment: .leading)
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.primary.opacity(0.1))
-                                Capsule().fill(color).frame(width: max(3, g.size.width * CGFloat(min(pct, 100)) / 100))
-                            }
-                        }
-                        .frame(height: 6)
-                        Text("\(pct)%").font(.sb(11, weight: .semibold).monospacedDigit()).frame(width: sw(34), alignment: .trailing)
-                        Text(resets).font(.sb(10.5)).foregroundStyle(.secondary).frame(width: sw(58), alignment: .trailing)
-                    }
-                case .note(let icon, let text, let tint):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: icon).font(.sbIcon(10.5)).foregroundStyle(tint).frame(width: si(14))
-                        Text(text).font(.sb(11.5)).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A see-through blur behind the card, like the HUDs macOS draws.
+/// A see-through blur behind a pinned desk panel, like the HUDs macOS draws. The hover card has none of its
+/// own: the popover that holds it already draws the material.
 struct GlassBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
@@ -105,7 +55,7 @@ final class HoverPeek: NSObject {
         popover.animates = false
         popover.appearance = NSAppearance(named: .vibrantDark)
         let host = NSHostingController(rootView: card)
-        host.sizingOptions = [.preferredContentSize]   // the card resizes as pages change
+        host.sizingOptions = [.preferredContentSize]   // the card's size follows the text size chosen in Settings
         popover.contentViewController = host
         // AppKit says when the pointer crosses the icon or the card, so nothing runs while it rests elsewhere.
         button.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
