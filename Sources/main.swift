@@ -5,7 +5,8 @@
 //
 //   --dump                  print every Machine-tab row
 //   --dump-policy [--scope <dir>]
-//   --snapshot <out.png> [--tab <tab id, e.g. agents, rules, notes, controls>] [--light] [--scope <dir>] [--expand] [--palette | --hints]
+//   --snapshot <out.png> [--tab <tab id, e.g. agents, rules, notes, controls>] [--light] [--scope <dir>] [--expand] [--palette | --hints] [--focus <row key>]
+//   --snapshot-kit <out.png> [--light]   every shared row, lamp, card and control on one page
 //   --probe-timers          exercise the timed-flip engine on Keep Awake
 //   --probe-controls        write volume, mute and brightness back to themselves
 //   --probe-approve         approve a planted push in a scratch folder, never ~/.claude
@@ -180,6 +181,13 @@ if let out = argAfter("--snapshot-when") {
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }
+if let out = argAfter("--snapshot-kit") {
+    // --snapshot-kit <out.png> [--light]: every Kit part on one page
+    // an offscreen window is never key, and a slider in one draws grey; say it is key so the tint shows
+    let ok = snapshotPanel(KitGallery().environment(\.controlActiveState, .key), to: out, dark: !args.contains("--light"))
+    print(ok ? "wrote \(out)" : "snapshot failed")
+    exit(ok ? 0 : 1)
+}
 if let out = argAfter("--snapshot-editor-mock") {
     // --snapshot-editor-mock <out.png> --mock a|b|c [--light]
     let which = argAfter("--mock") ?? "a"
@@ -281,6 +289,8 @@ if let out = argAfter("--snapshot") {
     if args.contains("--notifications-off") { TimerStore.shared.notificationsOff = true }
     if args.contains("--demo-sync-failure") { NotesSync.shared.demoFailure() }
     SettingsTabView.sectionOverride = argAfter("--settings-section")
+    // The keyboard on one row (its key as the row registers it, e.g. ctl-sound), so a picture shows its ring and slot.
+    if let k = argAfter("--focus") { KeyRows.forSpace(ScrollTargets.space).focused = k }
     // The palette open, or the hint strip as if ⌘ were held, for a picture of either.
     if args.contains("--palette") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.open(.all) }
     if args.contains("--hints") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.hints = true }

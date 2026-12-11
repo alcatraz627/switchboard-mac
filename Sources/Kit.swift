@@ -1,0 +1,676 @@
+import SwiftUI
+
+// ── Kit: the parts every panel tab is built from ────────────────────────────
+// One grammar for a row (a mark, a name, one control, a state word, a slot of
+// icons that appear on hover or when the keyboard is on the row), one lamp for
+// every state, one plate for a section, one card. Colours come from `Look` and
+// nothing else, so a later look changes the values and these views stay as they are.
+
+private struct LineSpaceKey: EnvironmentKey { static let defaultValue = "" }
+extension EnvironmentValues {
+    /// The space whose line colour tints this part of the panel: a switch's on colour, a section's icon.
+    /// Empty means no space, which draws in the accent colour.
+    var lineSpace: String {
+        get { self[LineSpaceKey.self] }
+        set { self[LineSpaceKey.self] = newValue }
+    }
+}
+
+/// What a lamp or a state word is saying: all clear, take care, stop, nothing happening, or changed.
+enum Aspect { case clear, caution, stop, idle, changed }
+
+extension Look {
+    func tone(_ a: Aspect) -> Tone {
+        switch a {
+        case .clear: return aspect.clear
+        case .caution: return aspect.caution
+        case .stop: return aspect.stop
+        case .idle: return aspect.idle
+        case .changed: return aspect.changed
+        }
+    }
+    /// The colour for a word in an aspect: amber is darker in light so it reads on a board.
+    func word(_ a: Aspect) -> Tone { a == .caution ? cautionText : tone(a) }
+}
+
+private extension Tone {
+    func alpha(_ a: CGFloat) -> Tone { Tone(dark.withAlphaComponent(a), light.withAlphaComponent(a)) }
+    func mixed(with other: NSColor, _ f: CGFloat) -> Tone {
+        Tone(dark.blended(withFraction: f, of: other) ?? dark, light.blended(withFraction: f, of: other) ?? light)
+    }
+}
+
+// ── Lamp ────────────────────────────────────────────────────────────────────
+
+/// A small signal lamp: lit for an active state, a ring for a state that is held back.
+struct KitLamp: View {
+    let aspect: Aspect
+    var hold = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let t = look.tone(aspect)
+        let d = si(9)
+        Group {
+            if hold {
+                Circle().strokeBorder(t.color, lineWidth: 1.6)
+            } else if aspect == .idle {
+                Circle().fill(t.alpha(0.55).color)
+                    .overlay(Circle().strokeBorder(t.alpha(0.7).color, lineWidth: 1))
+            } else {
+                Circle().fill(RadialGradient(colors: [t.mixed(with: .white, 0.55).color, t.color],
+                                             center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: d * 0.6))
+                    .overlay(Circle().strokeBorder(t.mixed(with: .black, 0.55).color, lineWidth: 1))
+            }
+        }
+        .frame(width: d, height: d)
+    }
+}
+
+// ── Section plate ───────────────────────────────────────────────────────────
+
+/// The heading over a group of rows: the section's icon in its line colour, the
+/// name in capitals, a rule, and optionally something at the far end (an age, a refresh).
+/// In light the name sits on a dark plate and the rule is double.
+struct KitSection<Trailing: View>: View {
+    let title: String
+    var icon: String?
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let symbol = icon ?? Icons.section[title]
+        HStack(spacing: sc(7)) {
+            if let symbol {
+                Image(systemName: symbol).font(.sbIcon(10, weight: .semibold))
+                    .foregroundStyle(look.line(space).color).frame(width: si(14))
+            }
+            plate
+            rule
+            trailing
+        }
+        .frame(height: sc(22))
+        .padding(.leading, sc(3))
+    }
+
+    @ViewBuilder private var plate: some View {
+        let name = Text(title.uppercased()).font(PT.plate).tracking(1.2).lineLimit(1)
+        if scheme == .light {
+            name.foregroundStyle(look.inkFlapText.color)
+                .padding(.horizontal, sc(8)).padding(.top, 2).padding(.bottom, 1)
+                .background(RoundedRectangle(cornerRadius: 3).fill(look.inkPlate.color))
+        } else {
+            name.foregroundStyle(.primary)
+        }
+    }
+
+    @ViewBuilder private var rule: some View {
+        if scheme == .light {
+            VStack(spacing: 1) {
+                Rectangle().fill(look.rule.color).frame(height: 1)
+                Rectangle().fill(look.rule.color).frame(height: 1)
+            }
+        } else {
+            Rectangle().fill(look.rule.color).frame(height: 1)
+        }
+    }
+}
+
+extension KitSection where Trailing == EmptyView {
+    init(title: String, icon: String? = nil) { self.init(title: title, icon: icon) { EmptyView() } }
+}
+
+// ── Card, rule ──────────────────────────────────────────────────────────────
+
+/// A thin line between two rows in a card.
+struct KitRule: View {
+    @Environment(\.look) private var look
+    var body: some View { Rectangle().fill(look.rule.color).frame(height: 1) }
+}
+
+/// The surface rows sit on. `board` is the darker well a departure board uses; a title and
+/// count make it a list with a head.
+struct KitCard<Content: View>: View {
+    var title: String? = nil
+    var count: Int? = nil
+    var board = false
+    @ViewBuilder let content: Content
+    @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: look.radius.card)
+        VStack(spacing: 0) {
+            if let title { head(title) }
+            content
+        }
+        .background(shape.fill((board ? look.boardFill : look.cardFill).color))
+        .overlay(shape.strokeBorder(look.cardLine.color))
+        .clipShape(shape)
+    }
+
+    private func head(_ title: String) -> some View {
+        let light = scheme == .light
+        return HStack(spacing: sc(6)) {
+            Text(title.uppercased()).font(PT.plate).tracking(1.2)
+            if let count { Text("\(count)").font(PT.caption).opacity(0.7) }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(light ? AnyShapeStyle(look.inkFlapText.color) : AnyShapeStyle(.secondary))
+        .padding(.horizontal, sc(9)).frame(height: sc(22))
+        .background(light ? look.inkPlate.color : .clear)
+        .overlay(alignment: .bottom) { if !light { KitRule() } }
+    }
+}
+
+// ── Row pieces ──────────────────────────────────────────────────────────────
+
+/// What fills a row's mark column.
+enum KitMark {
+    case symbol(String)
+    case lamp(Aspect, hold: Bool = false)
+    case none
+}
+
+/// A row's state word. A figure is the big condensed number a level reads as.
+struct KitState {
+    var text: String
+    var aspect: Aspect?
+    var dim = false
+    var figure = false
+    init(_ text: String, aspect: Aspect? = nil, dim: Bool = false, figure: Bool = false) {
+        self.text = text; self.aspect = aspect; self.dim = dim; self.figure = figure
+    }
+}
+
+/// What failed under a row, with Retry when trying again could help.
+struct KitFailure {
+    let message: String
+    var retry: (() -> Void)?
+    let dismiss: () -> Void
+}
+
+/// The one line a row may carry under its name. Each says something the row's value alone cannot.
+enum RowNote {
+    /// A timed change is waiting: "→ off in 2h", with a way to cancel it.
+    case snoozed(text: String, cancel: () -> Void)
+    /// This repo overrides the Everywhere value: "Everywhere is On", with a way back.
+    case everywhere(text: String, reset: () -> Void)
+    /// This repo has no value of its own.
+    case follows
+    /// A changed value: "Default is Off", with undo and an optional timed-change menu.
+    case defaultIs(text: String, undo: () -> Void, snooze: AnyView? = nil)
+}
+
+private struct RowNoteView: View {
+    let note: RowNote
+    @Environment(\.look) private var look
+
+    var body: some View {
+        switch note {
+        case .snoozed(let text, let cancel):
+            HStack(spacing: 4) {
+                Text(text).lineLimit(1)
+                Button(action: cancel) { Image(systemName: "xmark.circle.fill").font(.sbIcon(10)) }
+                    .buttonStyle(.borderless).help("Cancel the timed change and keep the current value")
+            }
+            .font(PT.caption).foregroundStyle(look.aspect.changed.color)
+        case .everywhere(let text, let reset):
+            quiet(text) {
+                Button(action: reset) { Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold)) }
+                    .buttonStyle(.borderless).help("Remove this repo's override")
+            }
+        case .follows:
+            Text("Follows Everywhere").font(PT.caption).foregroundStyle(look.faint.color)
+        case .defaultIs(let text, let undo, let snooze):
+            quiet(text) {
+                Button(action: undo) { Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold)) }
+                    .buttonStyle(.borderless).help("Back to the default")
+                if let snooze { snooze }
+            }
+        }
+    }
+
+    private func quiet<Extra: View>(_ text: String, @ViewBuilder _ extra: () -> Extra) -> some View {
+        HStack(spacing: 4) { Text(text).font(PT.caption); extra() }.foregroundStyle(look.faint.color)
+    }
+}
+
+/// Reads whether the keyboard is on a row, so the row can show its slot.
+private struct KitFocusReader<Content: View>: View {
+    @ObservedObject var rows: KeyRows
+    let key: String?
+    let content: (Bool) -> Content
+    var body: some View { content(key != nil && rows.focused == key) }
+}
+
+/// Column widths every row shares, so marks, controls, words and slots line up down a panel.
+private enum KitCol {
+    static var mark: CGFloat { si(18) }
+    static var control: CGFloat { sw(112) }
+    static var state: CGFloat { sw(48) }
+    static var slot: CGFloat { sw(34) }
+    static var gap: CGFloat { sc(6) }
+    static var lead: CGFloat { sc(9) }
+    static var trail: CGFloat { sc(6) }
+    static var height: CGFloat { sc(26) }
+}
+
+// ── Row ─────────────────────────────────────────────────────────────────────
+
+/// One line of a panel tab: a mark, a name with an optional grey detail, one control,
+/// a state word, and a slot of small buttons that shows when the pointer is over the row
+/// or the keyboard is on it. A pending mark takes the slot while a change is saving.
+/// With `below` it grows a second band (a level slider) under the name and state.
+struct KitRow<Control: View, Slot: View>: View {
+    var key: String?
+    var keys: RowKeyActions?
+    var mark: KitMark
+    var name: String
+    var detail: String?
+    var detailLines: Int
+    var state: KitState?
+    var note: RowNote?
+    var failure: KitFailure?
+    var pending: Date?
+    var indent: Bool
+    var below: AnyView?
+    let control: Control
+    let slot: Slot
+
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
+    @Environment(\.panelSpace) private var space
+    @State private var hover = false
+
+    private var hasControl: Bool { !(Control.self is EmptyView.Type) }
+
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
+         failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false, below: AnyView? = nil,
+         @ViewBuilder control: () -> Control, @ViewBuilder slot: () -> Slot) {
+        self.key = key; self.keys = keys; self.mark = mark; self.name = name; self.detail = detail
+        self.detailLines = detailLines; self.state = state; self.note = note; self.failure = failure
+        self.pending = pending; self.indent = indent; self.below = below
+        self.control = control(); self.slot = slot()
+    }
+
+    var body: some View {
+        KitFocusReader(rows: KeyRows.forSpace(space), key: key) { focused in
+            registered(focused)
+        }
+    }
+
+    @ViewBuilder private func registered(_ focused: Bool) -> some View {
+        if let key, let keys { laidOut(focused).keyRow(key, keys) } else { laidOut(focused) }
+    }
+
+    private func laidOut(_ focused: Bool) -> some View {
+        let showSlot = hover || focused
+        return VStack(spacing: 0) {
+            HStack(spacing: KitCol.gap) {
+                markView.frame(width: KitCol.mark)
+                nameColumn.frame(maxWidth: .infinity, alignment: .leading)
+                if hasControl { control.frame(width: KitCol.control, alignment: .trailing) }
+                stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1)
+                slotColumn(showSlot)
+            }
+            .padding(.leading, KitCol.lead + (indent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
+            .frame(minHeight: KitCol.height)
+            if let below {
+                below.padding(.leading, KitCol.lead + KitCol.mark + KitCol.gap)
+                    .padding(.trailing, KitCol.trail + KitCol.slot + KitCol.gap).padding(.bottom, sc(8))
+            }
+            if let failure {
+                RowFailure(message: failure.message, retry: failure.retry, dismiss: failure.dismiss)
+            }
+        }
+        .background(hover && !focused ? look.cardHover.color.opacity(0.55) : .clear)
+        .overlay(alignment: .leading) {
+            if indent {
+                Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+    }
+
+    /// The slot's column is always reserved, even when nothing is in it, so state words line up down a card.
+    private func slotColumn(_ show: Bool) -> some View {
+        ZStack(alignment: .trailing) {
+            Color.clear.frame(width: KitCol.slot, height: 0)
+            if let pending { PendingMark(since: pending) }
+            else { slot.opacity(show ? 1 : 0).animation(Motion.fast, value: show) }
+        }
+        .frame(width: KitCol.slot, alignment: .trailing)
+    }
+
+    @ViewBuilder private var markView: some View {
+        switch mark {
+        case .symbol(let s):
+            Image(systemName: s).font(.sbIcon(12)).foregroundStyle(look.line(lineSpace).color)
+        case .lamp(let a, let hold):
+            KitLamp(aspect: a, hold: hold)
+        case .none:
+            Color.clear.frame(height: 0)
+        }
+    }
+
+    private var nameColumn: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 0) {
+                Text(name).font(PT.label).nameFit(name).layoutPriority(1)
+                if let detail, detailLines <= 1 {
+                    Text(detail).font(.sb(12)).foregroundStyle(look.faint.color)
+                        .lineLimit(1).truncationMode(.tail).help(detail).padding(.leading, sc(8))
+                }
+            }
+            if let detail, detailLines > 1 {
+                Text(detail).font(PT.caption).foregroundStyle(look.faint.color)
+                    .lineLimit(detailLines).fixedSize(horizontal: false, vertical: true)
+            }
+            if let note { RowNoteView(note: note) }
+        }
+        .padding(.vertical, sc(3))
+    }
+
+    @ViewBuilder private var stateView: some View {
+        if let s = state {
+            let style: Color = s.aspect.map { look.word($0).color } ?? (s.dim ? Color.secondary : Color.primary)
+            Text(s.text).font(s.figure ? PT.figure(17) : PT.label.monospacedDigit())
+                .foregroundStyle(style).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+        } else {
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+}
+
+extension KitRow where Control == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
+         failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false, below: AnyView? = nil,
+         @ViewBuilder slot: () -> Slot) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, detailLines: detailLines, state: state,
+                  note: note, failure: failure, pending: pending, indent: indent, below: below,
+                  control: { EmptyView() }, slot: slot)
+    }
+}
+
+extension KitRow where Slot == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
+         failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false, below: AnyView? = nil,
+         @ViewBuilder control: () -> Control) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, detailLines: detailLines, state: state,
+                  note: note, failure: failure, pending: pending, indent: indent, below: below,
+                  control: control, slot: { EmptyView() })
+    }
+}
+
+extension KitRow where Control == EmptyView, Slot == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
+         failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false, below: AnyView? = nil) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, detailLines: detailLines, state: state,
+                  note: note, failure: failure, pending: pending, indent: indent, below: below,
+                  control: { EmptyView() }, slot: { EmptyView() })
+    }
+}
+
+// ── Switch row ──────────────────────────────────────────────────────────────
+
+/// A row whose control is a switch in the space's line colour, with its state in words
+/// ("On" or "Off", or "Allowed" or "Blocked" for a permission, a block drawn in the stop colour).
+struct KitSwitchRow<Extra: View, Slot: View>: View {
+    var key: String?
+    var keys: RowKeyActions?
+    var mark: KitMark = .none
+    var name: String
+    var detail: String?
+    let isOn: Binding<Bool>
+    var permission = false
+    var pending: Date?
+    var disabled = false
+    var note: RowNote?
+    var failure: KitFailure?
+    let extra: Extra
+    let slot: Slot
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
+
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String, detail: String? = nil,
+         isOn: Binding<Bool>, permission: Bool = false, pending: Date? = nil, disabled: Bool = false,
+         note: RowNote? = nil, failure: KitFailure? = nil,
+         @ViewBuilder extra: () -> Extra, @ViewBuilder slot: () -> Slot) {
+        self.key = key; self.keys = keys; self.mark = mark; self.name = name; self.detail = detail
+        self.isOn = isOn; self.permission = permission; self.pending = pending; self.disabled = disabled
+        self.note = note; self.failure = failure; self.extra = extra(); self.slot = slot()
+    }
+
+    private var word: KitState {
+        let on = isOn.wrappedValue
+        if permission { return on ? KitState("Allowed") : KitState("Blocked", aspect: .stop) }
+        return KitState(on ? "On" : "Off", dim: !on)
+    }
+
+    var body: some View {
+        KitRow(key: key, keys: keys, mark: mark, name: name, detail: detail, state: word, note: note,
+               failure: failure, pending: pending,
+               control: {
+                   HStack(spacing: sc(6)) {
+                       extra
+                       Toggle("", isOn: isOn).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
+                           .tint(look.line(lineSpace).color).disabled(disabled)
+                   }
+               },
+               slot: { slot })
+    }
+}
+
+extension KitSwitchRow where Extra == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String, detail: String? = nil,
+         isOn: Binding<Bool>, permission: Bool = false, pending: Date? = nil, disabled: Bool = false,
+         note: RowNote? = nil, failure: KitFailure? = nil, @ViewBuilder slot: () -> Slot) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, isOn: isOn, permission: permission,
+                  pending: pending, disabled: disabled, note: note, failure: failure, extra: { EmptyView() }, slot: slot)
+    }
+}
+
+extension KitSwitchRow where Slot == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String, detail: String? = nil,
+         isOn: Binding<Bool>, permission: Bool = false, pending: Date? = nil, disabled: Bool = false,
+         note: RowNote? = nil, failure: KitFailure? = nil, @ViewBuilder extra: () -> Extra) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, isOn: isOn, permission: permission,
+                  pending: pending, disabled: disabled, note: note, failure: failure, extra: extra, slot: { EmptyView() })
+    }
+}
+
+extension KitSwitchRow where Extra == EmptyView, Slot == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String, detail: String? = nil,
+         isOn: Binding<Bool>, permission: Bool = false, pending: Date? = nil, disabled: Bool = false,
+         note: RowNote? = nil, failure: KitFailure? = nil) {
+        self.init(key: key, keys: keys, mark: mark, name: name, detail: detail, isOn: isOn, permission: permission,
+                  pending: pending, disabled: disabled, note: note, failure: failure,
+                  extra: { EmptyView() }, slot: { EmptyView() })
+    }
+}
+
+// ── Segmented choice, slider ────────────────────────────────────────────────
+
+/// A choice of two or three words that fills the control column, tinted in the line colour.
+struct KitSegment<ID: Hashable>: View {
+    let options: [(id: ID, label: String)]
+    let selection: Binding<ID>
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
+
+    var body: some View {
+        Picker("", selection: selection) {
+            ForEach(options.indices, id: \.self) { Text(options[$0].label).tag(options[$0].id) }
+        }
+        .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
+        .tint(look.line(lineSpace).color)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A 0 to 1 slider in the line colour; with `ruler` a row of ticks under the track, drawn once.
+struct KitSlider: View {
+    let value: Binding<Double>
+    var ruler = false
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Slider(value: value, in: 0...1, onEditingChanged: onEditingChanged)
+                .sbControlSize(.mini).tint(look.line(lineSpace).color)
+            if ruler { KitRuler().padding(.horizontal, sc(7)) }
+        }
+    }
+}
+
+private struct KitRuler: View {
+    @Environment(\.look) private var look
+    var body: some View {
+        Canvas { ctx, size in
+            let rail = look.trackRail.color.opacity(0.5)
+            for i in 0...20 {
+                let x = size.width * CGFloat(i) / 20
+                ctx.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: size.height)), with: .color(rail))
+            }
+        }
+        .frame(height: sc(6)).allowsHitTesting(false)
+    }
+}
+
+// ── Board row ───────────────────────────────────────────────────────────────
+
+/// A line of a departure board: a lamp, a name with a grey small word, a state word in
+/// the colour of its aspect, and a slot of buttons that shows on hover.
+struct KitBoardRow<Slot: View>: View {
+    let lamp: Aspect
+    var hold = false
+    let name: String
+    var small: String?
+    var state: String?
+    var tint: Aspect?
+    @ViewBuilder let slot: Slot
+    @Environment(\.look) private var look
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: KitCol.gap) {
+            KitLamp(aspect: lamp, hold: hold).frame(width: KitCol.mark)
+            HStack(spacing: 0) {
+                Text(name).font(PT.label).nameFit(name).layoutPriority(1)
+                if let small {
+                    Text(small).font(.sb(12)).foregroundStyle(look.faint.color).lineLimit(1).padding(.leading, sc(7))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let state {
+                Text(state).font(PT.label.monospacedDigit()).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(tint.map { look.word($0).color } ?? Color.primary)
+            }
+            ZStack(alignment: .trailing) {
+                Color.clear.frame(width: KitCol.slot, height: 0)
+                slot.opacity(hover ? 1 : 0).animation(Motion.fast, value: hover)
+            }
+            .frame(width: KitCol.slot, alignment: .trailing)
+        }
+        .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
+        .frame(minHeight: KitCol.height)
+        .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+    }
+}
+
+extension KitBoardRow where Slot == EmptyView {
+    init(lamp: Aspect, hold: Bool = false, name: String, small: String? = nil, state: String? = nil, tint: Aspect? = nil) {
+        self.init(lamp: lamp, hold: hold, name: name, small: small, state: state, tint: tint, slot: { EmptyView() })
+    }
+}
+
+// ── A gallery of every part, for a picture ──────────────────────────────────
+
+/// Every Kit part in one view: a switch in each space's line colour, a segmented
+/// choice, a slider, the three kinds of second line and a board. It is drawn only by
+/// `--snapshot-kit`, to check the parts against the platform controls in dark and light.
+struct KitGallery: View {
+    @State private var on = true
+    @State private var off = false
+    @State private var choice = "allow"
+    @State private var level = 0.62
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sc(7)) {
+            KitSection(title: "Switches", icon: "switch.2")
+            KitCard {
+                VStack(spacing: 0) {
+                    ForEach(Array(Visibility.spaces.enumerated()), id: \.offset) { i, s in
+                        if i > 0 { KitRule() }
+                        KitSwitchRow(mark: .symbol(Icons.space[s.id] ?? "circle"), name: s.title, detail: "line \(s.id)",
+                                     isOn: i % 2 == 0 ? $on : $off)
+                            .environment(\.lineSpace, s.id)
+                    }
+                    KitRule()
+                    KitSwitchRow(mark: .symbol("hand.raised"), name: "Push to main", isOn: $off, permission: true)
+                }
+            }
+            KitSection(title: "Choice and level")
+            KitCard {
+                VStack(spacing: 0) {
+                    KitRow(mark: .symbol("lock.shield"), name: "Seats", state: nil,
+                           control: { KitSegment(options: [("prefer", "Prefer"), ("allow", "Allow"), ("block", "Block")],
+                                                 selection: $choice) })
+                    KitRule()
+                    KitRow(mark: .symbol("sun.max.fill"), name: "Built-in display", state: KitState("\(Int(level * 100))%"),
+                           control: { KitSlider(value: $level) })
+                    KitRule()
+                    KitRow(mark: .symbol("speaker.wave.2.fill"), name: "MacBook Pro Speakers",
+                           state: KitState("\(Int(level * 100))%", figure: true),
+                           below: AnyView(KitSlider(value: $level, ruler: true)),
+                           slot: { Image(systemName: "speaker.wave.1").font(.sbIcon(12)).foregroundStyle(.secondary) })
+                }
+            }
+            // drawn in Around's teal, so the line colour can be told from the accent
+            .environment(\.lineSpace, "around")
+            KitSection(title: "Second lines")
+            KitCard {
+                VStack(spacing: 0) {
+                    KitRow(mark: .symbol("moon"), name: "Stay awake", state: KitState("On"),
+                           note: .snoozed(text: "→ off in 2h", cancel: {}))
+                    KitRule()
+                    KitRow(mark: .symbol("bolt"), name: "Auto-approve reads", state: KitState("Off", dim: true),
+                           note: .defaultIs(text: "Default is On", undo: {}))
+                    KitRule()
+                    KitRow(mark: .symbol("folder"), name: "Block pushes", state: KitState("On"),
+                           note: .everywhere(text: "Everywhere is Off", reset: {}))
+                    KitRule()
+                    KitRow(mark: .symbol("folder"), name: "Block force pushes", state: KitState("On"), note: .follows)
+                }
+            }
+            KitSection(title: "Board")
+            KitCard(title: "Now", count: 4, board: true) {
+                VStack(spacing: 0) {
+                    KitBoardRow(lamp: .caution, name: "Approvals", small: "2 asking", state: "Waiting", tint: .caution)
+                    KitRule()
+                    KitBoardRow(lamp: .stop, name: "Hosts", small: "mac-mini", state: "Down", tint: .stop)
+                    KitRule()
+                    KitBoardRow(lamp: .clear, name: "Lights", small: "3 on", state: "Clear", tint: .clear)
+                    KitRule()
+                    KitBoardRow(lamp: .idle, name: "Timers", state: "None")
+                    KitRule()
+                    KitBoardRow(lamp: .caution, hold: true, name: "Stand down", small: "at 95%")
+                }
+            }
+        }
+        .padding(PT.gap)
+        .frame(width: PT.width)
+    }
+}

@@ -281,6 +281,7 @@ enum Icons {
         "Display": "sun.max",
         "Wi-Fi": "wifi",
         "Bluetooth": "dot.radiowaves.left.and.right",
+        "Radios": "antenna.radiowaves.left.and.right",
         "Lights": "lightbulb.led",
         "Console": "server.rack",
         "Hosts": "laptopcomputer.and.iphone",

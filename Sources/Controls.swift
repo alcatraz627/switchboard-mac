@@ -284,185 +284,182 @@ struct ControlsTabView: View {
     @State private var brightDraft: Float?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SBStyle.gap) {
-            // Sound and Display take two rows each: the name with its buttons, then the slider with its level.
-            section("Sound") {
-                row(icon: controls.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    title: controls.outputs.first { $0.id == controls.output }?.name ?? "No output",
-                    caption: controls.volume == nil ? "volume set on the device" : nil,
-                    keys: ("sound", RowKeyActions(toggle: controls.muted == nil ? nil : { controls.toggleMute() },
-                                                  step: controls.volume == nil ? nil : { by in
-                                                      let v = sliderStep(volumeDraft ?? controls.volume ?? 0, by: by)
-                                                      volumeDraft = nil; controls.setVolume(v)
-                                                  }))) {
-                    if controls.muted != nil {
-                        Button { controls.toggleMute() } label: {
-                            Image(systemName: controls.muted == true ? "speaker.slash" : "speaker.wave.1")
-                                .font(.sbIcon(12)).frame(width: si(18), height: si(16))
-                        }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
-                        .help(controls.muted == true ? "Unmute" : "Mute")
-                    }
-                    outputMenu
-                }
-                if let v = controls.volume {
-                    let shown = volumeDraft ?? v
-                    slider("controls.volume", value: shown, level: controls.muted == true ? "muted" : "\(Int((shown * 100).rounded()))%",
-                           set: { volumeDraft = $0 }, commit: { controls.setVolume($0); volumeDraft = nil })
-                }
-                failure("output"); failure("volume")
+        VStack(alignment: .leading, spacing: sc(7)) {
+            soundGroup
+            displayGroup
+            radiosGroup
+        }
+        .padding(SBStyle.gap)
+        .environment(\.lineSpace, Visibility.space(of: "controls") ?? "")
+    }
+
+    // ── Groups ──
+
+    /// Sound takes one tall row: the output's name, the level as a figure, then the slider with its ruler.
+    @ViewBuilder private var soundGroup: some View {
+        if !Visibility.sectionHidden("controls", "Sound") {
+            group("Sound") {
+                KitRow(key: "ctl-sound", keys: soundKeys,
+                       mark: .symbol(controls.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill"),
+                       name: controls.outputs.first { $0.id == controls.output }?.name ?? "No output",
+                       state: controls.volume == nil
+                           ? KitState("volume set on the device", dim: true)
+                           : KitState(controls.muted == true ? "muted" : "\(Int(((volumeDraft ?? controls.volume ?? 0) * 100).rounded()))%", figure: true),
+                       failure: failure("output", "volume"),
+                       below: controls.volume.map { v in
+                           let shown = volumeDraft ?? v
+                           return AnyView(
+                               KitSlider(value: Binding(get: { Double(shown) }, set: { volumeDraft = Float($0) }), ruler: true,
+                                         onEditingChanged: { editing in if !editing { controls.setVolume(shown); volumeDraft = nil } })
+                                   // up raises it, down lowers it, the way a volume wheel turns
+                                   .scrollSteps("controls.volume", inContent: true, stepper: .slider()) { by in
+                                       let v = sliderStep(shown, by: -by)
+                                       volumeDraft = v; controls.setVolume(v); volumeDraft = nil
+                                   })
+                       },
+                       slot: {
+                           HStack(spacing: 1) {
+                               if controls.muted != nil {
+                                   slotButton(controls.muted == true ? "speaker.slash" : "speaker.wave.1",
+                                              help: controls.muted == true ? "Unmute" : "Mute") { controls.toggleMute() }
+                               }
+                               outputMenu
+                           }
+                       })
             }
+        }
+    }
+
+    @ViewBuilder private var displayGroup: some View {
+        if !Visibility.sectionHidden("controls", "Display") {
             if controls.brightness == nil && controls.loaded {
-                section("Display") { unavailable("The built-in display's brightness is not available (no built-in screen, or the lid is closed).") }
+                group("Display") { unavailable("The built-in display's brightness is not available (no built-in screen, or the lid is closed).") }
             }
             if let b = controls.brightness {
-                section("Display") {
-                    row(icon: "sun.max.fill", title: "Built-in display", caption: nil,
-                        keys: ("display", RowKeyActions(step: { by in
-                            let v = sliderStep(brightDraft ?? b, by: by)
-                            brightDraft = nil; controls.setBrightness(v)
-                        }))) { EmptyView() }
-                    let shown = brightDraft ?? b
-                    slider("controls.brightness", value: shown, level: "\(Int((shown * 100).rounded()))%",
-                           set: { brightDraft = $0; controls.setBrightness($0) }, commit: { _ in brightDraft = nil })
-                    failure("brightness")
-                }
-            }
-            if controls.wifiOn == nil && controls.loaded {
-                section("Wi-Fi") { unavailable("This Mac has no Wi-Fi interface, or macOS would not report it.") }
-            }
-            if let on = controls.wifiOn {
-                section("Wi-Fi", titled: false) {
-                    row(icon: on ? "wifi" : "wifi.slash", title: "Wi-Fi",
-                        caption: !on ? nil : controls.ssid ?? (controls.locationAllowed ? "not connected" : "connected · name hidden by macOS"),
-                        captionIsName: on && controls.ssid != nil,
-                        keys: ("wifi", RowKeyActions(toggle: controls.busy.contains("wifi") ? nil : {
-                            if on && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
-                            controls.setWiFi(!on)
-                        }))) {
-                        if on && controls.ssid == nil && !controls.locationAllowed {
-                            Button("Show name") { controls.askLocation() }.buttonStyle(.link).font(SBStyle.caption)
-                                .help("macOS shows the network name only to apps with Location access")
-                        }
-                        if controls.busy.contains("wifi") { PendingMark(since: controls.busySince["wifi"] ?? Date()) }
-                        SwitchWord(on: on)
-                        Toggle("", isOn: Binding(get: { on }, set: { new in
-                            if !new && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
-                            controls.setWiFi(new)
-                        })).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-                            .disabled(controls.busy.contains("wifi"))
-                    }
-                    failure("wifi")
-                }
-            }
-            if let on = controls.btOn {
-                section("Bluetooth", titled: false) {
-                    row(icon: "dot.radiowaves.left.and.right", title: "Bluetooth",
-                        caption: on && controls.btListed ? "\(controls.btDevices.filter(\.connected).count) connected" : nil,
-                        keys: ("bluetooth", RowKeyActions(toggle: controls.busy.contains("bluetooth") ? nil : {
-                            if on && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
-                            controls.setBluetooth(!on)
-                        }))) {
-                        if controls.busy.contains("bluetooth") { PendingMark(since: controls.busySince["bluetooth"] ?? Date()) }
-                        SwitchWord(on: on)
-                        Toggle("", isOn: Binding(get: { on }, set: { new in
-                            if !new && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
-                            controls.setBluetooth(new)
-                        })).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-                            .disabled(controls.busy.contains("bluetooth"))
-                    }
-                    failure("bluetooth")
-                    if on && controls.btListed && controls.btDevices.isEmpty {
-                        Divider().padding(.leading, SBStyle.rowH + 26)
-                        row(icon: "questionmark.circle", title: "No devices shown",
-                            caption: "No paired devices, or Bluetooth access is off for this app in System Settings.", indent: 14) { EmptyView() }
-                    }
-                    if on {
-                        ForEach(controls.btDevices) { d in
-                            Divider().padding(.leading, SBStyle.rowH + 26)
-                            row(icon: d.connected ? "checkmark.circle.fill" : "circle", title: d.name,
-                                caption: d.connected ? "connected" : "paired", indent: 14,
-                                keys: ("bt-" + d.id, RowKeyActions(toggle: controls.busy.contains(d.id) ? nil : { controls.toggleDevice(d) }))) {
-                                if controls.busy.contains(d.id) { PendingMark(since: controls.busySince[d.id] ?? Date()) }
-                                Button { controls.toggleDevice(d) } label: {
-                                    Image(systemName: d.connected ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
-                                        .font(.sbIcon(12)).frame(width: si(18), height: si(16))
-                                }
-                                .buttonStyle(.borderless).foregroundStyle(.secondary)
-                                .help(d.connected ? "Disconnect" : "Connect")
-                                .disabled(controls.busy.contains(d.id))
-                            }
-                            failure(d.id)
-                        }
-                    }
+                let shown = brightDraft ?? b
+                group("Display") {
+                    KitRow(key: "ctl-display",
+                           keys: RowKeyActions(step: { by in
+                               let v = sliderStep(brightDraft ?? b, by: by)
+                               brightDraft = nil; controls.setBrightness(v)
+                           }),
+                           mark: .symbol("sun.max.fill"), name: "Built-in display",
+                           state: KitState("\(Int((shown * 100).rounded()))%"),
+                           failure: failure("brightness"),
+                           control: {
+                               KitSlider(value: Binding(get: { Double(shown) }, set: { brightDraft = Float($0); controls.setBrightness(Float($0)) }),
+                                         onEditingChanged: { editing in if !editing { brightDraft = nil } })
+                                   .scrollSteps("controls.brightness", inContent: true, stepper: .slider()) { by in
+                                       let v = sliderStep(shown, by: -by)
+                                       brightDraft = v; controls.setBrightness(v); brightDraft = nil
+                                   }
+                           })
                 }
             }
         }
-        .padding(SBStyle.gap)
+    }
+
+    /// Wi-Fi and Bluetooth share one card under a Radios plate.
+    @ViewBuilder private var radiosGroup: some View {
+        let wifiShown = !Visibility.sectionHidden("controls", "Wi-Fi") && (controls.wifiOn != nil || controls.loaded)
+        let btShown = !Visibility.sectionHidden("controls", "Bluetooth") && controls.btOn != nil
+        if wifiShown || btShown {
+            group("Radios") {
+                if wifiShown { wifiRows }
+                if wifiShown && btShown { KitRule() }
+                if btShown, let on = controls.btOn { bluetoothRows(on) }
+            }
+        }
+    }
+
+    @ViewBuilder private var wifiRows: some View {
+        if let on = controls.wifiOn {
+            KitSwitchRow(key: "ctl-wifi",
+                         keys: RowKeyActions(toggle: controls.busy.contains("wifi") ? nil : {
+                             if on && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
+                             controls.setWiFi(!on)
+                         }),
+                         mark: .symbol(on ? "wifi" : "wifi.slash"), name: "Wi-Fi",
+                         detail: !on ? nil : controls.ssid ?? (controls.locationAllowed ? "not connected" : "connected · name hidden by macOS"),
+                         isOn: Binding(get: { on }, set: { new in
+                             if !new && !confirm("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
+                             controls.setWiFi(new)
+                         }),
+                         pending: controls.busy.contains("wifi") ? controls.busySince["wifi"] ?? Date() : nil,
+                         disabled: controls.busy.contains("wifi"),
+                         failure: failure("wifi"),
+                         extra: {
+                             if on && controls.ssid == nil && !controls.locationAllowed {
+                                 Button("Show name") { controls.askLocation() }.buttonStyle(.link).font(SBStyle.caption)
+                                     .help("macOS shows the network name only to apps with Location access")
+                             }
+                         })
+        } else {
+            unavailable("This Mac has no Wi-Fi interface, or macOS would not report it.")
+        }
+    }
+
+    @ViewBuilder private func bluetoothRows(_ on: Bool) -> some View {
+        KitSwitchRow(key: "ctl-bluetooth",
+                     keys: RowKeyActions(toggle: controls.busy.contains("bluetooth") ? nil : {
+                         if on && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
+                         controls.setBluetooth(!on)
+                     }),
+                     mark: .symbol("dot.radiowaves.left.and.right"), name: "Bluetooth",
+                     detail: on && controls.btListed ? "\(controls.btDevices.filter(\.connected).count) connected" : nil,
+                     isOn: Binding(get: { on }, set: { new in
+                         if !new && !confirm("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
+                         controls.setBluetooth(new)
+                     }),
+                     pending: controls.busy.contains("bluetooth") ? controls.busySince["bluetooth"] ?? Date() : nil,
+                     disabled: controls.busy.contains("bluetooth"),
+                     failure: failure("bluetooth"))
+        if on && controls.btListed && controls.btDevices.isEmpty {
+            KitRule()
+            KitRow(mark: .symbol("questionmark.circle"), name: "No devices shown",
+                   detail: "No paired devices, or Bluetooth access is off for this app in System Settings.",
+                   detailLines: 3, indent: true)
+        }
+        if on {
+            ForEach(controls.btDevices) { d in
+                KitRule()
+                KitRow(key: "ctl-bt-" + d.id,
+                       keys: RowKeyActions(toggle: controls.busy.contains(d.id) ? nil : { controls.toggleDevice(d) }),
+                       mark: .symbol(d.connected ? "checkmark.circle.fill" : "circle"), name: d.name,
+                       state: KitState(d.connected ? "connected" : "paired", dim: true),
+                       failure: failure(d.id),
+                       pending: controls.busy.contains(d.id) ? controls.busySince[d.id] ?? Date() : nil, indent: true,
+                       control: {
+                           Button(d.connected ? "Disconnect" : "Connect") { controls.toggleDevice(d) }
+                               .buttonStyle(.link).font(SBStyle.caption).disabled(controls.busy.contains(d.id))
+                       })
+            }
+        }
     }
 
     // ── Pieces ──
 
-    /// `titled: false` drops the header where the card's first row already carries the same name.
-    @ViewBuilder private func section<C: View>(_ name: String, titled: Bool = true, @ViewBuilder _ content: () -> C) -> some View {
-        if !Visibility.sectionHidden("controls", name) {
-            VStack(alignment: .leading, spacing: 5) {
-                if titled { GroupHeader(name: name) }
-                Card { VStack(alignment: .leading, spacing: 0) { content() } }
-            }
+    /// A plate over one card of rows.
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: sc(3)) {
+            KitSection(title: title)
+            KitCard { VStack(alignment: .leading, spacing: 0) { content() } }
         }
     }
 
-    /// A row's title is always a name (a device, a network), so it stays on
-    /// one line and gives up its middle when it does not fit.
-    /// `keys` makes the row reachable by ↑/↓ and gives Space, ← and → their jobs.
-    @ViewBuilder private func row<C: View>(icon: String, title: String, caption: String?, captionIsName: Bool = false, indent: CGFloat = 0,
-                                           keys: (id: String, actions: RowKeyActions)? = nil,
-                                           @ViewBuilder trailing: () -> C) -> some View {
-        if let k = keys {
-            rowBody(icon: icon, title: title, caption: caption, captionIsName: captionIsName, indent: indent, trailing: trailing)
-                .keyRow("ctl-" + k.id, k.actions)
-        } else {
-            rowBody(icon: icon, title: title, caption: caption, captionIsName: captionIsName, indent: indent, trailing: trailing)
-        }
+    private var soundKeys: RowKeyActions {
+        RowKeyActions(toggle: controls.muted == nil ? nil : { controls.toggleMute() },
+                      step: controls.volume == nil ? nil : { by in
+                          let v = sliderStep(volumeDraft ?? controls.volume ?? 0, by: by)
+                          volumeDraft = nil; controls.setVolume(v)
+                      })
     }
 
-    private func rowBody<C: View>(icon: String, title: String, caption: String?, captionIsName: Bool, indent: CGFloat,
-                                  @ViewBuilder trailing: () -> C) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.sbIcon(12)).foregroundStyle(.secondary).frame(width: si(18))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(SBStyle.label).nameFit(title)
-                if let caption {
-                    if captionIsName {
-                        Text(caption).font(SBStyle.caption).foregroundStyle(.secondary).nameFit(caption)
-                    } else {
-                        Text(caption).font(SBStyle.caption).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 6)
-            trailing()
+    private func slotButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.sbIcon(12)).frame(width: si(16), height: si(16))
         }
-        .padding(.leading, SBStyle.rowH + indent).padding(.trailing, SBStyle.rowH).padding(.vertical, SBStyle.rowV + 1)
-    }
-
-    /// The level slider: scrolling over it moves it 5% a notch, and its level reads at the end.
-    private func slider(_ id: String, value: Float, level: String,
-                        set: @escaping (Float) -> Void, commit: @escaping (Float) -> Void) -> some View {
-        HStack(spacing: 8) {
-            Slider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }), in: 0...1,
-                   onEditingChanged: { editing in if !editing { commit(value) } })
-                .sbControlSize(.mini)
-            Text(level).font(SBStyle.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: sw(40), alignment: .trailing)
-        }
-        .padding(.leading, SBStyle.rowH + 26).padding(.trailing, SBStyle.rowH).padding(.bottom, SBStyle.rowV + 2)
-        // up raises it, down lowers it, the way a volume wheel turns
-        .scrollSteps(id, inContent: true, stepper: .slider()) { by in
-            let v = sliderStep(value, by: -by)
-            set(v); commit(v)
-        }
+        .buttonStyle(.borderless).foregroundStyle(.secondary).help(help)
     }
 
     private var outputMenu: some View {
@@ -472,6 +469,7 @@ struct ControlsTabView: View {
             }
         } label: {
             Image(systemName: "hifispeaker.2").font(.sbIcon(12)).foregroundStyle(.secondary)
+                .frame(width: si(16), height: si(16))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Choose the output")
@@ -481,9 +479,10 @@ struct ControlsTabView: View {
         ReadingStatus(state: .unavailable(why)).padding(.horizontal, SBStyle.rowH).padding(.vertical, SBStyle.rowV + 2)
     }
 
-    @ViewBuilder private func failure(_ key: String) -> some View {
-        if let f = controls.failures[key] {
-            RowFailure(message: f, dismiss: { controls.failures[key] = nil })
+    /// The first failure recorded under any of these keys, with a way to dismiss it.
+    private func failure(_ keys: String...) -> KitFailure? {
+        keys.first { controls.failures[$0] != nil }.map { k in
+            KitFailure(message: controls.failures[k] ?? "", dismiss: { controls.failures[k] = nil })
         }
     }
 
