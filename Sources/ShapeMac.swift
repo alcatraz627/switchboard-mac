@@ -155,7 +155,7 @@ struct ServicesFocal: View {
                 }.font(PT.caption).foregroundStyle(.secondary).contentShape(Rectangle())
             }
             .buttonStyle(KitPressStyle())
-            .help("features/dev-servers.md: the three tiers and how ports are claimed")
+            .help("features/dev-servers.md: tiers and how ports are claimed")
         })
     }
 }

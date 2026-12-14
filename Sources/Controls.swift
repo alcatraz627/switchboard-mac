@@ -391,7 +391,7 @@ struct ControlsTabView: View {
                          extra: {
                              if on && controls.ssid == nil && !controls.locationAllowed {
                                  Button("Show name") { controls.askLocation() }.buttonStyle(.link).font(SBStyle.caption)
-                                     .help("macOS shows the network name only to apps with Location access")
+                                     .help("macOS needs Location access to show the network")
                              }
                          })
         } else {

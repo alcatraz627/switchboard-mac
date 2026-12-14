@@ -332,7 +332,7 @@ struct SessionsPage: View {
                         SessionActions.openHub { failed = $0 }
                     } label: { Label("Hub", systemImage: "rectangle.grid.2x2") }
                         .buttonStyle(.borderless).font(.sb(11.5))
-                        .help("Open the session hub's board: every session, past ones too, with search. Middle-click to open it in the browser.")
+                        .help("Every session, past ones too; middle-click for browser")
                         .onMiddleClick("shub", space: cardSpace) { failed = nil; SessionActions.openHub(inBrowser: true) { failed = $0 } }
                     Spacer()
                 }
@@ -376,7 +376,7 @@ struct SessionsPage: View {
             if c.idle > 0 { item(.idle, c.idle, "idle") }
             Spacer(minLength: 4)
             Text(String(format: "$%.0f", spend)).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize()
-                .help("What the open sessions have cost so far: $\(String(format: "%.2f", spend))")
+                .help("Open sessions have cost $\(String(format: "%.2f", spend))")
             if let t = store.lastScan {
                 LiveClock(every: 1) { now in
                     Text(SessionScan.age(since: t, now: now) == "now" ? "\(max(0, Int(now.timeIntervalSince(t))))s ago" : SessionScan.age(since: t, now: now) + " ago")

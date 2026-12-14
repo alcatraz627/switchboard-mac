@@ -375,7 +375,7 @@ private struct TimersList: View {
             Text("Run on").font(.sb(10.5)).foregroundStyle(.secondary)
             DevicePicker(phone: Binding(get: { device == Runs.other }, set: { device = $0 ? Runs.other : Runs.me }))
         }
-        .help("Which device runs the next timer; a phone timer waits until the phone picks it up")
+        .help("Which device runs it; phones wait for pickup")
     }
 
     var body: some View {
@@ -408,7 +408,7 @@ private struct TimersList: View {
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(Capsule().fill(timerColor(color ?? "blue").opacity(0.25)))
                     }
-                    .help("Pick how long; the timer starts at once (Enter in the label opens this)")
+                    .help("Pick a length; it starts at once")
                 }
                 // the run-on choice, the templates every device shares, then the last few timers, to start again in one click
                 FlowLayout(spacing: 5) {
@@ -491,7 +491,7 @@ private struct TimersList: View {
                             .buttonStyle(.link).font(PT.caption)
                         Button("Clear") { old.forEach { timers.remove($0) } }
                             .buttonStyle(.link).font(PT.caption)
-                            .help("Remove the \(old.count) timers that went off over a day ago")
+                            .help("Remove \(old.count) timers over a day old")
                     }
                     .padding(.horizontal, 4)
                 }

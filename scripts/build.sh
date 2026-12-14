@@ -57,6 +57,8 @@ case "$MODE" in
     exit 0 ;;
 esac
 
+source "$ROOT/scripts/sdk.sh"
+
 # ── Build the bundle ────────────────────────────────────────────────────────
 echo "Building $APP_NAME $VERSION"
 STAGE="$ROOT/build/.stage"

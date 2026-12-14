@@ -319,7 +319,7 @@ struct PolicyPanel: View {
                 ForEach(outside.filter { $0.id == "approvals" }) { c in headerButton(c) }
                 if !unbounded {
                     headerIcon("pin.square", ring: "hdr.pindesk",
-                               help: "Pin \(current.title) to the desktop as a panel that stays up (⌘D)") {
+                               help: "Pin \(current.title) to the desktop (⌘D)") {
                         DeskPanels.shared.pin(.tab, current.id)
                     }
                     // pinned open: a click outside no longer closes the panel (⌘P)
@@ -579,7 +579,7 @@ struct AgentsTabView: View {
             .font(PT.caption)
         }
         .buttonStyle(.borderless)
-        .help("Where a change applies: everywhere, or one repository's override")
+        .help("Everywhere, or one repository's override")
         .popover(isPresented: $showScopes, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {
@@ -1515,7 +1515,7 @@ struct PolicyRowView: View {
                     .foregroundStyle(active ? AnyShapeStyle(look.aspect.changed.color) : AnyShapeStyle(.secondary))
             }
             .fixedSize()
-            .help("Change this later, keeping the current value until then")
+            .help("Change later; current value holds until then")
         }
     }
 }

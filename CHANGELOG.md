@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Every button is four words or fewer, and every tooltip eight.** `tests/ui_words.py` fails on a new one, including the row kit's `help:`.
+- The app builds again with the macOS 27.2 command line tools, which leave out the part SwiftUI now needs; `scripts/sdk.sh` falls back to the macOS 26 SDK.
+
 ## 0.5.0 (2026-12-03)
 
 - **Every control follows the control guide** (`docs/dev/controls.md`). Two-state choices are switches: a note's "Keep ringing until dismissed" and "Expire the note when it fires" were a menu item and a checkbox. This Mac or Phone is a two-segment picker on a timer and on a note's reminder. A choice of four or more, such as a reminder's repeat or a policy's snooze target, is a menu instead of crowded segments. Settings, Desk, Ring sound and Ring for are ordinary rows with keys, and the custom colours switch is one too. Every switch has its On or Off word beside it, on the Controls tab and Home as well. A tag's colour opens the same dot grid as a note's, and Later in the inbox opens the time picker.

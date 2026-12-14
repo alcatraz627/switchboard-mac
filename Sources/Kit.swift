@@ -316,7 +316,7 @@ private struct RowNoteView: View {
             HStack(spacing: 4) {
                 Text(text).lineLimit(1)
                 Button(action: cancel) { Image(systemName: "xmark.circle.fill").font(.sbIcon(10)) }
-                    .buttonStyle(.borderless).help("Cancel the timed change and keep the current value")
+                    .buttonStyle(.borderless).help("Cancel the timed change; keep the current value")
             }
             .font(PT.caption).foregroundStyle(look.aspect.changed.color)
         case .everywhere(let text, let reset, let snooze):

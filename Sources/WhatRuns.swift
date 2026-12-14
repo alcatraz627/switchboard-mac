@@ -438,10 +438,10 @@ enum WhatRuns {
         }
         if !isSelf {
             if disabled {
-                r.buttons = [RowButton(label: "Enable", kind: .run(act("enable")), help: "Let it run again, at login and on its schedule")]
+                r.buttons = [RowButton(label: "Enable", kind: .run(act("enable")), help: "Run at login and on its schedule")]
             } else {
                 r.buttons.append(RowButton(label: "Disable", kind: .run(act("disable")),
-                                           help: "Stop it and keep it off, even after a restart, until you enable it",
+                                           help: "Off until you enable it, restarts included",
                                            confirm: "Disable \(name)? It stops now and stays off after restarts until you press Enable."))
             }
         }

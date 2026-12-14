@@ -886,7 +886,7 @@ enum LibraryCatalog {
             return CatalogEntry(name: "/" + name, summary: Catalog.firstSentence(desc), details: details, path: path,
                                 tag: "parked",
                                 actions: [RowButton(label: "Copy", kind: .copy(cmd),
-                                                    help: "Copy the command that installs it into the current project")])
+                                                    help: "Copy its install command for this project")])
         }
         .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }

@@ -621,7 +621,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             rows.append(SBRow(label: "ipc Broker", badge: up ? .on(menuGreen) : .off, note: up ? "up" : "down",
                               enabled: false, tip: "The cross-session message broker. Read-only here: it runs under launchd.",
                               buttons: [RowButton(label: "Copy", kind: .copy("claude-ipc -i"),
-                                                  help: "Copy claude-ipc -i, the broker's interactive view, to paste in a terminal")]))
+                                                  help: "Copy the broker's interactive view command")]))
         }
 
         // Claude Remote starts through launchd (gcc-claude-rc), the way `lm rc start` and the phone start it:
@@ -674,10 +674,10 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                                       if wasDown { self?.refreshSnapshot() }
                                       DispatchQueue.main.async { TranscriptWindow.show(sessionID: sid, title: "Warden transcript") }
                                       return nil
-                                  }), help: "Read the warden's session. Starts the session hub if it is off.",
+                                  }), help: "The warden's session; starts the hub if off",
                                             icon: "text.bubble", doing: "open the warden's transcript"),
                                   RowButton(label: "Copy", kind: .copy("claude-warden open"),
-                                            help: "Copy claude-warden open: it opens a fork of the warden's session, so the warden itself and its beats are untouched"),
+                                            help: "Copy a command that opens a separate fork"),
                               ]))
         }
         return rows
@@ -981,7 +981,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             r.key = "db-" + label; r.labelIsName = true
             if on {
                 r.buttons = [
-                    RowButton(label: "Stop", kind: .run(act("stop")), help: "Stop \(name) and keep it off until Start or the next login",
+                    RowButton(label: "Stop", kind: .run(act("stop")), help: "Stop \(name); off until Start or next login",
                               doing: "stop \(name)",
                               confirm: "Stop \(name)? Apps connected to it lose their connection. Start it again from here."),
                     RowButton(label: "Restart", kind: .run(act("restart")), help: "Restart \(name)", icon: "arrow.clockwise",
@@ -1049,7 +1049,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                         let err = Self.helperError(Services.run("/usr/bin/env", ["python3", AppPaths.lib("jobs.py"), "disable", owner], timeout: 20))
                         WhatRuns.refresh()
                         return err
-                    }), help: "Stop it and keep it off: launchd runs it as \(owner)", doing: "disable \(owner)",
+                    }), help: "Stop and keep off; launchd name \(owner)", doing: "disable \(owner)",
                        confirm: "Stop \(name) and keep it off? launchd runs it as \(owner), so it would come back after a kill. Enable it again under Services.")]
                 }
             } else if on {
@@ -1090,7 +1090,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                     let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, "reap"], timeout: 40))
                     self?.refreshSnapshot()
                     return err
-                }), help: "ports.sh reap: stop the expired one-offs and free their ports. Each can be brought back with ports.sh revive.",
+                }), help: "Stop expired one-offs; ports.sh revive brings one back",
                    confirm: "Reap \(expired.count) expired one-offs?"
                        + (expiredLive.isEmpty ? "" : " This stops \(expiredLive.joined(separator: ", ")), which is still running.")
                        + " Each can be revived with ports.sh revive.")]
@@ -1279,7 +1279,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 RowButton(label: "Finder", kind: .run({ Self.openPath(path, missing: "this folder is gone") }),
                           help: "Open in Finder"),
                 RowButton(label: "Terminal", kind: .copy("cd '\(path.replacingOccurrences(of: "'", with: "'\\''"))'"),
-                          help: "Copy a cd to this repository, to paste in your terminal"),
+                          help: "Copy a cd to this repository"),
             ]
             if let editor = editor {
                 row.buttons.append(RowButton(label: "Editor", kind: .run({
@@ -1291,13 +1291,13 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, "fetch", path], timeout: 70))
                 self?.refreshSnapshot()
                 return err
-            }), help: "git fetch: see what the remote has, without changing your files", doing: "fetch"))
+            }), help: "git fetch; your files stay as they are", doing: "fetch"))
             if prunable > 0 {
                 row.buttons.append(RowButton(label: "Prune", kind: .run({ [weak self] in
                     let err = Self.helperError(Services.run("/usr/bin/env", ["python3", script, "prune", path], timeout: 70))
                     self?.refreshSnapshot()
                     return err
-                }), help: "git worktree prune: forget worktrees whose folders are gone", doing: "prune worktrees",
+                }), help: "git worktree prune: forget worktrees with no folder", doing: "prune worktrees",
                    confirm: "Prune \(prunable) worktree record\(prunable == 1 ? "" : "s") in \(row.label)? Only records whose folders no longer exist are removed."))
             }
             return row
@@ -1441,9 +1441,9 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                     RowButton(label: "Screenshot", kind: .run(act(["shot", name])),
                               help: "Take a screenshot of \(name) and open it", doing: "screenshot \(name)"),
                     RowButton(label: "Shell", kind: .copy(Self.csyncLine("sh", name)),
-                              help: "Copy the command for a shell on \(name), to paste in your terminal"),
+                              help: "Copy the shell command for \(name)"),
                     RowButton(label: "More", kind: .menu(hostMenu(name, script: script, act: act)),
-                              help: "Chat with its agent, and the other csync commands"),
+                              help: "Its agent's chat, and other csync commands"),
                     RowButton(label: "Teardown", kind: .run(act(["teardown", name])),
                               help: "End the session and clean csync off \(name)", doing: "tear down \(name)",
                               confirm: "Tear down \(name)? It ends the session and removes csync from that machine. Reconnecting needs a new invite."),
@@ -1472,7 +1472,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             }
             self?.refreshSnapshot()
             return nil
-        }, help: "Name the machine; the paste line lands on your clipboard", doing: "invite that machine")]
+        }, help: "Name it; the paste line is copied", doing: "invite that machine")]
         rows.append(invite)
         groups.append(SystemGroup(title: "Hosts", rows: rows))
         if let st = readStatus { groups[0].status = st }
@@ -1526,7 +1526,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                     let err = Self.helperError(Services.run("/usr/bin/env", ["python3", wol, "wake", mac, bcast]))
                     dlog("wol: \(name) \(err ?? "sent")")
                     return err
-                }), help: "Send the magic packet. A sleeping machine takes a few seconds to answer.", doneTip: "Sent"),
+                }), help: "Send the magic packet; waking takes seconds", doneTip: "Sent"),
                 RowButton(label: "Forget", kind: .run({ [weak self] in
                     let err = Self.helperError(Services.run("/usr/bin/env", ["python3", wol, "remove", mac]))
                     self?.refreshSnapshot()
