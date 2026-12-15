@@ -233,7 +233,7 @@ if args.contains("--time-tabs") {
     exit(0)
 }
 if args.contains("--probe-quick") {
-    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns()).joined(separator: "\n")
+    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns() + probePace() + probeAppetite() + probeDrafts()).joined(separator: "\n")
     print(r)
     exit(r.contains("FAIL") ? 1 : 0)
 }
@@ -341,6 +341,16 @@ if let out = argAfter("--snapshot-quick") {
 if let out = argAfter("--snapshot") {
     let tab = argAfter("--tab") ?? "agents"
     BulbRow.startExpanded = args.contains("--expand")
+    UsageTabView.startExpanded = args.contains("--expand")
+    // --demo-draft tries changes on the Usage tabs, so the picture shows them beside what is saved and the bar that applies them
+    if args.contains("--demo-draft") {
+        Drafts.shared.set(PaceTab.blocksKey, .text("22-8:46,9-14:70"), stored: nil)
+        Drafts.shared.set("keepwarm.due_min", .number(40), stored: nil)
+        var said = Lean(about: "Fable", way: "less")
+        said.words = "only where the call is hard"
+        said.when = .above(meter: "week", pct: 70)
+        Drafts.shared.leans = [said, Lean(about: "Codex", way: "more"), Lean(about: "handing work to sub-agents", way: "less"), Lean(about: "long test runs", way: "less")]
+    }
     SystemRowView.startExpanded = args.contains("--expand")
     NoteRow.startReading = args.contains("--reading")
     // Demo timers go under a key of their own, set before the store first loads.

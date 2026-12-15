@@ -124,6 +124,115 @@ struct KitWeekBar: View {
     }
 }
 
+// ── KitGauge: the same track, bent into an arc ──────────────────────────────
+
+/// One length of curved track and how far along it the fill has come.
+private struct ArcTrack: View, Animatable {
+    var pct: Double
+    let radius: CGFloat
+    let width: CGFloat
+    let fill: Color, track: Color, rail: Color, sleeper: Color
+
+    var animatableData: Double {
+        get { pct }
+        set { pct = newValue }
+    }
+
+    var body: some View {
+        Canvas { ctx, size in
+            let c = CGPoint(x: size.width / 2, y: size.height)
+            func arc(_ r: CGFloat, _ to: Double) -> Path {
+                Path { $0.addArc(center: c, radius: r, startAngle: .degrees(180), endAngle: .degrees(180 + 180 * to), clockwise: false) }
+            }
+            ctx.stroke(arc(radius, 1), with: .color(track), style: StrokeStyle(lineWidth: width))
+            let p = min(max(pct, 0), 100) / 100
+            if p > 0 {
+                let tip = CGPoint(x: c.x - radius * cos(.pi * p), y: c.y - radius * sin(.pi * p))
+                ctx.stroke(arc(radius, p), with: .linearGradient(Gradient(colors: [fill.opacity(0.45), fill]),
+                                                                 startPoint: CGPoint(x: c.x - radius, y: c.y), endPoint: tip),
+                           style: StrokeStyle(lineWidth: width))
+            }
+            // the sleepers, about eight points apart as on the straight track
+            let n = max(8, Int(.pi * radius / 8))
+            for i in 1..<n {
+                let a = Double.pi * Double(i) / Double(n)
+                ctx.stroke(Path { $0.move(to: CGPoint(x: c.x - (radius - width / 2) * cos(a), y: c.y - (radius - width / 2) * sin(a)))
+                                  $0.addLine(to: CGPoint(x: c.x - (radius + width / 2) * cos(a), y: c.y - (radius + width / 2) * sin(a))) },
+                           with: .color(sleeper), lineWidth: 1)
+            }
+            for f in [-0.5, -0.23, 0.23, 0.5] { ctx.stroke(arc(radius + width * f, 1), with: .color(rail), lineWidth: 1) }
+            if p > 0 {
+                let a = Double.pi * p
+                ctx.stroke(Path { $0.move(to: CGPoint(x: c.x - (radius - width / 2) * cos(a), y: c.y - (radius - width / 2) * sin(a)))
+                                  $0.addLine(to: CGPoint(x: c.x - (radius + width / 2) * cos(a), y: c.y - (radius + width / 2) * sin(a))) },
+                           with: .color(.white.opacity(0.85)), lineWidth: 2.5)
+            }
+        }
+    }
+}
+
+/// How full a model family is: the week on the outer track, the five hours on the inner one, a signal post at
+/// each of the week's thresholds, and the week's figure in the middle. Claude and Codex both draw this one view.
+struct KitGauge<Caption: View>: View {
+    struct Track { var pct: Int; var aspect: Aspect; var posts: [KitPost] = [] }
+    let outer: Track
+    var inner: Track?
+    let caption: Caption
+    @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    init(outer: Track, inner: Track? = nil, @ViewBuilder caption: () -> Caption) {
+        self.outer = outer; self.inner = inner; self.caption = caption()
+    }
+
+    private var radius: CGFloat { sc(104) }
+    private var width: CGFloat { sc(17) }
+    /// Room outside the track for the posts and their numbers.
+    private var room: CGFloat { sc(30) }
+
+    var body: some View {
+        let h = radius + width / 2 + room
+        ZStack(alignment: .bottom) {
+            arc(outer, radius, width)
+            if let inner { arc(inner, radius - width - sc(9), sc(9)) }
+            ForEach(posts) { post($0, h) }
+            VStack(spacing: 0) {
+                KitFigure(pct: outer.pct, size: 40)
+                caption
+            }
+            .padding(.bottom, -sc(4))
+        }
+        .frame(width: 2 * (radius + width / 2 + room), height: h)
+        .padding(.bottom, sc(10))
+        .frame(maxWidth: .infinity)
+    }
+
+    private func arc(_ t: Track, _ r: CGFloat, _ w: CGFloat) -> some View {
+        ArcTrack(pct: Double(t.pct), radius: r, width: w, fill: look.tone(t.aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
+                 rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
+            .animation(Motion.slow, value: t.pct)
+    }
+
+    /// Two posts closer than a lamp's width would cover each other, so one at the same number stands alone.
+    private var posts: [KitPost] {
+        outer.posts.reduce(into: []) { out, p in if !out.contains(where: { $0.pct == p.pct }) { out.append(p) } }
+    }
+
+    /// A mast standing out from the track, its lamp at the end and its number beyond.
+    private func post(_ p: KitPost, _ h: CGFloat) -> some View {
+        let a = Double.pi * Double(min(max(p.pct, 0), 100)) / 100
+        let cx = radius + width / 2 + room
+        func at(_ r: CGFloat) -> CGPoint { CGPoint(x: cx - r * cos(a), y: h - r * sin(a)) }
+        let lamp = at(radius + width / 2 + sc(9)), word = at(radius + width / 2 + sc(22))
+        return ZStack {
+            Path { $0.move(to: at(radius + width / 2 - 3)); $0.addLine(to: lamp) }.stroke(Color.secondary, lineWidth: 1)
+            KitLamp(aspect: p.aspect, hold: p.hold).position(lamp).help("\(p.name) at \(p.pct)%")
+            Text("\(p.pct)").font(.sb(10, weight: .semibold)).monospacedDigit().foregroundStyle(look.faint.color).position(word)
+        }
+        .animation(Motion.fast, value: p.pct)
+    }
+}
+
 /// The number a bar stands for, large and narrow so it reads at a glance.
 /// It counts up and down when the reading changes.
 struct KitFigure: View {

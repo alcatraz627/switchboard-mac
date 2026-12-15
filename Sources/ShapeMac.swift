@@ -9,18 +9,77 @@ enum ShapeMac {
     static func runtime(store: PolicyStore) -> TabShape {
         let groups = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "runtime" }
         return TabShape(
-            focal: alwaysOn(groups).map { f in { AnyView(ServicesFocal(facts: f)) } },
-            summary: { runtimeSummary(groups) },
-            plan: { $0.map(runtimeSection) })
+            focal: alwaysOn(groups).map { f in { AnyView(VStack(spacing: sc(8)) { ServicesFocal(facts: f); KitTiles(tiles: runtimeTiles(groups)) }) } },
+            plan: { join($0, tab: "runtime").map(runtimeSection) })
     }
 
     static func schedules(store: PolicyStore) -> TabShape {
         let groups = store.catalogs["schedules"] ?? []
         let services = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "runtime" }
         return TabShape(
-            focal: nextRuns(groups, now: store.now).map { f in { AnyView(SchedulesFocal(facts: f)) } },
+            focal: nextRuns(groups, now: store.now).map { f in
+                { AnyView(VStack(spacing: sc(8)) { SchedulesFocal(facts: f); KitDayTrack(runs: dayRuns(groups, now: store.now), now: store.now) }) }
+            },
             summary: { scheduleSummary(groups, services: services) },
-            plan: { $0.map(scheduleSection) })
+            plan: { join($0, tab: "schedules").map(scheduleSection) })
+    }
+
+    // ── Sections joined so no one kind outweighs the rest ───────────────────
+
+    /// The reader's groups that share a section, by tab. Settings still hides each by its own name.
+    private static let homes: [String: [String: String]] = [
+        "runtime": ["Projects": "Projects and ports", "Dev servers": "Projects and ports", "One-offs": "Projects and ports",
+                    "Databases": "Data and models", "Models": "Data and models"],
+        "schedules": ["Every few minutes": "Through the day", "Hourly": "Through the day", "Monthly": "Monthly and once", "Once": "Monthly and once",
+                      "At login": "Login and sessions", "Session duties": "Login and sessions"],
+    ]
+    static func home(_ tab: String, _ title: String) -> String { homes[tab]?[title] ?? title }
+
+    static func join(_ groups: [SystemGroup], tab: String) -> [SystemGroup] {
+        var order: [String] = [], rows: [String: [SystemRow]] = [:], status: [String: ReadingState] = [:]
+        for g in groups {
+            let t = home(tab, g.title)
+            if rows[t] == nil { order.append(t) }
+            rows[t, default: []] += g.rows
+            if status[t] == nil { status[t] = g.status }
+        }
+        return order.map { SystemGroup(title: $0, rows: rows[$0] ?? [], status: status[$0]) }
+    }
+
+    /// Opens a section for this visit and lands on its first row.
+    static func go(_ tab: String, _ title: String, _ rows: [SystemRow]) -> () -> Void {
+        {
+            withAnimation(Motion.slow) { FoldMemory.shared.reveal(FoldMemory.key(tab, title)) }
+            if let k = rows.first.map({ $0.key ?? $0.label }) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Reveal.shared.show(k) } }
+        }
+    }
+
+    static func runtimeTiles(_ groups: [SystemGroup]) -> [KitTile] {
+        let short = ["Projects and ports": "Ports", "Data and models": "Data"]
+        return join(groups, tab: "runtime").filter { !$0.rows.isEmpty }.map { g in
+            // a project's own ports count as its parts; a row that only sums others up counts for nothing
+            let parts = g.rows.flatMap { r in r.phone["running"] == nil && !r.children.isEmpty && g.title == "Projects and ports" ? r.children : [r] }
+            let rows = parts.filter { r in
+                switch r.state { case .on, .off: return r.phone["running"] != nil || (r.showsBadge && !r.isSwitch); case .count, .ok: return r.phone["running"] != nil }
+            }
+            let up = rows.filter { $0.phone["running"] as? Bool ?? $0.isOn }.count
+            let down = rows.contains { $0.phone["down"] as? Bool == true }
+            return KitTile(title: short[g.title] ?? (g.title.hasPrefix("On ") ? String(g.title.dropFirst(3)) : g.title),
+                           icon: Icons.section[g.title] ?? "network", figure: "\(up)/\(rows.count)",
+                           share: rows.isEmpty ? 0 : Double(up) / Double(rows.count), lamp: down ? .stop : nil,
+                           help: "\(g.title): \(up) of \(rows.count) up", action: go("runtime", g.title, g.rows))
+        }
+    }
+
+    /// Every run in the next day: once for a job with a time, every hour for one that comes round hourly.
+    static func dayRuns(_ groups: [SystemGroup], now: Date) -> [KitDayTrack.Run] {
+        groups.flatMap { g in g.rows.flatMap { r -> [KitDayTrack.Run] in
+            guard let t = r.phone["next_run"] as? Int else { return [] }
+            let first = Date(timeIntervalSince1970: TimeInterval(t)), hourly = g.title == "Hourly"
+            return (0..<(hourly ? 24 : 1)).map { first.addingTimeInterval(Double($0) * 3600) }
+                .filter { $0 > now && $0.timeIntervalSince(now) < 86_400 }
+                .map { KitDayTrack.Run(name: r.label, at: $0, hourly: hourly, failing: r.broken) }
+        } }.sorted { $0.at < $1.at }
     }
 
     // ── Services ────────────────────────────────────────────────────────────
@@ -38,24 +97,6 @@ enum ShapeMac {
                         down: rows.filter { $0.phone["down"] as? Bool == true }.map(\.label))
     }
 
-    static func runtimeSummary(_ groups: [SystemGroup]) -> [KitSummaryBit] {
-        var bits: [KitSummaryBit] = []
-        if let a = alwaysOn(groups) {
-            bits.append(KitSummaryBit("\(a.running) always on"))
-            if !a.down.isEmpty { bits.append(KitSummaryBit("\(a.down.count) down", lamp: .stop)) }
-        }
-        let inProjects = groups.first { $0.title == "Projects" }?.rows.flatMap { $0.children }.filter(\.isOn).count ?? 0
-        let dev = inProjects + (groups.first { $0.title == "Dev servers" }?.rows.filter { $0.phone["running"] as? Bool == true }.count ?? 0)
-        if dev > 0 { bits.append(KitSummaryBit("\(dev) dev server\(dev == 1 ? "" : "s") up")) }
-        if let o = groups.first(where: { $0.title == "One-offs" })?.rows.first, case .count(let n, _) = o.state, n > 0 {
-            bits.append(KitSummaryBit("\(n) one-off\(n == 1 ? "" : "s")"))
-        }
-        for g in groups where g.title.hasPrefix("On ") {
-            bits.append(KitSummaryBit("\(g.title.dropFirst(3)) online", lamp: .clear))
-        }
-        return bits
-    }
-
     static func runtimeSection(_ g: SystemGroup) -> ShapedSection {
         var s = ShapedSection(g)
         s.icon = Icons.section[g.title] ?? (g.title.hasPrefix("On ") ? "network" : nil)
@@ -63,10 +104,9 @@ enum ShapeMac {
         let up = g.rows.filter { $0.phone["running"] as? Bool == true }.count
         switch g.title {
         case "Background": s.words = down > 0 ? "\(down) down" : "all up"
-        case "Databases", "Dev servers", "Projects": s.words = "\(up) up"
-        case "One-offs": s.words = g.rows.first?.note
-        case "Models":
-            s.words = g.rows.first.map { "Ollama " + $0.note }
+        case "Projects and ports": s.words = "\(up) up"
+        case "Data and models":
+            s.words = "\(up) up"
             // macOS's own memory pressure is the one model fact worth a lamp on a folded plate
             if let p = g.rows.first(where: { $0.label == "Memory pressure" }), p.note != "normal", p.note != "unknown" {
                 s.lamp = p.note == "warn" ? .caution : .stop
@@ -126,13 +166,6 @@ enum ShapeMac {
     static func scheduleSection(_ g: SystemGroup) -> ShapedSection {
         var s = ShapedSection(g)
         s.icon = Icons.section[g.title]
-        switch g.title {
-        case "At login": s.words = g.rows.prefix(3).map(\.label).joined(separator: ", ")
-        case "Session duties":
-            let live = g.rows.filter { !$0.label.hasSuffix(" ended") }.count
-            s.words = live == 0 ? "none live" : "\(live) live"
-        default: break
-        }
         return s
     }
 }

@@ -396,6 +396,7 @@ struct KitRow<Control: View, Slot: View>: View {
     private var controlWidth: CGFloat?
     private var controlHidden = false
     private var slotMin: CGFloat = 0
+    private var copies: String?
 
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
@@ -430,6 +431,8 @@ struct KitRow<Control: View, Slot: View>: View {
     func changedDot(_ help: String?) -> Self { with(\.changedHelp, help) }
     /// Something always visible after the slot, such as the chevron of a row that opens.
     func trailing<V: View>(_ view: V) -> Self { with(\.tail, AnyView(view)) }
+    /// A file or an address under the name; a click on it copies it.
+    func copying(_ text: String?) -> Self { with(\.copies, text) }
     /// A different width for the control column, for a choice that needs more than a switch does.
     func controlWidth(_ w: CGFloat?) -> Self { with(\.controlWidth, w) }
     /// A wider slot column, so every row of a card keeps its state word in one place when a few rows hold more buttons.
@@ -548,6 +551,7 @@ struct KitRow<Control: View, Slot: View>: View {
                     .lineLimit(detailLines > 0 ? detailLines : nil).fixedSize(horizontal: false, vertical: true)
                     .selectable(textSelectable)
             }
+            if let copies { KitCopyLine(text: copies) }
             if let note { RowNoteView(note: note) }
         }
         .opacity(struck ? 0.55 : 1)
@@ -563,6 +567,31 @@ struct KitRow<Control: View, Slot: View>: View {
         } else {
             Color.clear.frame(width: 0, height: 0)
         }
+    }
+}
+
+/// A path or an address in small type. A click copies it whole and says so for a moment.
+struct KitCopyLine: View {
+    let text: String
+    @State private var copied = false
+    @State private var hover = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            withAnimation(Motion.fast) { copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(Motion.fast) { copied = false } }
+        } label: {
+            HStack(spacing: sc(4)) {
+                Text(copied ? "Copied" : abbreviateHome(text)).font(.sb(10.5)).lineLimit(1).truncationMode(.head)
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.sbIcon(8)).opacity(hover || copied ? 1 : 0)
+            }
+            .foregroundStyle(copied ? AnyShapeStyle(look.word(.clear).color) : hover ? AnyShapeStyle(.primary) : AnyShapeStyle(look.faint.color.opacity(0.85)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }.help("Copy " + text)
     }
 }
 

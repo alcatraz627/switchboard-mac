@@ -14,19 +14,21 @@ It needs macOS 13 or later. It has no Dock icon and no window of its own, only t
 
 ### Opening the panel
 
-Click the icon to open the panel and click it again to close it. Clicking anywhere else also closes it. The panel opens on the tab you used last (Agents the first time, or the first visible tab if that one is hidden). A footer carries a hint for the tab and a reload arrow that reads the current tab again.
+Click the icon to open the panel and click it again to close it. Clicking anywhere else also closes it. The panel opens on the tab you used last (Permissions the first time, or the first visible tab if that one is hidden). A footer carries a hint for the tab and a reload arrow that reads the current tab again.
 
-The tabs are grouped into five spaces along the top: Claude, Records, Desk, Mac and Around. Click a space and its tabs appear under it, each with its icon; the tab you are on is underlined. A space opens on the tab you last used in it, and a space with only one visible tab shows no second row. Settings (the gear) and Approvals (the raised hand, with its count) sit at the right of the header, beside one line about the current tab, because they are about the panel and about you rather than places among the others.
+The tabs are grouped into five spaces along the top: Usage, Agents, Desk, Mac and Devices. Click a space and its tabs appear under it as stations on a line; the one you are on is filled. Scrolling over either row moves along it: the row follows at once, and the tab opens when you stop. A space opens on the tab you last used in it, and a space with only one visible tab shows no second row. Settings (the gear) and Approvals (the raised hand, with its count) sit at the right of the header, beside one line about the current tab, because they are about the panel and about you rather than places among the others.
 
 | Space | Tabs |
 |---|---|
-| Claude | Agents, Usage, Claude MCP, Hooks, Library |
-| Records | Ledger, Queue |
-| Desk | Notes, Timers |
-| Mac | Machine, Runtime, Controls |
-| Around | Home, Remote, Tailscale |
+| Usage | Claude, Codex, Pace, Keep-warm, Appetite |
+| Agents | Permissions, Reference (MCP, Hooks and Library), Ledger, Queue |
+| Desk | Notes, Saved, Timers |
+| Mac | Machine, Services, Schedules, Controls |
+| Devices | Lights, Remote, Tailscale |
 
-Every visible tab is refreshed when the panel opens, and a tab is refreshed again when you click it. The list tabs (Hooks, Ledger, Queue, Library and Claude MCP) are read once when the app starts and are not read again within 20 seconds of their last read, so opening the panel does not refill them every time. While the panel stays open, the Agents values and the Claude usage numbers are re-read every 30 seconds. A hidden tab is never refreshed.
+Most tabs open with a picture of what they hold: a gauge, the day's runs, a line of devices, or a tile for each kind of thing. Clicking a tile takes you to its section. A section with more than one row folds to its heading, which then says its state in a few words.
+
+Every visible tab is refreshed when the panel opens, and a tab is refreshed again when you click it. The list tabs (Hooks, Ledger, Queue, Library and MCP) are read once when the app starts and are not read again within 20 seconds of their last read, so opening the panel does not refill them every time. While the panel stays open, the Permissions values and the Claude usage numbers are re-read every 30 seconds. A hidden tab is never refreshed.
 
 If you installed with `scripts/build.sh --install`, Switchboard starts at login. Other tools can open or close the panel by posting the distributed notification `dev.switchboard.toggle`.
 
@@ -36,9 +38,12 @@ The default order is below. You can change it in Settings (see [Settings in dept
 
 | Tab | The question it answers | When it is missing |
 |---|---|---|
-| Agents | What may my agents do as me? | Hidden when the policy tool `~/.claude/scripts/pol/pol.sh` is not installed |
-| Usage | How much of my Claude and Codex quota is left? | Always there |
-| Claude MCP | What extends Claude Code: plugins and MCP servers? | Always there |
+| Claude, Codex | How much of each quota is left, and what happens as it runs out? | Always there |
+| Pace | How fast should the week be used, hour by hour? | Always there |
+| Keep-warm | Which idle sessions are being held, and for how long? | Always there |
+| Appetite | What would I like agents to use more or less of? | Always there |
+| Permissions | What may my agents do as me? | Hidden when the policy tool `~/.claude/scripts/pol/pol.sh` is not installed |
+| MCP | What extends Claude Code: plugins and MCP servers? | Always there |
 | Hooks | Which rules and hooks are live, and which guards are off? | Always there |
 | Library | What skills, docs, personas and scripts exist? | Always there |
 | Ledger | What keeps going wrong, and what is proposed? | Always there |
@@ -46,7 +51,8 @@ The default order is below. You can change it in Settings (see [Settings in dept
 | Notes | What did I want to keep at hand? | Always there |
 | Timers | How long until the tea is ready? | Always there |
 | Machine | What is this Mac doing? | Always there |
-| Runtime | What is running? | Always there |
+| Services | What is running? | Always there |
+| Schedules | What runs on a clock, and did it work? | Always there |
 | Controls | Sound, screen, Wi-Fi, Bluetooth | Always there |
 | Home | What are the lights doing? | Always there |
 | Remote | What are my other machines doing? | Hidden when csync is not installed |
@@ -61,8 +67,8 @@ Rest the pointer on the menu bar icon and a small card opens under it. It stays 
 | Page | What it shows |
 |---|---|
 | Sessions | Every Claude Code session open on this Mac, first in the order. A strip says how many need you (yellow), are working (green) and are idle (grey), what they have cost so far, and how long ago the list was read. The session that has waited on you longest gets a card with Claude's last words in full. Every other session is one line, grouped Needs you, Working, Idle: click it to read its transcript, or use its three icons to bring its terminal forward, copy its folder, or copy its ipc id. Hover a line for its branch, model, context, tokens, cost, memory, last prompt and focus file. Hub, at the bottom, opens the session hub's board, where past sessions live. A session needs you once Claude finishes its turn; one left unanswered for over an hour counts as idle. The icon in the menu bar shows how many sessions are open |
-| Now | Six shortcuts that open Agents, Hooks, Notes, Timers, Controls and Machine, and under them one row of badges, one for each thing that needs you. A badge opens its tab with the search filled in, so the row it names is in view. With nothing to show it says "Nothing needs you" |
-| Limits | Claude 5h, Claude 7d and Codex 7d, each with its icon, its percentage and its reset time. The per-model and reserve windows stay on the Usage tab |
+| Now | Six shortcuts that open Permissions, Hooks, Notes, Timers, Controls and Machine, and under them one row of badges, one for each thing that needs you. A badge opens its tab with the search filled in, so the row it names is in view. With nothing to show it says "Nothing needs you" |
+| Limits | Claude 5h, Claude 7d and Codex 7d, each with its icon, its percentage and its reset time. The per-model and reserve windows stay on the Claude and Codex tabs |
 | Approvals | The pushes and asks waiting on you, with Approve and Cancel |
 | Bulbs | The lights that are on as rows, the others as small chips you click to switch on |
 | Pinned notes | The notes you pinned on the Notes tab |
@@ -111,11 +117,11 @@ Every button on a row is a small icon; hover it for its name. A copy button puts
 
 ### Search and Show all
 
-The list tabs (Hooks, Ledger, Queue, Library, Claude MCP) and Runtime have a search field pinned above the list, and so does Settings. Type a few words; the list narrows once you pause for a quarter of a second. A row matches when every word appears somewhere in its name, its summary line or its opened details, in any order and in any case. Sections with no match disappear while you search. The field says only "Search" (hover it to see what it covers). The X in the field clears it. Escape lets go of the keyboard and keeps your search.
+The list tabs (Hooks, Ledger, Queue, Library, MCP, Schedules) and Services have a search field pinned above the list, and so does Settings. Type a few words; the list narrows once you pause for a quarter of a second. A row matches when every word appears somewhere in its name, its summary line or its opened details, in any order and in any case. Sections with no match disappear while you search. The field says only "Search" (hover it to see what it covers). The X in the field clears it. Escape lets go of the keyboard and keeps your search.
 
 To keep long lists short, a section with more than seven rows shows its first six and a row reading "Show all 23", with the note "17 more; or search above". Click it and every row shows, ending with "Show fewer". Searching always shows every match.
 
-The other tabs (Notes, Timers, Controls, Home, Machine, Remote, Usage, Agents, Approvals) have no search.
+The other tabs (Notes, Timers, Controls, Home, Machine, Remote, the Usage tabs, Permissions, Approvals) have no search.
 
 ### Buttons that run something
 
@@ -144,7 +150,7 @@ Every value that comes from outside the app carries its age: "as of 3m ago". The
 
 ### Timed flips, "for a while"
 
-Most plain on/off switches (Keep Awake and Board sync on Machine, the service switches on Runtime, and the two Context switches on Agents) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
+Most plain on/off switches (Keep Awake and Board sync on Machine, the service switches on Services, and the two Context switches on Permissions) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
 
 The label says which way it goes: on a switch that is on it reads "Off until…", on one that is off it reads "On until…". Picking a time flips the switch now and saves the time it should come back. While a timer runs, the row shows "→ On in 1h 20m" in place of its note, with an X that cancels the timer and keeps the current state. Clicking the icon again offers "Change when it turns back on" plus two links, "End now" (flip it back at once) and "Cancel the timer". Re-timing a running flip keeps the original state it will return to.
 
@@ -152,11 +158,11 @@ The timer is saved, so it survives a restart, and Switchboard checks for due tim
 
 Switches that cannot take a timer show no icon: read-only rows, the ipc Broker, the mem-guard switch, the permission-prompt switches, and plugin toggles.
 
-Agents policy rows have their own version: a clock icon that says "Switch later, keeping Allow until then". It is described under [Agents](#agents).
+Policy rows have their own version: a clock icon that says "Switch later, keeping Allow until then". It is described under [Permissions](#permissions).
 
 #### The time picker
 
-Every place that asks for a time (a timed flip, a note's expiry or reminder, a timer, an Agents "switch later") opens the same small picker.
+Every place that asks for a time (a timed flip, a note's expiry or reminder, a timer, a policy's "switch later") opens the same small picker.
 
 - A grid of preset chips. Hover a chip to see the exact time it means.
 - A field, focused as soon as the picker opens: type a time and press Return.
@@ -167,7 +173,7 @@ The presets depend on what is being set.
 
 | Used for | Presets |
 |---|---|
-| Switches and Agents snoozes | 30 min, 1 h, 2 h, 4 h, End of day (23:59), Tmrw 9 AM, 3 days, 1 week |
+| Switches and policy snoozes | 30 min, 1 h, 2 h, 4 h, End of day (23:59), Tmrw 9 AM, 3 days, 1 week |
 | Note expiry and reminders | 1 h, 3 h, Tonight 8 PM, Tmrw 9 AM, 3 days, 1 week, 1 month |
 | Timers | 1, 5, 10, 15, 25, 30, 45 and 60 min |
 
@@ -185,11 +191,11 @@ While you type, a line under the field previews the result ("Thu 2 Oct, 5:00 PM 
 
 ## The tabs
 
-### Agents
+### Permissions
 
 Answers: what may my agents do as me?
 
-Agents lists the policies in your agent policy store: rows such as whether agents may act on GitHub, Slack or Linear, commit, push, deploy, or use particular model seats. Which rows appear, and how they are grouped, comes from the policy registry, so the list is whatever your registry defines. The footer says "Applies to every session at once. Only you can change it."
+Permissions lists the policies in your agent policy store: rows such as whether agents may act on GitHub, Slack or Linear, commit, push, deploy, or use heavy local models. The bar at the top shows how many are allowed, ask first and are blocked. Which rows appear, and how they are grouped, comes from the policy registry, so the list is whatever your registry defines. The footer says "Applies to every session at once. Only you can change it."
 
 At the top, "Applies to" opens a scope list: Everywhere, or one repository. The list holds every repository that has its own override and every repository where a Claude session is running right now (each has a small button that opens its folder in Finder). In a repository scope you only see the policies that can be overridden per repository, with the line "Overrides for ~/Code/x. A row with no override follows the Everywhere value."
 
@@ -212,23 +218,43 @@ One section can be hidden, "Context". It holds two switches that shrink what eve
 
 Both apply from the next new session, since a running session keeps what it started with. Context appears under Everywhere only, never in a repository scope. Both can take a timer. Every write to `settings.json` is read back to confirm, and keeps a timestamped backup next to it (the five newest are kept).
 
-Data comes from the policy tool and from `~/.claude/settings.json`. The percentage limits in the policy registry are shown on the Usage tab instead, next to the bars they act on. Nothing on this tab needs a macOS permission.
+Data comes from the policy tool and from `~/.claude/settings.json`. Everything about usage, pace, keep-warm and model choice is set on the Usage tabs instead, beside the picture it acts on. One repository's own value for such a setting still shows here, in that repository's scope. Nothing on this tab needs a macOS permission.
 
-### Usage
+### Claude and Codex
 
-Answers: how much of my Claude and Codex quota is left?
+Answers: how much of each quota is left, and what happens as it runs out?
 
-Two sections, Claude and Codex, each with a status line, a link to the provider's usage page, and a card of bars. A bar shows the window's name, the percentage used, and "resets in 2h 10m" when the reset time is known. Small tick marks on the bar show the thresholds that act on it. The bar is green, orange at the warn line and red at the danger line.
+Both tabs are the same. The outer track of the gauge is the week and the inner one is the 5 hours, when the provider sends that window. Posts on the week mark the thresholds that act on it, and the track is green, amber past the warning and red past the danger line. A window that belongs to one model is a bar under the gauge. The corner holds the age of the reading, a refresh arrow and a link to the provider's usage page.
 
-Claude. The numbers come from what Claude Code hands its statusline (`~/.claude/widgets/.rate-limits-raw.json`, with `.limits.json` as a fallback). Every window it sends appears: "5 hours", "Week", and any per-model window such as "Week · Opus". The ticks are warn, danger and, on the 5-hour and weekly bars, "stand-down", the usage level at which the session warden stands down (from your policy, 90 if none). Two sliders set "Warn at" and "Danger at" between 50 and 100 percent in steps of five. The defaults are 70 and 90. Until Claude Code writes a reading you see "No usage reading yet. It arrives with the next statusline render."
+Claude. The numbers come from what Claude Code hands its statusline (`~/.claude/widgets/.rate-limits-raw.json`, with `.limits.json` as a fallback). Until it writes one you see "No usage reading yet. It arrives with the next statusline render." Under the gauge, Week and 5 hours each have a switch that says whether the window is watched, then the levels that act on it. Fable has its own switch and levels.
 
-Codex. The numbers come from a cache kept by the Codex usage gate (`~/.claude/adapters/codex/state/limits.json`). Opening the panel never starts Codex. To get fresh numbers, click "Ask Codex now": it starts a short-lived Codex process, shows a spinner, and gives up after 60 seconds. If it fails, the reason shows under the header (up to 140 characters), and older numbers stay on screen in amber. If the gate is muted (a `.no-codex-usage-gate` file in `~/.claude`), it refuses and says so. The single slider "Warn at" (default 60) sets where a bar turns orange, and the red line is the policy's Codex seat stand-down (75 if none), marked "seat stand-down". If Codex has free full resets available, a line says how many and when the first expires. Without the Codex adapter the section reads "Codex usage needs the Codex adapter in ~/.claude."
+Codex. The numbers come from a cache kept by the Codex usage gate (`~/.claude/adapters/codex/state/limits.json`). Opening the panel never starts Codex. The refresh arrow does: it starts a short-lived Codex process, shows a spinner, and gives up after 60 seconds. If it fails, the reason shows and older numbers stay on screen. If the gate is muted (a `.no-codex-usage-gate` file in `~/.claude`), it refuses and says so. A gift mark counts any free full resets. Reviews sets which model does a quick and a premium review, and Astra shows its levels while either uses it.
 
-Below the two sections, a group called "What acts on these numbers" shows the policy sliders from the registry that end in a percentage (moved here from Agents). It appears only when the policy store has any.
+### Pace
 
-Hiding: the Claude and Codex sections can each be hidden. No macOS permission is needed. The Usage page links open in your browser only when clicked.
+Answers: how fast should the week be used, hour by hour?
 
-### Claude MCP
+The chart runs from six hours ago to most of a day ahead. The line is the weekly meter, solid where it was read and dotted where the present rate takes it. The shaded blocks are the hours with a "done by" of their own: agents slow down in the amber band below it and are told to stop at the red line. Nothing is blocked.
+
+Drag either end of a block, or click it to open its row and step its hours and its number. Add puts a block in the longest free stretch. Two blocks never share an hour. "In blocks" leaves the other hours alone; "Always" covers them too. "Slow down over" sets how early slowing starts, and "Rise per day" lets the number grow through the week, in which case a block says what it comes to today.
+
+### Keep-warm
+
+Answers: which idle sessions are being held, and for how long?
+
+Each line on the board is a real idle session: the pings still ahead of it, and the stop where it is checkpointed or goes cold. Click one for the reason. Pings sets how often and how many. "Chance you return" draws, for each hour and length of absence, whether a session of the chosen size would be pinged, and lets you weigh a stretch of hours differently. "When you leave" says what agents do once you go away. The switch on top turns keep-warm on or off for every session, at once.
+
+### Appetite
+
+Answers: what would I like agents to use more or less of?
+
+The board counts the last seven days of sub-agents by model. Under it, set anything to Less, Usual or More. The chevron opens a line for your own words and when it applies: always, while a meter is above a level, or until a time. Add takes anything else you name. Agents hear these when a session starts and again when they change, and decide for themselves. Nothing is stored until you move something.
+
+### Apply and Reset
+
+Changes on Pace, Keep-warm and Appetite move the picture only. A bar at the foot then says which tabs hold a change, with Apply (⌘↩) and Reset. It stays while you look at another tab or close the panel. On Pace, "Until" picks a time for the values to last; the bar then says Start, the old values come back at that time, and "End now" brings them back early.
+
+### MCP
 
 Answers: what extends Claude Code, and can I turn it off for new sessions?
 
@@ -387,15 +413,15 @@ Repos scans your git repositories under `~/Code`, three folders deep, and folds 
 
 Switchboard never commits, pushes or resets. Hidden sections are described in [Settings in depth](#settings-in-depth). Nothing here needs a macOS permission.
 
-### Runtime
+### Services
 
 Answers: what is running, and can I stop it?
 
-Five sections, with a search field pinned above them . The footer says "Stop and Disable ask first; a command copies instead of opening a terminal."
+A signal at the top says whether everything that should always run is up, and a tile for each kind of thing shows how many of it are. The sections are Projects and ports, Pages, Background, Data and models, and one for each other device, with a search field pinned above them. The footer says "Stop and Disable ask first; a command copies instead of opening a terminal."
 
-**Databases** lists the services Homebrew runs through launchd (the `homebrew.mxcl.*` agents in `~/Library/LaunchAgents`), such as mongod, redis, postgres and nginx, including ones `brew services` leaves out. A row shows its ports and pid, or "stopped". Start needs no confirmation; Stop and Restart ask first, since connected apps lose their connection. Stop unloads the service so launchd does not start it straight back, and it returns at the next login. Copy puts the connection string (`redis://127.0.0.1:6379`) on the clipboard, and Open shows its log. Opened, the row lists its ports, data folder, log and launchd label, each with a copy button. A button only reports success once the service has really started or exited.
+**Data and models** holds the databases and the local models. Databases are the services Homebrew runs through launchd (the `homebrew.mxcl.*` agents in `~/Library/LaunchAgents`), such as mongod, redis, postgres and nginx, including ones `brew services` leaves out. A row shows its ports and pid, or "stopped". Start needs no confirmation; Stop and Restart ask first, since connected apps lose their connection. Stop unloads the service so launchd does not start it straight back, and it returns at the next login. Copy puts the connection string (`redis://127.0.0.1:6379`) on the clipboard, and Open shows its log. Opened, the row lists its ports, data folder, log and launchd label, each with a copy button. A button only reports success once the service has really started or exited.
 
-**Services** (each row appears only when its tool is installed; every switch here can take a timer, except the ipc Broker):
+**Pages and Background** hold your own services (each row appears only when its tool is installed; every switch here can take a timer, except the ipc Broker):
 
 | Row | What it does |
 |---|---|
@@ -405,9 +431,9 @@ Five sections, with a search field pinned above them . The footer says "Stop and
 | Decision Pages | A switch for the pm2 process `decision-pages` (port 5197) |
 | Warden | The session warden. The switch is your pause: "beats live", "paused by you, deltas held", or the yellow "standing down, usage >90% (auto-resumes)", which is the usage gate and clears by itself. Transcript opens a window with the warden's session (rendered by the session hub, which it starts if it is off). Copy copies `claude-warden open` |
 
-**Projects** comes first. Each row is a project that owns a set of ten ports, such as "my-app :7100–7109 · web". The set never changes, so a project's servers keep the same addresses from one day to the next. Open the row for each port, with a link when it is running and the same buttons a dev server has. A project gets its set the first time an agent starts a server for it.
+**Projects and ports** comes first. A project row is a project that owns a set of ten ports, such as "my-app :7100–7109 · web". The set never changes, so a project's servers keep the same addresses from one day to the next. Open the row for each port, with a link when it is running and the same buttons a dev server has. A project gets its set the first time an agent starts a server for it.
 
-**Dev servers** reads the port ledger, pm2 and the ports that are actually listening. Rows fold into "Local services" (persistent local services, with "3 of 5 running"), "Pinned ports" (your own ports, which agents never take), "One-offs" (demos with a time limit, "2 running · 1 expired") and a "Port policy" row that opens the port-policy document. Opened, each server shows its port and how it runs ("pm2", "running", "running outside pm2", "pm2, stopped" or "not running"), with a link to it when it is up and its own buttons:
+Below the projects are the other dev servers, read from the port ledger, pm2 and the ports that are actually listening. Rows fold into "Local services" (persistent local services, with "3 of 5 running"), "Pinned ports" (your own ports, which agents never take), "One-offs" (demos with a time limit, "2 running · 1 expired") and a "Port policy" row that opens the port-policy document. Opened, each server shows its port and how it runs ("pm2", "running", "running outside pm2", "pm2, stopped" or "not running"), with a link to it when it is up and its own buttons:
 
 | Button | What it does | Asks first |
 |---|---|---|
@@ -416,9 +442,15 @@ Five sections, with a search field pinned above them . The footer says "Stop and
 | Kill | Stops whatever listens on that port. Nothing restarts it | Yes |
 | Reap (on One-offs) | Stops the expired one-offs and frees their ports. Each can be brought back with `ports.sh revive` | Yes, and it names any expired one that is still running |
 
-**Local models** appears only when the `lm` suite of local models is installed. "Ollama" shows how many models are loaded and how much memory they hold, and opens to each with an Unload button (frees its memory now, does not ask) and a "Warm companion" row whose Load or Unload button keeps the small default model loaded. "Memory pressure" shows normal, warn or critical. "mem-guard" is a switch for the watchdog that stops the largest model before macOS runs short of memory (it runs up to two hours per start). "mlx jobs" appears while image or vision jobs run outside Ollama.
+The local models appear only when the `lm` suite of local models is installed. "Ollama" shows how many models are loaded and how much memory they hold, and opens to each with an Unload button (frees its memory now, does not ask) and a "Warm companion" row whose Load or Unload button keeps the small default model loaded. "Memory pressure" shows normal, warn or critical. "mem-guard" is a switch for the watchdog that stops the largest model before macOS runs short of memory (it runs up to two hours per start). "mlx jobs" appears while image or vision jobs run outside Ollama.
 
-**Schedules** lists your launchd agents from `~/Library/LaunchAgents` (never Apple's or installers'). "Always-on agents" folds the ones launchd keeps alive, with a green count running or a red count stopped. "Scheduled jobs" folds the ones on a clock whose last run was fine. A job whose last run failed gets its own row, red, with its exit code. A row reads like "Nightly backup · 02:00 · last run ok".
+### Schedules
+
+Answers: what runs on a clock, and did it work?
+
+The top shows how many runs are due in the next 24 hours and which comes first, then the day itself: a ring for each run, red where the last one failed, and a tick for the ones that come round every hour. Point at a ring for its name and time.
+
+Jobs come from your launchd agents in `~/Library/LaunchAgents` (never Apple's or installers') and from gcc-schedule, grouped by how often they run, with failing ones first. A row says when the job runs, how its last run went and which file it runs; a click on the file copies its path.
 
 | Button | What it does | Asks first |
 |---|---|---|
@@ -498,9 +530,9 @@ Answers: which of my devices can open what on this Mac?
 
 The tab reads Tailscale for your devices and the listening ports for the apps, and changes one thing: csync's device list. It is hidden unless csync is installed. Nothing in it is typed in by hand. Device names, people and ports are whatever Tailscale and the Mac report when the tab is read.
 
-Checks has two rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Any device. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
+Checks has two rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Your rules. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
 
-Devices lists each device Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so.
+The line at the top shows this Mac and its devices: a lamp is lit while one is online, and a dashed ring is a device that is not on csync's list. Devices lists each one Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so. Open a row for the pages it can reach through csync and its address, which a click copies.
 
 | Button | What it does | Asks first |
 |---|---|---|
@@ -510,7 +542,7 @@ Devices lists each device Tailscale knows, yours first, with who owns it and whe
 
 A change writes the list whole, keeps the old file for Undo, restarts the csync agent and checks the agent's log shows it loaded the list. If the restart fails or the log disagrees, the old list goes back and the row says so. This Mac cannot be taken off, and the list cannot be left empty.
 
-This Mac lists every port the tailnet can reach, with what decides who opens it. Pages csync serves read "2 devices" and open to the listed devices. A port held by another program, such as Sessions, reads Any device: the list does not cover it, and Tailscale's own rules let every device reach it. A csync page that Tailscale Serve also publishes reads Any device too, because Serve reaches csync from this Mac and csync does not check callers on this Mac. Ports with no name are folded into Other ports. A row's chevron shows the devices that can open it, and where Tailscale Serve or Funnel also publishes it.
+This Mac lists every port the tailnet can reach, with what decides who opens it. Pages csync serves read "2 devices" and open to the listed devices. A port held by another program, such as Sessions, reads Your rules: the list does not cover it, and your Tailscale rules decide who reaches it. A csync page that Tailscale Serve also publishes reads Your rules too, because Serve reaches csync from this Mac and csync does not check callers on this Mac. Ports with no name are folded into Other ports. A row's chevron shows the devices that can open it, and where Tailscale Serve or Funnel also publishes it.
 
 Open to the internet lists what Funnel publishes. It is read only.
 
@@ -558,15 +590,15 @@ The Tabs group lists every tab except Settings and Approvals, under the name and
 
 | Tab | Sections you can hide |
 |---|---|
-| Agents | Context |
-| Usage | Claude, Codex |
+| Permissions | Context |
 | Hooks | Guards, Rules, Hook scripts |
 | Ledger | Mistakes, Open proposals, Closed proposals, Checkpoints |
 | Queue | Scheduled, Cron duties, Deploy queue, Open proposals |
 | Library | Skills, Parked skills, Knowledge, Personas, Scripts |
 | Machine | Session, Drives, Repos |
-| Runtime | Databases, Services, Dev servers, Local models, Schedules |
-| Claude MCP | Plugins, MCP servers, Project plugins, Project MCP servers |
+| Services | Projects, Pages, Background, Databases, Dev servers, One-offs, Models |
+| Schedules | Failing, Every few minutes, Hourly, Daily, Weekly, Monthly, Once, At login, Session duties |
+| MCP | Plugins, MCP servers, Project plugins, Project MCP servers |
 | Controls | Sound, Display, Wi-Fi, Bluetooth |
 
 The other tabs (Notes, Timers, Home, Remote) have one body and are shown or hidden whole. The section switches are disabled while their tab is hidden.
@@ -618,7 +650,7 @@ Switchboard never asks for anything at launch. A grant is filed under the app's 
 
 ### What Switchboard never shows
 
-The Claude MCP tab never shows MCP keys or tokens: environment values are never shown, URLs show only their host, and credential-looking arguments are hidden. Details are under [Claude MCP](#claude-mcp).
+The MCP tab never shows MCP keys or tokens: environment values are never shown, URLs show only their host, and credential-looking arguments are hidden. Details are under [MCP](#mcp).
 
 ### What it changes, and where
 
@@ -655,11 +687,11 @@ Only one Switchboard runs at a time. When a copy starts, it looks for other runn
 
 ### A tab is missing
 
-Check Settings first, since it may be hidden. Agents is absent when the policy tool is not installed, Remote when csync is not, and Approvals whenever nothing waits.
+Check Settings first, since it may be hidden. Permissions is absent when the policy tool is not installed, Remote when csync is not, and Approvals whenever nothing waits.
 
 ### The panel shows old values
 
-Click the reload arrow in the footer, or click the tab again. Values are read when the panel opens, except that the list tabs are not read again within 20 seconds of their last read. The Agents values and Claude usage also refresh every 30 seconds while it is open.
+Click the reload arrow in the footer, or click the tab again. Values are read when the panel opens, except that the list tabs are not read again within 20 seconds of their last read. The Permissions values and Claude usage also refresh every 30 seconds while it is open.
 
 ### Where the log is
 
@@ -673,7 +705,7 @@ Every surface can be checked headlessly. The commands below are for people who h
 |---|---|
 | `Switchboard --version` | Prints the version |
 | `Switchboard --dump` | Prints the Machine and Remote rows as text |
-| `Switchboard --dump-policy` | Prints the Agents rows as text |
+| `Switchboard --dump-policy` | Prints the policy rows as text |
 | `Switchboard --snapshot out.png --tab home --light` | Draws a tab to an image |
 | `Switchboard --probe-timers` | Exercises timed flips by really flipping Keep Awake and putting it back |
 

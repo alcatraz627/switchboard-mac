@@ -65,7 +65,7 @@ extension SystemRow {
         r.choices = choices; r.selected = selected; r.onChoose = onChoose; r.timer = timer; r.timerKey = timerKey
         r.key = key; r.broken = broken; r.children = children; r.buttonLabel = buttonLabel; r.noteLines = noteLines
         r.buttons = buttons; r.showsBadge = showsBadge; r.struck = struck; r.icon = icon; r.startsOpen = startsOpen
-        r.phone = phone
+        r.phone = phone; r.copies = copies
         return r
     }
 }
@@ -249,6 +249,9 @@ enum WhatRuns {
         row.timerKey = entries.compactMap { $0.row.timerKey }.first
         row.timer = entries.compactMap { $0.row.timer }.first
         row.key = base.key ?? "run-" + r.id
+        // the registry names the script; launchd may only name the shell that starts it
+        let files = ordered.compactMap { $0.row.copies }
+        row.copies = files.first { $0.hasSuffix(".sh") || $0.hasSuffix(".py") } ?? files.first
         row.labelIsName = true
         row.phone["run_id"] = r.id
         return row
@@ -420,6 +423,7 @@ enum WhatRuns {
         r.key = j["plist"] as? String ?? label
         r.labelIsName = true
         r.phone["schedule"] = schedule
+        r.copies = file(inCommand: j["program"] as? String ?? "")
         let act: (String) -> () -> String? = { verb in {
             let err = SwitchboardApp.helperError(Services.run("/usr/bin/env", ["python3", script, verb, label], timeout: 15))
             WhatRuns.refresh()
@@ -464,6 +468,14 @@ enum WhatRuns {
 
     /// One entry of `~/.claude/scheduled/registry.json`. An adopted launchd job keeps the job's own record and adds its Copy;
     /// a timed one runs on the shared scheduler, so its schedule comes from `fire_at`.
+    /// The file a command line is about: the script it runs, or else the last program it names that is the owner's own.
+    static func file(inCommand command: String) -> String? {
+        let words = command.replacingOccurrences(of: "$HOME", with: "~").split(whereSeparator: { " \"';".contains($0) }).map(String.init)
+        let paths = words.filter { ($0.hasPrefix("~/") || $0.hasPrefix("/")) && !$0.contains(":") }
+        if let script = paths.first(where: { p in [".sh", ".py", ".ts", ".js", ".mjs"].contains { p.hasSuffix($0) } }) { return script }
+        return paths.first { p in !["/bin/", "/usr/", "/opt/", "/sbin/", "/dev/"].contains { p.hasPrefix($0) } }
+    }
+
     static func registryEntry(name: String, _ r: [String: Any], jobsByLabel: [String: RunningRecord]) -> RunningRecord? {
         let label = r["label"] as? String
         let kindWord = r["kind"] as? String ?? ""
@@ -493,6 +505,7 @@ enum WhatRuns {
         if !about.isEmpty, !about.hasPrefix("(adopted") { row.children.append(detail("About", about)) }
         if let c = r["command"] as? String, !c.isEmpty { row.children.append(detail("Runs", c)) }
         if let l = label { row.children.append(detail("launchd label", l)) }
+        row.copies = file(inCommand: r["command"] as? String ?? "")
         var rec = RunningRecord(name: name, kind: words == nil ? .daemon : .job, lifetime: life, state: .unknown, owner: .gccSchedule,
                             row: row, launchd: label)
         if let w = words { rec.next = nextRun(w, after: Date()) }
@@ -893,7 +906,13 @@ func probeWhatRuns() -> [String] {
         { var r = SystemRow(label: "relay", state: .on(menuGreen), note: ""); r.phone = ["always_on": true, "down": false, "running": true]; return r }()])
     check("Services names who is down and counts who runs", ShapeMac.alwaysOn([down]) == ShapeMac.AlwaysOn(running: 1, down: ["kanban"])
           && ShapeMac.alwaysOn([SystemGroup(title: "Pages", rows: [])]) == nil)
-    check("a down record lights the plate and the summary", ShapeMac.runtimeSummary([down]).contains { $0.lamp == .stop })
+    let tile = ShapeMac.runtimeTiles([down]).first
+    check("a down record lights its tile, which counts what is up", tile?.lamp == .stop && tile?.figure == "1/2", tile?.figure ?? "none")
+    let joined = ShapeMac.join([SystemGroup(title: "Databases", rows: down.rows), SystemGroup(title: "Pages", rows: []), SystemGroup(title: "Models", rows: down.rows)], tab: "runtime")
+    check("small sections join, and every row is kept", joined.map(\.title) == ["Data and models", "Pages"] && joined[0].rows.count == 4)
+    check("a job's file is the script it runs, not the shell or the place it writes to",
+          WhatRuns.file(inCommand: "PATH=/opt/homebrew/bin:/bin bash ~/.claude/scripts/a.sh >> ~/.claude/logs/a.log") == "~/.claude/scripts/a.sh"
+          && WhatRuns.file(inCommand: "$HOME/.local/bin/i-dream reader run") == "~/.local/bin/i-dream" && WhatRuns.file(inCommand: "/bin/bash") == nil)
 
     // the hide keys, as they migrate
     let m = Visibility.migrated(sections: ["runtime::Services", "runtime::Local models", "runtime::Schedules", "queue::Scheduled",

@@ -693,7 +693,7 @@ struct QuickCard: View {
     /// then the two switches that decide which windows are watched.
     private var limits: some View {
         let sources = QuickCard.limitSources(claude: usage.claude, codex: usage.codex)
-        let tab = UsageTabView(usage: usage, policy: policy)
+        let tab = UsageTabView(part: .claude, usage: usage, policy: policy)
         return VStack(alignment: .leading, spacing: sc(6)) {
             if sources.isEmpty { empty("No limits read yet") }
             ForEach(sources, id: \.name) { src in

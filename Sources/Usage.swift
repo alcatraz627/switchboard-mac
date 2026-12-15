@@ -257,213 +257,244 @@ extension Names {
     /// What each Usage row is called. The policy registry's labels describe the machinery
     /// ("Background stand-down"); beside a bar the reader wants the threshold's own name.
     static let usageRows: [String: String] = [
-        "ops.usage_watch_7d": "Weekly window", "ops.usage_watch_5h": "5h window",
-        "ops.usage_gate_pct": "Stand down at",
+        "ops.usage_watch_7d": "Watch the week", "ops.usage_watch_5h": "Watch the 5 hours",
+        "ops.usage_gate_pct": "Stand down at", "ops.usage5h_reset_resume": "Resume after a reset",
         "ops.usage5h_amber_pct": "Warn at", "ops.usage5h_red_pct": "Danger at", "ops.usage5h_brake_pct": "Stand down at",
-        "model.fable": "Fable seats", "ops.fable_warn_pct": "Warn at", "ops.fable_strong_pct": "Strong warn at",
-        "model.codex": "Codex seats", "ops.codex_gate_pct": "Stand down at",
-        "review.quick_model": "Quick review", "review.quick_effort": "Astra effort",
+        "model.fable": "Fable agents", "ops.fable_warn_pct": "Warn at", "ops.fable_strong_pct": "Ask first at",
+        "model.codex": "Codex agents", "ops.codex_gate_pct": "Stand down at",
+        "review.quick_model": "Quick review", "review.quick_effort": "Effort",
         "review.premium_model": "Premium review", "review.premium_effort": "Effort",
-        "ops.astra_warn_pct": "Astra warn at", "ops.astra_strong_pct": "Astra strong warn at",
-        "ops.weekpace": "Weekly pace", "ops.weekpace_aim_pct": "Done by", "ops.weekpace_ramp_pct": "Slow down over",
-        "ops.weekpace_daily_pct": "Rise per day", "ops.weekpace_from_hour": "Overnight from", "ops.weekpace_to_hour": "Overnight to",
-        "ops.weekpace_day_aim_pct": "Done by, daytime",
-        "keepwarm.friction_m": "Cold start costs", "keepwarm.due_min": "Ping every", "keepwarm.max_pings": "Most pings",
-        "keepwarm.compact_margin_pct": "Checkpoint when within", "keepwarm.band_from_hour": "Hours from",
-        "keepwarm.band_to_hour": "Hours to", "keepwarm.band_weight_pct": "Chance in those hours",
+        "ops.astra_warn_pct": "Warn at", "ops.astra_strong_pct": "Ask first at",
     ]
 }
 
+/// The five tabs of the Usage space. Claude and Codex are drawn by one view, so they can never look like
+/// two different products: a gauge, then one section per thing the owner can set.
 struct UsageTabView: View {
+    enum Part { case claude, codex, pace, keepwarm, appetite }
+    /// Opens the first thing that opens on each tab, for a picture.
+    static var startExpanded = false
+    let part: Part
     @ObservedObject var usage: UsageStore
     @ObservedObject var policy: PolicyStore
     @Environment(\.look) private var look
     private var now: Date { policy.now }
 
-    // Usage is where limits get decided, while the bars are in view (owner, 2026-12-11).
-    // Each model family is one card: its bars, then its switch, then the thresholds that
-    // switch governs, which fold away while it is off. Claude's weekly thresholds are the
-    // bar's own posts and stay put.
     var body: some View {
-        VStack(alignment: .leading, spacing: SBStyle.gap) {
-            if !policy.hiddenSections.contains("usage::Claude") {
-                section("Claude", link: ("Usage page", "https://claude.ai/settings/usage"), state: usage.claudeState,
-                        asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again",
-                        lamp: lamp(usage.claude)) {
-                    claudeCard
-                }
+        switch part {
+        case .pace: PaceTab(policy: policy, now: now)
+        case .keepwarm: KeepwarmTab(policy: policy)
+        case .appetite: AppetiteTab(policy: policy)
+        case .claude:
+            VStack(alignment: .leading, spacing: PT.gap) {
+                gauge(usage.claude, state: usage.claudeState, asOf: usage.claudeAsOf, link: "https://claude.ai/settings/usage",
+                      refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again")
+                claudeSections
             }
-            if pol("keepwarm.friction_m") != nil {
-                // How idle sessions are held: the day's picture, then the numbers behind it.
-                KitFoldSection(title: "Keep-warm", icon: "flame") {
-                    KitCard {
-                        VStack(spacing: 0) {
-                            KeepwarmBlock(knobs: keepwarmKnobs, now: now)
-                            policyRow("keepwarm.friction_m", indent: true)
-                            policyRow("keepwarm.due_min", indent: true)
-                            policyRow("keepwarm.max_pings", indent: true)
-                            policyRow("keepwarm.compact_margin_pct", indent: true)
-                            // a stretch of the day treated differently: its hours, then how
-                            policyRow("keepwarm.band_from_hour", indent: true)
-                            policyRow("keepwarm.band_to_hour", indent: true)
-                            policyRow("keepwarm.band_weight_pct", mark: .lamp(.caution), indent: true)
+            .padding(PT.gap)
+        case .codex:
+            VStack(alignment: .leading, spacing: PT.gap) {
+                gauge(usage.codex, state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
+                      link: "https://chatgpt.com/settings/usage?tab=overview",
+                      refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers")
+                codexSections
+            }
+            .padding(PT.gap)
+        }
+    }
+
+    // ── The gauge ──
+
+    private static func isWeek(_ w: UsageWindow) -> Bool { w.id == "seven_day" || (w.id.hasPrefix("codex.") && w.label == "Week") }
+    private static func isFive(_ w: UsageWindow) -> Bool { w.id == "five_hour" || (w.id.hasPrefix("codex.") && w.label == "5 hours") }
+    private func aspect(_ w: UsageWindow) -> Aspect {
+        let t = thresholds(for: w)
+        return w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
+    }
+
+    /// The week and the 5 hours on one curved track, then any window that belongs to a single model as a bar.
+    private func gauge(_ windows: [UsageWindow], state: ReadingState, asOf: Date?, busySince: Date? = nil, link: String,
+                       refresh: @escaping () -> Void, refreshLabel: String) -> some View {
+        let week = windows.first(where: Self.isWeek), five = windows.first(where: Self.isFive)
+        let others = windows.filter { !Self.isWeek($0) && !Self.isFive($0) }
+        return KitCard(board: true) {
+            VStack(spacing: 0) {
+                if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(sc(10)) }
+                if let main = week ?? five {
+                    let inner = week == nil ? nil : five
+                    KitGauge(outer: .init(pct: main.pct, aspect: aspect(main), posts: thresholds(for: main).posts),
+                             inner: inner.map { .init(pct: $0.pct, aspect: aspect($0)) }) {
+                        Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
+                    }
+                    .padding(.top, sc(4))
+                    HStack(spacing: sc(6)) {
+                        resets(main)
+                        if let inner {
+                            Spacer(minLength: 0)
+                            KitLamp(aspect: aspect(inner))
+                            Text(inner.label).font(PT.caption).foregroundStyle(.secondary)
+                            Text("\(inner.pct)%").font(PT.figure(14)).contentTransition(.numericText())
+                            resets(inner)
                         }
                     }
+                    .padding(.horizontal, sc(12)).padding(.bottom, sc(8))
                 }
-            }
-            if pol("model.fable") != nil {
-                KitFoldSection(title: "Heavy models", icon: "cpu") {
-                    KitCard {
-                        VStack(spacing: 0) {
-                            policyRow("model.fable", divider: false)
-                            KitFold(isOn("model.fable")) {
-                                policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
-                                policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
-                            }
-                        }
-                        .foldMotion([isOn("model.fable")])
-                    }
-                }
-            }
-            if !policy.hiddenSections.contains("usage::Codex") {
-                section("Codex", link: ("Usage page", "https://chatgpt.com/settings/usage?tab=overview"),
-                        state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
-                        refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers",
-                        lamp: lamp(usage.codex)) {
-                    codexCard
-                }
-            }
-            let rest = policy.items.filter { PolicyItem.isUsageLimit($0) && !Self.placed.contains($0.key) }
-            if !rest.isEmpty {
-                KitFoldSection(title: "Other limits", icon: "slider.horizontal.3", count: rest.count) {
-                    KitCard {
-                        VStack(spacing: 0) {
-                            ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in
-                                policyRow(item.key, divider: i > 0)
-                            }
-                        }
-                    }
+                ForEach(others) { w in
+                    KitRule()
+                    UsageWindowBlock(window: w, now: now, aspect: aspect(w), posts: [], size: .small)
                 }
             }
         }
-        .padding(SBStyle.gap)
+        .overlay(alignment: .topTrailing) {
+            readingTools(asOf: asOf, busySince: busySince, link: link, refresh: refresh, refreshLabel: refreshLabel).padding(sc(8))
+        }
+        .overlay(alignment: .topLeading) {
+            if part == .codex, !usage.codexResets.isEmpty { credits.padding(sc(8)) }
+        }
+    }
+
+    @ViewBuilder private func resets(_ w: UsageWindow) -> some View {
+        if let r = w.resetsAt, r > now {
+            Label("in \(countdownText(to: r, now: now))", systemImage: "arrow.counterclockwise")
+                .font(PT.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                .help("\(w.label) resets " + r.formatted(date: .abbreviated, time: .shortened))
+        }
+    }
+
+    /// Free full resets Codex reports, with the day the first runs out.
+    private var credits: some View {
+        let n = usage.codexResets.count, first = usage.codexResets.compactMap(\.expiresAt).min()
+        return Label("\(n) reset\(n == 1 ? "" : "s")", systemImage: "gift").font(PT.caption).foregroundStyle(look.word(.changed).color)
+            .help("\(n) free full reset\(n == 1 ? "" : "s")" + (first.map { ", first expires " + $0.formatted(.dateTime.day().month(.abbreviated)) } ?? ""))
+    }
+
+    /// How old the reading is, read again, and the provider's own page.
+    private func readingTools(asOf: Date?, busySince: Date?, link: String, refresh: @escaping () -> Void, refreshLabel: String) -> some View {
+        HStack(spacing: sc(7)) {
+            if let d = asOf {
+                Text(age(d)).font(PT.caption).monospacedDigit()
+                    .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
+                    .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
+            }
+            if let since = busySince { PendingMark(since: since) } else {
+                Button(action: refresh) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).help(refreshLabel)
+                    .keyRow("usage-refresh-\(part)", RowKeyActions(primary: refresh))
+            }
+            Link(destination: URL(string: link)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
+                .foregroundStyle(.secondary).help("Usage page: " + link)
+                .keyRow("usage-link-\(part)", RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link)!) }))
+        }
     }
 
     // ── Claude ──
 
-    /// The week first, then the weekly switch with the thresholds that are its bar's posts, then the
-    /// 5h window with its own switch and rows, which fold away while that watch is off.
-    private var claudeCard: some View {
-        let fiveHour = usage.claude.filter { $0.id == "five_hour" }
-        let others = usage.claude.filter { $0.id != "five_hour" }
-        return VStack(spacing: 0) {
-            ForEach(Array(others.enumerated()), id: \.element.id) { i, w in
-                if i > 0 { KitRule() }
-                windowBlock(w, size: w.id == "seven_day" ? .regular : .small)
+    @ViewBuilder private var claudeSections: some View {
+        KitFoldSection(title: "Week", icon: "calendar", words: isOn("ops.usage_watch_7d") ? "warn \(usage.warnPct), danger \(usage.dangerPct)" : "not watched") {
+            KitCard {
+                VStack(spacing: 0) {
+                    policyRow("ops.usage_watch_7d", mark: .symbol("eye"), divider: false)
+                    KitFold(isOn("ops.usage_watch_7d")) {
+                        KitRule()
+                        ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
+                        KitRule()
+                        ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
+                        policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+                    }
+                }
+                .foldMotion([isOn("ops.usage_watch_7d")])
             }
-            policyRow("ops.usage_watch_7d", divider: !others.isEmpty)
-            KitFold(isOn("ops.usage_watch_7d")) {
-                KitRule()
-                ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
-                KitRule()
-                ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
-                policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+        }
+        KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
+            KitCard {
+                VStack(spacing: 0) {
+                    policyRow("ops.usage_watch_5h", mark: .symbol("eye"), divider: false)
+                    KitFold(isOn("ops.usage_watch_5h")) {
+                        policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
+                        policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
+                        policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
+                    }
+                    policyRow("ops.usage5h_reset_resume", mark: .symbol("arrow.uturn.forward"))
+                }
+                .foldMotion([isOn("ops.usage_watch_5h")])
             }
-            // The pace band: pressure on the weekly meter, drawn over a day so a value can be judged first.
-            policyRow("ops.weekpace")
-            KitFold(isOn("ops.weekpace")) {
-                // only built while on: a folded block must not fetch a picture nobody sees
-                if isOn("ops.weekpace") { PaceBlock(live: paceSettings, policy: policy, now: now) }
-                // the usual values: the number, how early slowing starts, how it grows through the week
-                policyRow("ops.weekpace_aim_pct", mark: .lamp(.caution), indent: true)
-                policyRow("ops.weekpace_ramp_pct", mark: .lamp(.caution, hold: true), indent: true)
-                policyRow("ops.weekpace_daily_pct", indent: true)
-                // when it applies
-                KitFold(pol("ops.weekpace")?.value == .text("overnight")) {
-                    policyRow("ops.weekpace_from_hour", indent: true)
-                    policyRow("ops.weekpace_to_hour", indent: true)
-                    policyRow("ops.weekpace_day_aim_pct", mark: .lamp(.caution), indent: true)
+        }
+        if pol("model.fable") != nil {
+            KitFoldSection(title: "Fable", icon: "cpu", words: isOn("model.fable") ? "warn \(policyNumber("ops.fable_warn_pct") ?? 80), ask \(policyNumber("ops.fable_strong_pct") ?? 90)" : "blocked") {
+                KitCard {
+                    VStack(spacing: 0) {
+                        policyRow("model.fable", divider: false)
+                        KitFold(isOn("model.fable")) {
+                            policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
+                            policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
+                        }
+                    }
+                    .foldMotion([isOn("model.fable")])
                 }
             }
-            ForEach(fiveHour) { w in
-                KitRule()
-                windowBlock(w, size: .small)
-            }
-            policyRow("ops.usage_watch_5h")
-            KitFold(isOn("ops.usage_watch_5h")) {
-                policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
-                policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
-                policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
+        }
+        // a limit added to the registry later shows here until it is given a place
+        let rest = policy.items.filter { $0.group == "Limits" && !PolicyItem.onUsageTabs.contains($0.key) }
+        if !rest.isEmpty {
+            KitFoldSection(title: "Other limits", icon: "slider.horizontal.3", count: rest.count) {
+                KitCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in policyRow(item.key, divider: i > 0) }
+                    }
+                }
             }
         }
-        .foldMotion([isOn("ops.usage_watch_7d"), isOn("ops.usage_watch_5h"), isOn("ops.weekpace"),
-                     pol("ops.weekpace")?.value == .text("overnight")])
-    }
-
-    /// Keep-warm's settings as they stand, for its preview to draw.
-    private var keepwarmKnobs: [String: Double] {
-        var out: [String: Double] = [:]
-        for item in policy.items where item.key.hasPrefix("keepwarm.") {
-            if case .number(let d) = item.value { out[item.key] = d }
-        }
-        return out
-    }
-
-    /// The pace settings as they stand, for the preview to draw.
-    private var paceSettings: PaceSettings {
-        var mode = "off"
-        if case .text(let m)? = pol("ops.weekpace")?.value { mode = m }
-        return PaceSettings(mode: mode, aim: Double(policyNumber("ops.weekpace_aim_pct") ?? 70),
-                            ramp: Double(policyNumber("ops.weekpace_ramp_pct") ?? 5),
-                            daily: Double(policyNumber("ops.weekpace_daily_pct") ?? 0),
-                            from: policyNumber("ops.weekpace_from_hour") ?? 22,
-                            to: policyNumber("ops.weekpace_to_hour") ?? 8,
-                            dayAim: Double(policyNumber("ops.weekpace_day_aim_pct") ?? 0))
     }
 
     // ── Codex ──
 
-    private var codexCard: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(usage.codex.enumerated()), id: \.element.id) { i, w in
-                if i > 0 { KitRule() }
-                windowBlock(w, size: .small, credits: true)
-            }
-            policyRow("model.codex", divider: !usage.codex.isEmpty)
-            KitFold(isOn("model.codex")) {
-                KitRule()
-                ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
-                policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
-                // The two review lanes: which model each runs, and how hard it thinks.
-                policyRow("review.quick_model", mark: Names.policyMark("review.quick_model"))
-                KitFold(quickIsAstra) {
-                    policyRow("review.quick_effort", mark: Names.policyMark("review.quick_effort"), indent: true)
-                }
-                policyRow("review.premium_model", mark: Names.policyMark("review.premium_model"))
-                policyRow("review.premium_effort", mark: Names.policyMark("review.premium_effort"), indent: true)
-                // Astra's own lines on Codex's week, shown while either lane runs astra.
-                KitFold(astraInUse) {
-                    policyRow("ops.astra_warn_pct", mark: .lamp(.caution), indent: true)
-                    policyRow("ops.astra_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
+    @ViewBuilder private var codexSections: some View {
+        if pol("model.codex") != nil {
+            KitFoldSection(title: "Week", icon: "calendar", words: isOn("model.codex") ? "warn \(usage.codexWarnPct), stand down \(codexGate)" : "blocked") {
+                KitCard {
+                    VStack(spacing: 0) {
+                        policyRow("model.codex", divider: false)
+                        KitFold(isOn("model.codex")) {
+                            KitRule()
+                            ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
+                            policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
+                        }
+                    }
+                    .foldMotion([isOn("model.codex")])
                 }
             }
         }
-        .foldMotion([isOn("model.codex"), quickIsAstra, astraInUse])
+        // The two review lanes: which model each runs, and how hard it thinks.
+        KitFoldSection(title: "Reviews", icon: "text.magnifyingglass", words: "\(said("review.quick_model")) quick, \(said("review.premium_model")) premium") {
+            KitCard {
+                VStack(spacing: 0) {
+                    policyRow("review.quick_model", mark: Names.policyMark("review.quick_model"), divider: false)
+                    KitFold(quickIsAstra) { policyRow("review.quick_effort", mark: Names.policyMark("review.quick_effort"), indent: true) }
+                    policyRow("review.premium_model", mark: Names.policyMark("review.premium_model"))
+                    policyRow("review.premium_effort", mark: Names.policyMark("review.premium_effort"), indent: true)
+                }
+                .foldMotion([quickIsAstra])
+            }
+        }
+        // Astra's own lines on the week stand only while a lane runs it.
+        if astraInUse {
+            KitFoldSection(title: "Astra", icon: "cpu", words: "warn \(policyNumber("ops.astra_warn_pct") ?? 80), ask \(policyNumber("ops.astra_strong_pct") ?? 90)") {
+                KitCard {
+                    VStack(spacing: 0) {
+                        policyRow("ops.astra_warn_pct", mark: .lamp(.caution), divider: false)
+                        policyRow("ops.astra_strong_pct", mark: .lamp(.caution, hold: true))
+                    }
+                }
+            }
+            .transition(Motion.arrive)
+        }
     }
 
+    private func said(_ key: String) -> String { pol(key).map { PolicyWords.word($0.value) } ?? "" }
     private var quickIsAstra: Bool { pol("review.quick_model")?.value == .text("astra") }
     private var astraInUse: Bool { quickIsAstra || pol("review.premium_model")?.value == .text("astra") }
 
-    // ── Bars ──
-
-    /// One window's block: its bar, with the posts that belong to that window and the colour its own
-    /// warn and danger lines give it.
-    private func windowBlock(_ w: UsageWindow, size: KitBarSize, credits: Bool = false) -> some View {
-        let t = thresholds(for: w)
-        let aspect: Aspect = w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
-        return UsageWindowBlock(window: w, now: now, aspect: aspect, posts: t.posts, size: size,
-                                resets: credits && (w.id.contains("seven") || w.label == "Week") ? usage.codexResets : [])
-    }
+    // ── Thresholds ──
 
     /// Where a window turns amber and red, and the posts that stand on its bar. Each window uses its own
     /// numbers: the 5h bar answers to the 5h sliders, never to the weekly ones.
@@ -502,17 +533,6 @@ struct UsageTabView: View {
         return item.value != .text("off") && item.value != .text("block")
     }
 
-    /// Keys this tab places inside a family card; any other usage limit falls to the last card.
-    private static let placed: Set<String> = [
-        "ops.usage_gate_pct", "ops.usage_watch_7d", "ops.usage_watch_5h", "ops.usage5h_amber_pct",
-        "ops.usage5h_red_pct", "ops.usage5h_brake_pct", "model.fable", "ops.fable_warn_pct",
-        "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct", "review.quick_model", "review.quick_effort",
-        "review.premium_model", "review.premium_effort", "ops.astra_warn_pct", "ops.astra_strong_pct",
-        "ops.weekpace", "ops.weekpace_aim_pct", "ops.weekpace_ramp_pct", "ops.weekpace_daily_pct",
-        "ops.weekpace_from_hour", "ops.weekpace_to_hour", "ops.weekpace_day_aim_pct",
-        "keepwarm.friction_m", "keepwarm.due_min", "keepwarm.max_pings", "keepwarm.compact_margin_pct",
-        "keepwarm.band_from_hour", "keepwarm.band_to_hour", "keepwarm.band_weight_pct"]
-
     /// One policy row as the Agents tab draws it, under a rule, wearing this tab's name for it and
     /// the lamp and indent of the group it hangs from.
     @ViewBuilder private func policyRow(_ key: String, mark: KitMark = .none, indent: Bool = false,
@@ -538,59 +558,6 @@ struct UsageTabView: View {
     private func policyNumber(_ key: String) -> Int? {
         if case .number(let d)? = policy.items.first(where: { $0.key == key })?.value { return Int(d) }
         return nil
-    }
-
-    // ── A reading's section ──
-
-    /// A reading's section: the plate with its age, refresh and link, its status line when there
-    /// is trouble or nothing to show, then the card.
-    private func section<C: View>(_ title: String, link: (String, String), state: ReadingState,
-                                  asOf: Date? = nil, busySince: Date? = nil, refresh: (() -> Void)? = nil,
-                                  refreshLabel: String = "Refresh", lamp: Aspect? = nil,
-                                  @ViewBuilder _ content: @escaping () -> C) -> some View {
-        KitFoldSection(title: title, lamp: lamp, trailing: {
-            HStack(spacing: sc(6)) {
-                // how old the reading is, on the plate's own line, just left of refresh
-                if let d = asOf {
-                    HStack(spacing: 3) {
-                        Image(systemName: "stopwatch").font(.sbIcon(9))
-                        Text(age(d)).monospacedDigit()
-                    }
-                    .font(SBStyle.caption)
-                    .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
-                    .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
-                    .padding(.trailing, 4)
-                }
-                if let r = refresh {
-                    if let since = busySince { PendingMark(since: since) }
-                    else {
-                        Button(action: r) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
-                            .buttonStyle(.borderless).foregroundStyle(.secondary)
-                            .help(refreshLabel)
-                            .keyRow("usage-refresh-" + title, RowKeyActions(primary: r))
-                    }
-                }
-                Link(destination: URL(string: link.1)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                    .foregroundStyle(.secondary)
-                    .help(link.0 + ": " + link.1)
-                    .keyRow("usage-link-" + title, RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link.1)!) }))
-            }
-        }, content: {
-            // a fresh reading's age already sits on the plate; only trouble gets its own line
-            if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(.horizontal, 4) }
-            KitCard { content() }
-        })
-    }
-
-    /// The worst a window's bar says: stop past its danger line, caution past its warn line.
-    private func lamp(_ windows: [UsageWindow]) -> Aspect? {
-        var out: Aspect?
-        for w in windows {
-            let t = thresholds(for: w)
-            if w.pct >= t.danger { return .stop }
-            if w.pct >= t.warn { out = .caution }
-        }
-        return out
     }
 }
 

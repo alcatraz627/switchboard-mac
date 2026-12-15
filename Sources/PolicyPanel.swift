@@ -69,7 +69,8 @@ enum FooterFacts {
     static let dependsOn: [String: (icon: String, text: String)] = [
         "approvals": ("hand.raised", "Claude sessions"),
         "agents": ("bolt", "Claude hooks"),
-        "usage": ("chart.bar", "Claude and Codex"),
+        "usage": ("chart.bar", "Claude"), "codex": ("terminal", "Codex"),
+        "pace": ("chart.bar", "Claude"), "keepwarm": ("terminal", "Claude sessions"), "appetite": ("ear", "every session"),
         "plugins": ("folder", "~/.claude"), "rules": ("folder", "~/.claude"), "queue": ("folder", "~/.claude"),
         "ledger": ("folder", "~/.claude"), "library": ("folder", "~/.claude"),
         "system": ("desktopcomputer", "this Mac"), "runtime": ("desktopcomputer", "this Mac"),
@@ -140,10 +141,24 @@ enum SwitchboardConcerns {
                                footer: "Applies to every session at once. Only you can change it.", footerIcon: "bolt.fill",
                                content: AnyView(AgentsTabView(store: policy)),
                                refresh: { policy.reload() }),
-            SwitchboardConcern(id: "usage", title: Names.tab("usage"), subtitle: "Limits", icon: Icons.tab["usage"]!,
+            SwitchboardConcern(id: "usage", title: Names.tab("usage"), subtitle: "The week and the 5 hours", icon: Icons.tab["usage"]!,
                                footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
-                               content: AnyView(UsageTabView(usage: usage, policy: policy)),
+                               content: AnyView(UsageTabView(part: .claude, usage: usage, policy: policy)),
                                refresh: { usage.reload() }),
+            SwitchboardConcern(id: "codex", title: Names.tab("codex"), subtitle: "Its week, and who reviews", icon: Icons.tab["codex"]!,
+                               footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
+                               content: AnyView(UsageTabView(part: .codex, usage: usage, policy: policy)),
+                               refresh: { usage.reload() }),
+            SwitchboardConcern(id: "pace", title: Names.tab("pace"), subtitle: "The week, hour by hour", icon: Icons.tab["pace"]!,
+                               footer: "Agents slow down; nothing is blocked.", footerIcon: "tortoise",
+                               content: AnyView(UsageTabView(part: .pace, usage: usage, policy: policy)),
+                               refresh: { usage.loadClaude() }),
+            SwitchboardConcern(id: "keepwarm", title: Names.tab("keepwarm"), subtitle: "Idle sessions", icon: Icons.tab["keepwarm"]!,
+                               footer: "A warm session answers without reading everything again.", footerIcon: "flame",
+                               content: AnyView(UsageTabView(part: .keepwarm, usage: usage, policy: policy))),
+            SwitchboardConcern(id: "appetite", title: Names.tab("appetite"), subtitle: "More or less of", icon: Icons.tab["appetite"]!,
+                               footer: "Agents hear this and decide for themselves.", footerIcon: "ear",
+                               content: AnyView(UsageTabView(part: .appetite, usage: usage, policy: policy))),
             SwitchboardConcern(id: "system", title: Names.tab("system"), subtitle: "This Mac", icon: Icons.tab["system"]!,
                                footer: "The timer icon flips a switch for a while.", footerIcon: "timer",
                                content: AnyView(SystemTabView(store: policy)),
@@ -265,6 +280,7 @@ struct PolicyPanel: View {
                 .overlay(alignment: .top) {
                     if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
                 }
+            if Visibility.space(of: current.id) == "claude" { DraftBar(policy: store) }
             KitRule()
             HintLine()
             KitRule()
@@ -405,10 +421,21 @@ struct PolicyPanel: View {
 
     private var navSpaces: [NavSpace] {
         spaces.map { s in
-            NavSpace(id: s.id, title: s.title, tabs: s.tabs.map { c in
-                NavTab(id: c.id, title: c.title, icon: c.icon, help: c.subtitle, badge: c.badge(), problem: store.problemLevels[c.id])
+            NavSpace(id: s.id, title: s.title, tabs: stations(s.tabs).map { c in
+                // a station that stands for a shelf of tabs wears the worst of their marks
+                guard Visibility.shelf.contains(c.id) else {
+                    return NavTab(id: c.id, title: c.title, icon: c.icon, help: c.subtitle, badge: c.badge(), problem: store.problemLevels[c.id])
+                }
+                let on = s.tabs.filter { Visibility.shelf.contains($0.id) }
+                return NavTab(id: "reference", title: Names.tab("reference"), icon: Icons.tab["reference"]!,
+                              help: on.map(\.title).joined(separator: ", "), problem: on.compactMap { store.problemLevels[$0.id] }.max())
             })
         }
+    }
+
+    /// The tabs a row of stations stops at, the shelf's counted once.
+    private func stations(_ tabs: [SwitchboardConcern]) -> [SwitchboardConcern] {
+        Visibility.stations(tabs.map(\.id), current: aimed.id).compactMap { id in tabs.first { $0.id == id } }
     }
 
     private func pickSpace(_ id: String) { pickSpace(id, rest: TabAim.click) }
@@ -420,7 +447,7 @@ struct PolicyPanel: View {
 
     private func pickTab(_ id: String) { pickTab(id, rest: TabAim.click) }
     private func pickTab(_ id: String, rest: TimeInterval) {
-        if let c = currentSpaceTabs.first(where: { $0.id == id }) { open(c, rest: rest) }
+        if let c = stations(currentSpaceTabs).first(where: { Visibility.station(of: $0.id) == Visibility.station(of: id) }) { open(c, rest: rest) }
     }
 
     private func scrollSpaces(_ by: Int) {
@@ -433,7 +460,7 @@ struct PolicyPanel: View {
     }
 
     private func scrollTabs(_ by: Int) {
-        let tabs = currentSpaceTabs.map(\.id)
+        let tabs = stations(currentSpaceTabs).map(\.id)
         guard let next = stepped(tabs, from: aimed.id, by: by) else { return }
         pickTab(next, rest: TabAim.scroll)
     }
@@ -532,10 +559,9 @@ struct AgentsTabView: View {
                     .font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
-            // Usage settings (the *_pct thresholds and the per-window watch
-            // switches) live on the Usage tab, next to the bars they act on.
+            // What a Usage tab sets is left to that tab. One repository's override of it has no other place, so it shows here.
             ForEach(store.loadedScope == store.scope ? store.groups : [], id: \.name) { g in
-                let items = g.items.filter { !PolicyItem.isUsageLimit($0) }
+                let items = g.items.filter { store.scopeIsProject || !PolicyItem.isUsageLimit($0) }
                 if !items.isEmpty { PolicyGroupView(name: g.name, items: items, store: store) }
             }
             // Machine groups that moved here (Context). They are machine-wide, so
@@ -1007,7 +1033,7 @@ struct SystemRowView: View, Equatable {
                        detail: detail, detailLines: row.noteLines, state: stateWord, note: timerNote,
                        failure: failed, pending: pendingSince, indent: indent > 0,
                        control: { controlView }, slot: { slotButtons })
-            .noteUnderName()
+            .noteUnderName().copying(row.copies)
             .wrapsName(!row.labelIsName)
             .struckThrough(row.struck)
             .dimmedName(row.isSwitch && !row.enabled)
@@ -1465,6 +1491,8 @@ struct PolicyRowContent: View, Equatable {
                        },
                        slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp)
+            case .hours:
+                EmptyView()   // drawn as blocks on the Pace tab
             }
         }
         .help(item.help)
@@ -1486,6 +1514,7 @@ struct PolicyRowContent: View, Equatable {
                 let notch = max(step, ((hi - lo) / 20).rounded())
                 store.set(item, .number(min(hi, max(lo, numeric(shown) + Double(by) * notch))))
             }
+        case .hours: break
         }
         return k
     }
@@ -1571,22 +1600,13 @@ private func numeric(_ v: PolicyValue) -> Double {
 }
 
 /// The word a person reads for a stored value.
-private func word(_ v: PolicyValue) -> String {
-    switch v {
-    case .number: return v.cli
-    case .text(let s):
-        switch s {
-        case "allow": return "Allow"
-        case "block": return "Block"
-        case "ask": return "Ask"
-        case "warn": return "Warn"
-        case "off": return "Off"
-        case "enforce": return "Enforce"
-        case "encourage": return "Prefer"
-        default: return s.prefix(1).uppercased() + s.dropFirst()
-        }
+enum PolicyWords {
+    static func word(_ v: PolicyValue) -> String {
+        guard case .text(let s) = v else { return v.cli }
+        return s == "encourage" ? "Prefer" : s.prefix(1).uppercased() + s.dropFirst()
     }
 }
+private func word(_ v: PolicyValue) -> String { PolicyWords.word(v) }
 
 // The panel's shared look, under the names other tabs (Usage, Home) use.
 typealias SBStyle = PT
@@ -1951,18 +1971,18 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let tabs = concerns.filter { $0.isShown() && !store.hiddenTabs.contains($0.id) }
             .sorted { (rank[$0.id] ?? 99) < (rank[$1.id] ?? 99) }.map(\.id)
         let spaces: [[String]] = Visibility.spaces.compactMap { s in
-            let ts = tabs.filter(s.tabs.contains)
+            let ts = Visibility.stations(tabs.filter(s.tabs.contains), current: currentTab)
             guard !ts.isEmpty else { return nil }
             guard let last = Visibility.lastTab(in: s.id), let i = ts.firstIndex(of: last) else { return ts }
             var out = ts
             out.insert(out.remove(at: i), at: 0)
             return out
         }
-        return (tabs, spaces)
+        return (Visibility.stations(tabs, current: currentTab), spaces)
     }
 
     /// A held key walks the tabs the way a scroll does: the bars move at once, the content when it rests.
-    private func switchTab(_ tab: String) {
+    func switchTab(_ tab: String) {
         if tab == "settings" { SettingsWindow.shared.show(); return }
         guard tab != currentTab else { return }
         TabAim.shared.go(tab, rest: TabAim.key) { [weak self] in
@@ -2120,7 +2140,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // a row inside a folded section opens that section for this visit, without changing what the owner folded
         let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.tailscaleGroups + store.needGroups
         if let title = FoldMemory.section(holding: key, in: sections) ?? store.items.first(where: { $0.key == key })?.group {
-            FoldMemory.shared.reveal(FoldMemory.key(tab, title))
+            FoldMemory.shared.reveal(FoldMemory.key(tab, ShapeMac.home(tab, title)))
         }
         // after the tab has drawn its rows, so the row is there to scroll to
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Reveal.shared.show(key) }
@@ -2311,7 +2331,7 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     store.setNeeds(needs) {}
     let usage = UsageStore()
     let lights = LightsStore()
-    if tab == "usage" { usage.reload() }   // file reads only; never starts Codex
+    if ["usage", "codex"].contains(tab) { usage.reload() }   // file reads only; never starts Codex
     if tab == "home" { lights.loadForSnapshot() }
     let controls = ControlsStore()
     // Paired Bluetooth devices would raise a permission prompt; a snapshot never does.

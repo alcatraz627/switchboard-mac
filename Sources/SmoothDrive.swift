@@ -138,8 +138,9 @@ final class SmoothDrive {
     }
 
     private func plan() {
-        let slider = store.items.first { if case .slider = $0.kind { return !PolicyItem.isUsageLimit($0) }; return false }
-        let switches = store.items.filter { if case .toggle = $0.kind { return true }; return false }.prefix(5).map { $0 }
+        // the slider sits on the Claude tab and is written as it moves; the switches are Permissions' own
+        let slider = store.items.first { $0.key == "ops.fable_warn_pct" }
+        let switches = store.items.filter { if case .toggle = $0.kind { return !PolicyItem.isUsageLimit($0) }; return false }.prefix(5).map { $0 }
         guard let slider, switches.count == 5 else { fail("the scratch store has no slider or fewer than five switches") }
 
         // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
@@ -175,7 +176,7 @@ final class SmoothDrive {
             let n = Visibility.spaces.count
             swipe("panel.spaces", Array(repeating: 1, count: n - 1) + Array(repeating: -1, count: n - 2))
         }
-        steps.append(("(setup) agents tab", { [self] in openTab("agents") }, 0.8))
+        steps.append(("(setup) usage tab", { [self] in openTab("usage") }, 0.8))
         add("slider: 30 steps", settle: 1.0) { [self] in
             guard case .slider(let lo, let hi, _, _) = slider.kind else { return }
             current?.extra["slider"] = slider.key
@@ -191,6 +192,7 @@ final class SmoothDrive {
             }
             current?.extra["last_value"] = last
         }
+        steps.append(("(setup) agents tab", { [self] in openTab("agents") }, 0.8))
         add("five switches, quickly", settle: 1.0) { [self] in
             for (i, s) in switches.enumerated() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.06) { [self] in

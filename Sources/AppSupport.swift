@@ -279,7 +279,12 @@ enum Icons {
     /// Tabs, by id. The space bar, the row of tabs under it and Settings all read this.
     static let tab: [String: String] = [
         "agents": "person.badge.shield.checkmark",
-        "usage": "gauge.with.dots.needle.67percent",
+        "usage": "sparkles",
+        "codex": "terminal",
+        "pace": "chart.line.uptrend.xyaxis",
+        "keepwarm": "flame",
+        "appetite": "fork.knife",
+        "reference": "text.book.closed",
         "plugins": "puzzlepiece.extension",
         "rules": "checklist",
         "library": "books.vertical",
@@ -301,11 +306,11 @@ enum Icons {
 
     /// Spaces, by id; none reuses a symbol of a tab inside it.
     static let space: [String: String] = [
-        "claude": "sparkle",
-        "records": "archivebox",
+        "claude": "gauge.with.dots.needle.67percent",
+        "records": "person.2",
         "desk": "cup.and.saucer",
         "mac": "laptopcomputer",
-        "around": "globe",
+        "around": "macbook.and.iphone",
     ]
 
     /// Section headers, by title, wherever the section appears.
@@ -325,7 +330,7 @@ enum Icons {
         "Project plugins": "puzzlepiece",
         "Project MCP servers": "folder.badge.gearshape",
         "Guards": "shield.lefthalf.filled",
-        "Gates": "checkmark.shield",
+        "Gates": "checkmark.shield", "Git and PRs": "arrow.triangle.pull",
         "Rules": "checklist",
         "Hook scripts": "link",
         "Skills": "wand.and.stars",
@@ -349,6 +354,8 @@ enum Icons {
         "Dev servers": "network",
         "Local models": "cpu",
         "Schedules": "calendar.badge.clock",
+        "Projects and ports": "folder", "Data and models": "cylinder.split.1x2", "Through the day": "clock",
+        "Monthly and once": "calendar.badge.plus", "Login and sessions": "power",
         "Projects": "folder", "Pages": "macwindow", "Background": "gearshape.2", "One-offs": "hourglass",
         "Failing": "exclamationmark.triangle", "Every few minutes": "arrow.clockwise", "Hourly": "clock",
         "Daily": "sunrise", "Weekly": "calendar", "Monthly": "calendar.badge.plus", "Once": "bell",
@@ -390,10 +397,10 @@ enum Visibility {
     static let sectionsKey = "switchboard.hiddenSections"
     static let orderKey = "switchboard.tabOrder"
 
-    /// Related tabs sit together: Claude and its agents, Claude's own records,
-    /// your desk, this Mac, the things around it, then Settings and Approvals.
-    static let defaultTabOrder = ["agents", "usage", "plugins", "rules", "library",
-                                  "ledger", "queue",
+    /// Related tabs sit together: what is being used up and how it is paced, what agents may do and
+    /// what they keep, your desk, this Mac, your other devices, then Settings and Approvals.
+    static let defaultTabOrder = ["usage", "codex", "pace", "keepwarm", "appetite",
+                                  "agents", "plugins", "rules", "library", "ledger", "queue",
                                   "notes", "saved", "timers",
                                   "system", "runtime", "schedules", "controls",
                                   "home", "remote", "tailscale",
@@ -402,13 +409,28 @@ enum Visibility {
     /// The spaces along the top of the panel, each holding related tabs.
     /// Settings and Approvals belong to none: they live in the header.
     static let spaces: [(id: String, title: String, icon: String, tabs: [String])] = [
-        ("claude", "Claude", ["agents", "usage", "plugins", "rules", "library"]),
-        ("records", "Records", ["ledger", "queue"]),
+        ("claude", "Usage", ["usage", "codex", "pace", "keepwarm", "appetite"]),
+        ("records", "Agents", ["agents", "plugins", "rules", "library", "ledger", "queue"]),
         ("desk", "Desk", ["notes", "saved", "timers"]),
         ("mac", "Mac", ["system", "runtime", "schedules", "controls"]),
-        ("around", "Around", ["home", "remote", "tailscale"]),
+        ("around", "Devices", ["home", "remote", "tailscale"]),
     ].map { ($0.0, $0.1, Icons.space[$0.0] ?? "square", $0.2) }
     static func space(of tab: String) -> String? { spaces.first { $0.tabs.contains(tab) }?.id }
+
+    /// Three tabs to look things up in share one station, Reference; a shelf at the top of each turns
+    /// to the others. They stay tabs of their own everywhere else: links, hiding, search, the desk and the phone.
+    static let shelf = ["plugins", "rules", "library"]
+    static let shelfKey = "switchboard.shelf"
+    /// The station a tab stands at in the row of tabs.
+    static func station(of tab: String) -> String { shelf.contains(tab) ? "reference" : tab }
+    /// The row of stations for some tabs: the shelf's tabs become one, at the first of them, standing for the one last open.
+    static func stations(_ tabs: [String], current: String) -> [String] {
+        let on = tabs.filter(shelf.contains)
+        guard let first = on.first else { return tabs }
+        let last = AppDefaults.store.string(forKey: shelfKey) ?? ""
+        let shown = on.contains(current) ? current : on.contains(last) ? last : first
+        return tabs.compactMap { $0 == first ? shown : shelf.contains($0) ? nil : $0 }
+    }
 
     /// The tab each space opens on: the one last used in it.
     static let spaceTabKey = "switchboard.spaceTab"
@@ -416,6 +438,7 @@ enum Visibility {
         (AppDefaults.store.dictionary(forKey: spaceTabKey) as? [String: String])?[space]
     }
     static func rememberTab(_ tab: String) {
+        if shelf.contains(tab) { AppDefaults.store.set(tab, forKey: shelfKey) }
         guard let s = space(of: tab) else { return }
         var d = (AppDefaults.store.dictionary(forKey: spaceTabKey) as? [String: String]) ?? [:]
         d[s] = tab
@@ -452,7 +475,6 @@ enum Visibility {
     /// Every section a tab can show, for the Settings tab. Tabs not listed
     /// have one body and are shown or hidden whole.
     static let sections: [String: [String]] = [
-        "usage": ["Claude", "Codex"],
         "rules": ["Guards", "Rules", "Hook scripts"],
         "ledger": ["Mistakes", "Proposals", "Checkpoints"],
         "queue": ["Frontdesk", "Agent asks", "Deploy queue"],

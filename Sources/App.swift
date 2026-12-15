@@ -1490,6 +1490,14 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             var r = SystemRow(label: name, state: status == "online" ? .on(menuGreen) : .off, note: note,
                               tip: [h["user"] as? String, (h["route"] as? String).map { "route \($0)" }].compactMap { $0 }.joined(separator: " · "))
             r.key = "host-" + name; r.labelIsName = true
+            r.phone = ["device": true, "os": (os ?? "").split(separator: " ").first.map(String.init) ?? "", "online": status == "online", "linked": status == "online" || status == "offline"]
+            for (k, icon, v) in [("User", "person", h["user"] as? String), ("Reached by", "point.topleft.down.to.point.bottomright.curvepath", h["route"] as? String),
+                                 ("System", "cpu", os), ("Last here", "clock", seen)] {
+                guard let v, !v.isEmpty else { continue }
+                var c = SystemRow(label: k, state: .off, note: v)
+                c.key = "host-\(name)-\(k)"; c.showsBadge = false; c.icon = icon
+                r.children.append(c)
+            }
             if status == "online" {
                 r.buttons = [
                     RowButton(label: "Screenshot", kind: .run(act(["shot", name])),
@@ -1980,14 +1988,14 @@ extension SwitchboardApp {
         d.removeObject(forKey: Visibility.orderKey)
         let orderStore = PolicyStore()
         check("with nothing saved the tabs use the default order", orderStore.tabOrder == Visibility.defaultTabOrder)
-        orderStore.moveTab("timers", to: "agents")
-        check("a drag puts the tab in the target's place", orderStore.tabOrder.prefix(2) == ["timers", "agents"])
+        orderStore.moveTab("timers", to: "usage")
+        check("a drag puts the tab in the target's place", orderStore.tabOrder.prefix(2) == ["timers", "usage"])
         check("and the new order is saved", Visibility.tabOrder == orderStore.tabOrder)
         d.set(["remote", "agents", "usage"], forKey: Visibility.orderKey)
         let merged = Visibility.tabOrder
         check("a saved order keeps its own sequence", merged.firstIndex(of: "remote")! < merged.firstIndex(of: "agents")!)
         check("a tab it never saw lands after its default neighbour",
-              merged.count == Visibility.defaultTabOrder.count && merged.firstIndex(of: "plugins") == merged.firstIndex(of: "usage")! + 1)
+              merged.count == Visibility.defaultTabOrder.count && merged.firstIndex(of: "codex") == merged.firstIndex(of: "usage")! + 1)
 
         // Icons: one map covers every tab, space and section, and a space never borrows a tab's symbol.
         check("every tab has an icon", Visibility.defaultTabOrder.allSatisfy { Icons.tab[$0] != nil })

@@ -131,10 +131,30 @@ enum AccessTab {
         Names.run("mac/port:\(app["port"] as? Int ?? 0)") ?? str(app, "name")
     }
 
+    /// What a device opens to: the csync pages it may open, its address, and when it was last here.
+    private static func details(_ d: [String: Any], apps: [[String: Any]]) -> [SystemRow] {
+        let node = str(d, "node")
+        func line(_ name: String, _ icon: String, _ note: String = "", copies: String? = nil) -> SystemRow {
+            var c = row(name, key: "tail-dev-\(node)-\(name)", word: "", tint: nil, note: note)
+            c.showsBadge = false; c.icon = icon; c.copies = copies; c.noteLines = 0
+            return c
+        }
+        let pages = apps.filter { ($0["who"] as? [String] ?? []).contains(node) }.map(appName).sorted()
+        var out = [line("Opens through csync", "macwindow", pages.isEmpty ? "nothing" : pages.joined(separator: ", "))]
+        if let ip = (d["ips"] as? [String])?.first { out.append(line("Address", "number", copies: ip)) }
+        if !str(d, "name").isEmpty { out.append(line("Name on the tailnet", "tag", copies: str(d, "name"))) }
+        if !flag(d, "online"), let t = d["last_seen"] as? Double {
+            out.append(line("Last here", "clock", Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened)))
+        }
+        return out
+    }
+
     private static func deviceRow(_ d: [String: Any], apps: [[String: Any]], run: @escaping Run) -> SystemRow {
         let node = str(d, "node"), title = str(d, "title"), listed = flag(d, "listed")
         var r = row(title, key: "tail-dev-" + node, word: listed ? "Listed" : "Not listed", tint: listed ? good : nil,
                     note: ownerNote(d), tip: listed ? "On csync's list: can open its pages" : "Not on csync's list")
+        r.phone = ["device": !flag(d, "unused"), "os": str(d, "os"), "online": flag(d, "online"), "linked": listed]
+        r.children = details(d, apps: apps)
         if listed {
             r.buttons = [RowButton(label: "Take out", kind: .run { run(["set", node, "off"]) }, help: "Take it off csync's list",
                                    icon: "minus.circle", words: true, doing: "take \(title) off the list")]
@@ -215,11 +235,11 @@ enum AccessTab {
             (word, tint, tip) = who.isEmpty ? ("No device", bad, "csync's list has no other device")
                                             : ("\(who.count) \(who.count == 1 ? "device" : "devices")", good, "Only devices on csync's list")
         } else if app["guard"] as? String == "csync-serve" {
-            (word, tint, tip) = ("Any device", plain, "Serve skips csync's list")
+            (word, tint, tip) = ("Your rules", plain, "Serve skips csync's list; your Tailscale rules decide")
         } else if (app["guard"] as? String ?? "").hasPrefix("csync-") {
-            (word, tint, tip) = ("Any device", plain, "csync's list only logs; nothing is refused")
+            (word, tint, tip) = ("Your rules", plain, "csync's list only logs; your Tailscale rules decide")
         } else {
-            (word, tint, tip) = ("Any device", plain, "Tailscale lets every device reach this port")
+            (word, tint, tip) = ("Your rules", plain, "Your Tailscale rules decide which devices reach it")
         }
         var r = row(name, key: "tail-app-\(port)", word: word, tint: tint, note: note, tip: tip)
         r.children = who.compactMap { byNode[$0] }.map { d in

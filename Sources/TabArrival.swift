@@ -211,6 +211,8 @@ struct TabStage: NSViewRepresentable {
     final class StageView: NSView {
         private var kept: [String: NSHostingView<KeptTab>] = [:]
         private(set) var open: String?
+        private var recent: [String] = []
+        private static let most = ProcessInfo.processInfo.environment["SB_KEEP"].flatMap { Int($0) } ?? 99
         override var isFlipped: Bool { true }
 
         func show(_ tab: String, _ content: AnyView) {
@@ -227,6 +229,9 @@ struct TabStage: NSViewRepresentable {
             }()
             host.frame = bounds
             addSubview(host)
+            recent.removeAll { $0 == tab }
+            recent.append(tab)
+            while recent.count > Self.most { kept[recent.removeFirst()] = nil }
             guard !first, !Motion.reduced else { return }
             // the fade is drawn by the window server, so it costs the app nothing
             host.wantsLayer = true

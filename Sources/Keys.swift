@@ -1032,6 +1032,7 @@ enum JumpLetters {
         ("n", "notes"), ("t", "timers"), ("u", "usage"), ("b", "home"), ("a", "agents"), ("m", "plugins"),
         ("k", "rules"), ("y", "library"), ("l", "ledger"), ("q", "queue"), ("s", "system"), ("r", "runtime"),
         ("j", "schedules"), ("c", "controls"), ("o", "remote"), ("p", "approvals"), (",", "settings"),
+        ("x", "codex"), ("e", "pace"), ("w", "keepwarm"), ("i", "appetite"), ("g", "tailscale"),
     ]
     static func tab(for c: Character) -> String? { table.first { $0.0 == c }?.1 }
     static func letter(for tab: String) -> Character? { table.first { $0.1 == tab }?.0 }

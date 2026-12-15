@@ -73,7 +73,7 @@ final class FoldMemory: ObservableObject {
         "rules::Scoped rules", "rules::Hook scripts",
         "library::Knowledge", "library::Personas", "library::Parked skills", "library::Scripts",
         "ledger::All mistakes", "queue::Agent asks",
-        "runtime::Background", "runtime::One-offs", "runtime::Models", "schedules::At login", "schedules::Session duties",
+        "runtime::Background", "schedules::Login and sessions",
         "approvals::Ended sessions", "notes::From agents", "timers::Older", "saved::#archive",
     ]
 
@@ -177,7 +177,9 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     private var key: String { FoldMemory.key(scope, title) }
-    private var open: Bool { memory.isOpen(key, searching: searching) }
+    /// One row alone has nothing to fold away: it is as short as its own plate.
+    private var foldable: Bool { count != 1 }
+    private var open: Bool { !foldable || memory.isOpen(key, searching: searching) }
 
     var body: some View {
         let open = open
@@ -202,20 +204,22 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             Button(action: tap) {
                 KitSection(title: title, icon: icon).afterTitle(bits(open)).contentShape(Rectangle())
             }
-            .buttonStyle(KitPressStyle())
+            .buttonStyle(KitPressStyle()).allowsHitTesting(foldable)
             trailing
-            Button(action: tap) {
-                Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .animation(Motion.fast, value: open)
-                    .frame(width: si(18), height: sc(22)).contentShape(Rectangle())
+            if foldable {
+                Button(action: tap) {
+                    Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .animation(Motion.fast, value: open)
+                        .frame(width: si(18), height: sc(22)).contentShape(Rectangle())
+                }
+                .buttonStyle(KitPressStyle())
             }
-            .buttonStyle(KitPressStyle())
         }
-        .help(searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
-        .keyRow("fold-" + key, RowKeyActions(isOpen: { memory.isOpen(key, searching: searching) },
+        .help(!foldable ? "" : searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
+        .keyRow("fold-" + key, RowKeyActions(isOpen: { !foldable || memory.isOpen(key, searching: searching) },
                                              setOpen: { want in
-                                                 if want != memory.isOpen(key, searching: searching) { tap() }
+                                                 if foldable, want != memory.isOpen(key, searching: searching) { tap() }
                                              }),
                 name: title)
     }

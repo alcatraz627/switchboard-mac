@@ -98,13 +98,14 @@ extension EnvironmentValues {
 enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
-        "approvals": "Approvals", "agents": "Agents", "usage": "Usage", "system": "Machine",
+        "approvals": "Approvals", "agents": "Permissions", "reference": "Reference", "system": "Machine",
+        "usage": "Claude", "codex": "Codex", "pace": "Pace", "keepwarm": "Keep-warm", "appetite": "Appetite",
         "home": "Lights", "controls": "Controls", "remote": "Remote", "tailscale": "Tailscale", "runtime": "Services", "schedules": "Schedules",
-        "plugins": "Claude MCP", "timers": "Timers", "notes": "Notes", "saved": "Saved",
+        "plugins": "MCP", "timers": "Timers", "notes": "Notes", "saved": "Saved",
         "rules": "Hooks", "queue": "Queue", "ledger": "Ledger", "library": "Library", "settings": "Settings",
     ]
     /// A shorter title where a row of stations runs out of room; the full title otherwise.
-    static let shortTabs: [String: String] = ["plugins": "MCP"]
+    static let shortTabs: [String: String] = [:]
     /// Hover card page titles by page id.
     static let pages: [String: String] = [
         "sessions": "Sessions", "home": "Now", "limits": "Limits", "approvals": "Approvals",

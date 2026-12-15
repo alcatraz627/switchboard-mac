@@ -46,6 +46,7 @@ struct PolicyItem: Identifiable, Equatable {
         case segmented([String])              // enum of 3 or fewer
         case menu([String])                   // larger enum
         case slider(min: Double, max: Double, step: Double, unit: String)
+        case hours                            // stretches of the day, each with a percent; drawn on the Pace tab
     }
 
     let key: String
@@ -64,19 +65,27 @@ struct PolicyItem: Identifiable, Equatable {
     var id: String { key }
     var isDefault: Bool { value == defaultValue }
 
-    /// A setting about usage windows, shown on the Usage tab under the bars it acts on
-    /// instead of in the Agents list: the percentage thresholds and the switches that
-    /// say whether keep-warm and the usage warning watch the 5h and weekly windows.
-    static func isUsageLimit(_ item: PolicyItem) -> Bool {
-        item.group == "Limits" && (item.key.hasSuffix("_pct") || item.key.hasPrefix("ops.usage_watch_"))
-    }
+    /// A setting that lives on a tab of the Usage space, beside the picture it acts on, and so not on Permissions.
+    static func isUsageLimit(_ item: PolicyItem) -> Bool { item.group == "Limits" || onUsageTabs.contains(item.key) }
+
+    /// The policies with a place of their own on a Usage tab. One in the same group that is missing here shows under Other limits.
+    static let onUsageTabs: Set<String> = [
+        "ops.usage_gate_pct", "ops.usage_watch_7d", "ops.usage_watch_5h", "ops.usage5h_amber_pct",
+        "ops.usage5h_red_pct", "ops.usage5h_brake_pct", "ops.usage5h_reset_resume", "model.fable", "ops.fable_warn_pct",
+        "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct", "review.quick_model", "review.quick_effort",
+        "review.premium_model", "review.premium_effort", "ops.astra_warn_pct", "ops.astra_strong_pct",
+        "ops.weekpace", "ops.weekpace_aim_pct", "ops.weekpace_ramp_pct", "ops.weekpace_daily_pct", "ops.weekpace_blocks",
+        "ops.weekpace_from_hour", "ops.weekpace_to_hour", "ops.weekpace_day_aim_pct",
+        "keepwarm.friction_m", "keepwarm.due_min", "keepwarm.max_pings", "keepwarm.compact_margin_pct",
+        "keepwarm.band_from_hour", "keepwarm.band_to_hour", "keepwarm.band_weight_pct",
+        "away.finish", "away.halt_wakes", "ops.subagent_model", "ops.workflow_size"]
 
     /// Every value this policy can take, for the snooze menu and pickers.
     var options: [PolicyValue] {
         switch kind {
         case .toggle(let on, let off): return [.text(on), .text(off)]
         case .segmented(let o), .menu(let o): return o.map { .text($0) }
-        case .slider: return []
+        case .slider, .hours: return []
         }
     }
 
@@ -110,6 +119,7 @@ struct PolicyItem: Identifiable, Equatable {
                            max: (d["max"] as? NSNumber)?.doubleValue ?? 100,
                            step: (d["step"] as? NSNumber)?.doubleValue ?? 1,
                            unit: d["unit"] as? String ?? "")
+        case "hours": kind = .hours
         default: return nil
         }
         var snooze: PolicySnooze?
@@ -282,6 +292,8 @@ struct SystemRow: Identifiable {
     var phone: [String: Any] = [:]
     /// The state word in place of the badge's "On", "Off" or count ("Listed", "Any device"); the badge's colour stays.
     var word: String? = nil
+    /// A file or an address under the note, copied by a click on it.
+    var copies: String? = nil
     /// A failure line the row opens with, for a picture of one before anything has failed.
     var failure: String? = nil
 
@@ -342,7 +354,7 @@ extension SystemRow {
     /// Everything a row shows, as one string: two rows with the same text look the same on screen,
     /// so a re-read that produced the same text does not need the screen redrawn.
     var signature: String {
-        var s = [label, note, tip, link ?? "", key ?? "", icon ?? "", word ?? "", failure ?? "", buttonLabel ?? "",
+        var s = [label, note, tip, link ?? "", key ?? "", icon ?? "", word ?? "", failure ?? "", copies ?? "", buttonLabel ?? "",
                  enabled ? "e" : "", labelIsName ? "n" : "", broken ? "b" : "", struck ? "s" : "", startsOpen ? "o" : "",
                  showsBadge ? "" : "nb", "\(noteLines)", timerKey ?? ""]
         switch state {
@@ -862,11 +874,12 @@ final class PolicyStore: ObservableObject {
 
     /// Uses other values everywhere until a set time, after which each goes back to its usual one.
     /// A value whose return could not be timed is put back at once, so nothing temporary is left for good.
-    func startTimed(_ changes: [(key: String, new: PolicyValue, usual: PolicyValue)], until: Date, failure row: String) {
+    func startTimed(_ changes: [(key: String, new: PolicyValue, usual: PolicyValue)], until: Date, failure row: String,
+                    done: @escaping (Bool) -> Void = { _ in }) {
         let end = String(Int(until.timeIntervalSince1970))
         // a number still waiting out its pause is written first, so it cannot land after the override and undo it
         flushHeld()
-        writeAll(row) {
+        writeAll(row, done: done) {
             for c in changes {
                 var r = PolicyCLI.run(["set", c.key, c.new.cli, "--global"])
                 guard r.code == 0 else { return r.err }
@@ -893,16 +906,31 @@ final class PolicyStore: ObservableObject {
         }
     }
 
+    /// Stores several values everywhere behind one button, stopping at the first refusal.
+    func setAll(_ values: [String: PolicyValue], failure row: String, done: @escaping (Bool) -> Void) {
+        flushHeld()
+        writeAll(row, done: done) {
+            for (key, value) in values.sorted(by: { $0.key < $1.key }) {
+                let r = PolicyCLI.run(["set", key, value.cli, "--global"])
+                guard r.code == 0 else { return r.err }
+            }
+            return nil
+        }
+    }
+
     /// Several writes behind one button: the first complaint shows under `row`, and the rows reload after.
-    private func writeAll(_ row: String, _ work: @escaping () -> String?) {
+    /// `done` is told once the new values are on screen, so what was being tried never flicks back.
+    private func writeAll(_ row: String, done: @escaping (Bool) -> Void = { _ in }, _ work: @escaping () -> String?) {
         busyKey = row
+        failures[row] = nil
         queue.async { [weak self] in
             let complaint = work()
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.busyKey = nil
-                self.failures[row] = complaint.map { plainErrorText($0, fallback: "Could not save this change.") }
-                self.reload()
+                // only a complaint is written: one button may start several of these, and a later success must not hide it
+                if let complaint { self.failures[row] = plainErrorText(complaint, fallback: "Could not save this change.") }
+                self.reload { done(complaint == nil) }
             }
         }
     }
@@ -944,6 +972,7 @@ func policyDump(_ store: PolicyStore) -> String {
             case .segmented(let o): control = "segmented(\(o.joined(separator: "|")))"
             case .menu(let o): control = "menu(\(o.joined(separator: "|")))"
             case .slider(let lo, let hi, let st, let u): control = "slider(\(Int(lo))-\(Int(hi)) step \(Int(st))\(u))"
+            case .hours: control = "hours"
             }
             var s = "  \(i.label) = \(i.value.cli) [\(i.source)] \(control)"
             if let z = i.snooze, !z.expired { s += " snooze→\(z.then.cli)@\(Int(z.until.timeIntervalSince1970))" }

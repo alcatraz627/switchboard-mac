@@ -45,6 +45,7 @@ struct LineNav: View {
     var scrollTabs: (Int) -> Void = { _ in }
 
     private var tabs: [NavTab] { spaces.first { $0.id == space }?.tabs ?? [] }
+    private var station: String { Visibility.station(of: tab) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -56,13 +57,13 @@ struct LineNav: View {
             // scrolling over the spaces moves between them, each opening on its last-used tab
             .scrollSteps("panel.spaces") { scrollSpaces($0) }
             if tabs.count > 1, let space {
-                StationLine(tabs: tabs, current: tab, space: space, ringed: ringedTabs, pick: pickTab)
+                StationLine(tabs: tabs, current: station, space: space, ringed: ringedTabs, pick: pickTab)
                     // scrolling over the tab row moves along it, without changing space
                     .scrollSteps("panel.tabs") { scrollTabs($0) }
             }
         }
         .animation(Motion.fast, value: space)
-        .animation(Motion.fast, value: tab)
+        .animation(Motion.fast, value: station)
     }
 }
 
@@ -144,7 +145,7 @@ private struct StationLine: View {
                 if i < tabs.count - 1 {
                     Capsule().fill(c.opacity(0.6))
                         .frame(minWidth: sc(8), idealWidth: sc(8), maxWidth: .infinity, minHeight: 2, maxHeight: 2)
-                        .padding(.horizontal, sc(6))
+                        .padding(.horizontal, sc(4))
                 }
             }
             // the end of the line
@@ -172,7 +173,7 @@ private struct StationLine: View {
 
         var body: some View {
             Button(action: pick) {
-                HStack(spacing: sc(6)) {
+                HStack(spacing: sc(5)) {
                     mark
                     if let word {
                         Text(word).font(.sb(12.5, weight: on ? .semibold : .regular)).lineLimit(1)
