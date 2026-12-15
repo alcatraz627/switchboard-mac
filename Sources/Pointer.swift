@@ -37,7 +37,7 @@ final class MiddleClickTargets {
         guard e.buttonNumber == 2 else { return false }
         let p = view.convert(e.locationInWindow, from: nil)
         let top = CGPoint(x: p.x, y: view.isFlipped ? p.y : view.bounds.height - p.y)
-        guard let id = target(in: space, at: top), let t = targets[id] else { return false }
+        guard let id = target(in: space, at: ScrollTargets.forSpace(space).inContent(top)), let t = targets[id] else { return false }
         t.act()
         return true
     }

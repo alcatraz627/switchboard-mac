@@ -11,6 +11,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     var store: PolicyStore?
     var tabs: [(id: String, title: String, icon: String)] = []
     private var window: NSWindow?
+    private var scrollWatch: Any?
+    /// The name the window's scroll places register under.
+    static let space = "settings"
 
     /// Open the window, on a page if one is named, with a search if one is given.
     func show(page: String? = nil, query: String? = nil) {
@@ -41,12 +44,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         } else { w.center() }
         MainActor.assumeIsolated { DockPresence.decorate(w) }
         window = w
+        scrollWatch = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak w] e in
+            guard let w, e.window === w, let v = w.contentView else { return e }
+            return ScrollTargets.forSpace(Self.space).handle(e, in: v) ? nil : e
+        }
         MainActor.assumeIsolated { DockPresence.windowOpened() }
         w.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        if let s = scrollWatch { NSEvent.removeMonitor(s); scrollWatch = nil }
+        ScrollTargets.forget(Self.space)
         MainActor.assumeIsolated { DockPresence.windowClosed() }
     }
 }
@@ -101,12 +110,15 @@ struct SettingsWindowView: View {
                         .frame(maxWidth: 560, alignment: .leading)
                         .padding(.horizontal, 8)
                 }
+                .scrollContentFrame()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(minWidth: 640, minHeight: 480)
         .ignoresSafeArea(.container, edges: .top)
+        .coordinateSpace(name: SettingsWindow.space)
+        .environment(\.panelSpace, SettingsWindow.space)
     }
 
     private var sidebar: some View {
@@ -120,6 +132,20 @@ struct SettingsWindowView: View {
             }
             .padding(.horizontal, 6).padding(.bottom, 8)
             SearchField(text: query, prompt: "Search settings").padding(.bottom, 6)
+            VStack(alignment: .leading, spacing: 2) { pageList }
+                .scrollSteps("settings.pages") { by in
+                    if let next = stepped(SettingsPageInfo.all.map(\.id), from: page, by: by) { page = next; query.wrappedValue = "" }
+                }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 40)   // clears the window buttons in the see-through title bar
+        .frame(width: 210)
+        .frame(maxHeight: .infinity)
+        .background(SidebarBlur().ignoresSafeArea())
+    }
+
+    private var pageList: some View {
             ForEach(SettingsPageInfo.all) { p in
                 let on = p.id == page && !searching
                 Button { page = p.id; query.wrappedValue = "" } label: {
@@ -139,13 +165,6 @@ struct SettingsWindowView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(p.title)
             }
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 40)   // clears the window buttons in the see-through title bar
-        .frame(width: 210)
-        .frame(maxHeight: .infinity)
-        .background(SidebarBlur().ignoresSafeArea())
     }
 }
 

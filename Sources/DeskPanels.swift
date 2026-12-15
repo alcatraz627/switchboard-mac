@@ -351,8 +351,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
         guard watches.isEmpty else { return }
         if let s = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] e in
             guard let self, let (v, card) = self.card(at: e) else { return e }
-            let p = v.convert(e.locationInWindow, from: nil)
-            return ScrollTargets.forSpace(card.space).handle(e, at: CGPoint(x: p.x, y: v.isFlipped ? p.y : v.bounds.height - p.y)) ? nil : e
+            return ScrollTargets.forSpace(card.space).handle(e, in: v) ? nil : e
         }) { watches.append(s) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown, handler: { [weak self] e in
             guard let self, let (v, card) = self.card(at: e) else { return e }

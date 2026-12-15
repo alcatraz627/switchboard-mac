@@ -27,6 +27,11 @@ struct SubTabStrip: View {
         // Too many for the width: first every pill keeps its word in a tighter row, and only
         // past that do the unchosen pills drop to their icons, so a first reader can name them.
         ViewThatFits(in: .horizontal) { row(named: true); row(named: true, tight: true); row(named: false) }
+            // a scroll over the strip moves along it, wherever the strip is drawn
+            .scrollSteps("subtabs-" + (items.first?.id ?? ""), inContent: true) { by in
+                if let next = stepped(items.map(\.id), from: selected, by: by) { pick(next) }
+            }
+            .animation(Motion.fast, value: selected)
     }
 
     private func row(named: Bool, tight: Bool = false) -> some View {

@@ -68,10 +68,7 @@ final class HoverPeek: NSObject {
             let spot = self.spot(of: e)
             if QuickCycle.turnsPage(at: spot, headerBottom: self.state.headerBottom) { self.scrolled(e); return e }
             // over a slider on the card, the wheel steps the slider
-            if case .card = spot, let v = self.popover.contentViewController?.view {
-                let p = v.convert(e.locationInWindow, from: nil)
-                if ScrollTargets.card.handle(e, at: CGPoint(x: p.x, y: v.isFlipped ? p.y : v.bounds.height - p.y)) { return nil }
-            }
+            if case .card = spot, let v = self.popover.contentViewController?.view, ScrollTargets.card.handle(e, in: v) { return nil }
             return e
         }
         // Number keys pick a page while the card has the keyboard and no field is being typed in.

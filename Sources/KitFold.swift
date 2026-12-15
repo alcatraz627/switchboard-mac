@@ -186,8 +186,9 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             // clipped, so rows fade inside the section's edge instead of drawing over the one below
             VStack(alignment: .leading, spacing: 0) {
                 if open {
-                    VStack(alignment: .leading, spacing: gap, content: content)
-                        .padding(.top, gap)
+                    InTurn(rows: min(count ?? 6, Arrival.group)) {
+                        VStack(alignment: .leading, spacing: gap, content: content).padding(.top, gap)
+                    }
                         .transition(Motion.arrive)
                 }
             }

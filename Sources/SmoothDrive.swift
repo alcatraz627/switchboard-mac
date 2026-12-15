@@ -142,6 +142,11 @@ final class SmoothDrive {
         let switches = store.items.filter { if case .toggle = $0.kind { return true }; return false }.prefix(5).map { $0 }
         guard let slider, switches.count == 5 else { fail("the scratch store has no slider or fewer than five switches") }
 
+        // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
+        if let only = ProcessInfo.processInfo.environment["SMOOTH_LOOP"]?.split(separator: ",").map(String.init) {
+            for _ in 0..<12 { for t in only { add("tab: \(t)", settle: 0.5) { [self] in openTab(t) } } }
+            return
+        }
         steps.append(("(setup) agents tab", { [self] in
             AppDefaults.store.set("agents", forKey: PolicyPanel.tabKey); window.orderOut(nil)
         }, 0.6))
@@ -155,6 +160,20 @@ final class SmoothDrive {
                 store.expireCatalog(c.id)
                 openTab(c.id)
             }
+        }
+        // a swipe along each space's row of tabs and back, then one across the spaces, the way the wheel sends it
+        for s in Visibility.spaces {
+            let n = shownTabs.filter { s.tabs.contains($0.id) }.count
+            guard n > 1, let first = shownTabs.first(where: { s.tabs.contains($0.id) }) else { continue }
+            steps.append(("(setup) \(first.id) tab", { [self] in openTab(first.id) }, 1.2))
+            add("scroll the tabs: \(s.id)", settle: 1.5) { [self] in
+                swipe("panel.tabs", Array(repeating: 1, count: n - 1) + Array(repeating: -1, count: n - 2))
+            }
+        }
+        steps.append(("(setup) agents tab", { [self] in openTab("agents") }, 1.2))
+        add("scroll the spaces", settle: 1.5) { [self] in
+            let n = Visibility.spaces.count
+            swipe("panel.spaces", Array(repeating: 1, count: n - 1) + Array(repeating: -1, count: n - 2))
         }
         steps.append(("(setup) agents tab", { [self] in openTab("agents") }, 0.8))
         add("slider: 30 steps", settle: 1.0) { [self] in
@@ -186,6 +205,15 @@ final class SmoothDrive {
         add("a refresh lands: runtime tab", settle: 0.8) {}
         steps.append(("(setup) agents tab", { [self] in openTab("agents") }, 0.8))
         add("a refresh lands: agents tab", settle: 0.8) {}
+    }
+
+    /// Steps a row of tabs through the panel's own scroll path, one step every 50 ms.
+    private func swipe(_ place: String, _ by: [Int]) {
+        for (i, step) in by.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.05) {
+                NotificationCenter.default.post(name: ScrollTargets.stepped, object: ScrollTargets.space + "|" + place, userInfo: ["step": step])
+            }
+        }
     }
 
     // ── machinery ──

@@ -39,11 +39,6 @@ enum PT {
 
 // ── The panel ───────────────────────────────────────────────────────────────
 
-private struct ContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 /// One concern the Switchboard shows, as a tab. Adding a concern is one new
 /// file (a store and a view) plus one entry in `SwitchboardConcerns.all`.
 struct SwitchboardConcern: Identifiable {
@@ -228,40 +223,6 @@ enum SwitchboardConcerns {
     }
 }
 
-/// The scrolling area holding the open tab. It is redrawn when the tab changes and not otherwise: the
-/// panel around it changing its height, or the store publishing, draws the tab again through the tab's
-/// own views, never through this one (a tab's content is type-erased, so redrawing here would redraw every row).
-private struct PanelContent: View, Equatable {
-    let tab: String
-    let content: AnyView
-
-    static func == (a: PanelContent, b: PanelContent) -> Bool { a.tab == b.tab }
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
-                // a new tab fades in; the panel's height snaps, since animating it would lay out every row each frame
-                content.id(tab).transition(Motion.fade).background(GeometryReader { g in
-                    Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
-                })
-            }
-            .animation(Motion.fast, value: tab)
-            // a link that lands on a row brings it into view, then the row flashes
-            .onReceive(Reveal.shared.$key) { k in
-                guard let k else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    withAnimation(Motion.slow) { proxy.scrollTo(k, anchor: .center) }
-                }
-            }
-            // the row the keyboard moved to stays in view, scrolled no further than needed
-            .onReceive(FocusScroll.shared.$key) { k in
-                guard let k else { return }
-                DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }
-            }
-        }
-    }
-}
-
 struct PolicyPanel: View {
     let concerns: [SwitchboardConcern]
     /// Feeds the Needs-you strip and decides which tabs show.
@@ -270,7 +231,7 @@ struct PolicyPanel: View {
     var unbounded = false
     /// Pins a tab for snapshots; nil follows the owner's last choice.
     var forcedTab: String? = nil
-    @State private var contentHeight: CGFloat = 0
+    @ObservedObject private var heights = TabHeights.shared
     static let tabKey = "policyPanel.tab"
     @AppStorage(PolicyPanel.tabKey, store: AppDefaults.store) private var storedTab = "agents"
 
@@ -321,11 +282,9 @@ struct PolicyPanel: View {
             } else {
                 // Sized to the content, up to the screen cap, so a short tab
                 // does not leave the popover padded with space.
-                PanelContent(tab: current.id, content: current.content)
-                    .equatable()
-                    .frame(height: min(max(contentHeight, 120), PT.maxHeight))
-                    .scrollContentFrame()
-                    .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
+                TabStage(tab: current.id, content: current.content)
+                    .frame(width: PT.width, height: min(max(heights.of(current.id), 120), PT.maxHeight))
+                    .scrollContentFrame(local: true)
             }
     }
 
@@ -357,7 +316,7 @@ struct PolicyPanel: View {
                 ForEach(outside.filter { $0.id != "approvals" }) { c in headerButton(c) }
             }
             .frame(height: sc(42))
-            LineNav(spaces: navSpaces, space: Visibility.space(of: current.id), tab: current.id,
+            LineNav(spaces: navSpaces, space: Visibility.space(of: aimed.id), tab: aimed.id,
                      ringedSpace: keys.zone == .spaces ? keys.spacePick : nil, ringedTabs: keys.zone == .tabs,
                      pickSpace: pickSpace, pickTab: pickTab, scrollSpaces: scrollSpaces, scrollTabs: scrollTabs)
             if keys.jumping && !unbounded { jumpStrip.padding(.top, 6) }
@@ -367,6 +326,7 @@ struct PolicyPanel: View {
         .padding(.bottom, 4)
     }
 
+    @ObservedObject private var aim = TabAim.shared
     @ObservedObject private var keys = PanelKeys.shared
     @ObservedObject private var pin = PanelPin.shared
     @ObservedObject private var actions = ActionRegistry.shared
@@ -384,12 +344,21 @@ struct PolicyPanel: View {
         }
     }
 
-    private func open(_ c: SwitchboardConcern) {
+    /// The tab the bars at the top show: the one being moved to, or the open one.
+    private var aimed: SwitchboardConcern {
+        guard forcedTab == nil, let t = aim.tab else { return current }
+        return shown.first { $0.id == t } ?? current
+    }
+
+    private func open(_ c: SwitchboardConcern, rest: TimeInterval = TabAim.click) {
         if c.id == "settings" { SettingsWindow.shared.show(); return }
-        MainWatch.mark("tab switch: \(c.id)")
-        storedTab = c.id
-        Visibility.rememberTab(c.id)
-        MainWatch.timed("refresh: \(c.id)") { c.refresh() }
+        aim.go(c.id, rest: rest) {
+            guard c.id != current.id else { return }
+            MainWatch.mark("tab switch: \(c.id)")
+            storedTab = c.id
+            Visibility.rememberTab(c.id)
+            TabAim.afterLanding(on: c.id) { MainWatch.timed("refresh: \(c.id)") { c.refresh() } }
+        }
     }
 
     /// A small icon button in the header's right cluster; lit in the line colour when it is switched on.
@@ -426,12 +395,12 @@ struct PolicyPanel: View {
     }
 
     private var currentSpaceTabs: [SwitchboardConcern] {
-        spaces.first { $0.id == Visibility.space(of: current.id) }?.tabs ?? []
+        spaces.first { $0.id == Visibility.space(of: aimed.id) }?.tabs ?? []
     }
 
     /// Which of the header tile's bars stands tall: the current space's place among the five, or -1 outside them.
     private var tileIndex: Double {
-        Double(Visibility.spaces.firstIndex { $0.id == Visibility.space(of: current.id) } ?? -1)
+        Double(Visibility.spaces.firstIndex { $0.id == Visibility.space(of: aimed.id) } ?? -1)
     }
 
     private var navSpaces: [NavSpace] {
@@ -442,29 +411,31 @@ struct PolicyPanel: View {
         }
     }
 
-    private func pickSpace(_ id: String) {
+    private func pickSpace(_ id: String) { pickSpace(id, rest: TabAim.click) }
+    private func pickSpace(_ id: String, rest: TimeInterval) {
         guard let s = spaces.first(where: { $0.id == id }) else { return }
         let last = Visibility.lastTab(in: s.id)
-        open(s.tabs.first { $0.id == last } ?? s.tabs[0])
+        open(s.tabs.first { $0.id == last } ?? s.tabs[0], rest: rest)
     }
 
-    private func pickTab(_ id: String) {
-        if let c = currentSpaceTabs.first(where: { $0.id == id }) { open(c) }
+    private func pickTab(_ id: String) { pickTab(id, rest: TabAim.click) }
+    private func pickTab(_ id: String, rest: TimeInterval) {
+        if let c = currentSpaceTabs.first(where: { $0.id == id }) { open(c, rest: rest) }
     }
 
     private func scrollSpaces(_ by: Int) {
         let ids = spaces.map(\.id)
         // from Settings or Approvals, which sit outside the spaces, forward enters the first and back the last
-        let next = Visibility.space(of: current.id).flatMap { stepped(ids, from: $0, by: by) }
-            ?? (Visibility.space(of: current.id) == nil ? (by > 0 ? ids.first : ids.last) : nil)
+        let at = Visibility.space(of: aimed.id)
+        let next = at.flatMap { stepped(ids, from: $0, by: by) } ?? (at == nil ? (by > 0 ? ids.first : ids.last) : nil)
         guard let next else { return }
-        pickSpace(next)
+        pickSpace(next, rest: TabAim.scroll)
     }
 
     private func scrollTabs(_ by: Int) {
         let tabs = currentSpaceTabs.map(\.id)
-        guard let next = stepped(tabs, from: current.id, by: by) else { return }
-        pickTab(next)
+        guard let next = stepped(tabs, from: aimed.id, by: by) else { return }
+        pickTab(next, rest: TabAim.scroll)
     }
 
     @State private var busySince: Date?
@@ -575,10 +546,7 @@ struct AgentsTabView: View {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {
                             let columns = SystemRowView.Columns(g.rows)
-                            ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, row in
-                                if i > 0 { KitRule() }
-                                SystemRowView(row: row, store: store, columns: columns).equatable()
-                            }
+                            KitRows(items: g.rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
                         }
                     }
                 }
@@ -767,10 +735,7 @@ struct SystemTabView: View {
                     if !sec.rows.isEmpty {
                         Card {
                             let columns = SystemRowView.Columns(sec.rows)
-                            ForEach(Array(sec.rows.enumerated()), id: \.element.id) { i, row in
-                                if i > 0 { KitRule() }
-                                SystemRowView(row: row, store: store, columns: columns).equatable()
-                            }
+                            KitRows(items: sec.rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
                         }
                     }
                 }
@@ -807,10 +772,7 @@ private struct PolicyGroupView: View {
         // a folded plate still says when something in it is not at its default
         KitFoldSection(title: name, count: items.count, lamp: items.contains { !$0.isDefault } ? .changed : nil) {
             Card {
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                    if i > 0 { KitRule() }
-                    PolicyRowView(item: item, store: store).kitRowDecor(mark: Names.policyMark(item.key))
-                }
+                KitRows(items: items) { PolicyRowView(item: $0, store: store).kitRowDecor(mark: Names.policyMark($0.key)) }
             }
         }
     }
@@ -1797,9 +1759,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // Scrolling over a row of tabs or a slider steps it; anywhere else scrolls as usual.
         panelScroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             guard let self, self.popover.isShown, let v = self.popover.contentViewController?.view, e.window === v.window else { return e }
-            let p = v.convert(e.locationInWindow, from: nil)
-            let at = CGPoint(x: p.x, y: v.isFlipped ? p.y : v.bounds.height - p.y)
-            return ScrollTargets.shared.handle(e, at: at) ? nil : e
+            return ScrollTargets.shared.handle(e, in: v) ? nil : e
         }
         // A middle click on a row that has a fuller home opens it there.
         panelMiddle = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] e in
@@ -1963,6 +1923,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             show(tab: "notes")
         } else {
             switchTab("notes")
+            TabAim.shared.settle()
         }
         capturing = true
         nav.picker = nil
@@ -1982,7 +1943,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         return .open(n.id, .body, typing: true)
     }
 
-    private var currentTab: String { AppDefaults.store.string(forKey: PolicyPanel.tabKey) ?? "agents" }
+    private var currentTab: String { TabAim.shared.tab ?? AppDefaults.store.string(forKey: PolicyPanel.tabKey) ?? "agents" }
 
     /// Visible tabs in the bar's order, and each space's tabs with its last-used one first.
     private var tabOrder: (tabs: [String], spaces: [[String]]) {
@@ -2000,12 +1961,15 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         return (tabs, spaces)
     }
 
+    /// A held key walks the tabs the way a scroll does: the bars move at once, the content when it rests.
     private func switchTab(_ tab: String) {
         if tab == "settings" { SettingsWindow.shared.show(); return }
         guard tab != currentTab else { return }
-        AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
-        Visibility.rememberTab(tab)
-        concerns.first { $0.id == tab }?.refresh()
+        TabAim.shared.go(tab, rest: TabAim.key) { [weak self] in
+            AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
+            Visibility.rememberTab(tab)
+            TabAim.afterLanding(on: tab) { self?.concerns.first { $0.id == tab }?.refresh() }
+        }
     }
 
     /// Where the keyboard is on the open tab, for the hint strip: typing in a
@@ -2146,6 +2110,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         peek?.hide()
         // a note's row is opened, not just scrolled to, and it must be the clicked note
         if tab == "notes", let f = NotesNav.focus(forRevealKey: key) { NotesNav.forSpace(ScrollTargets.space).focus = f }
+        TabAim.shared.drop()
         if popover.isShown {
             AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
             Visibility.rememberTab(tab)
@@ -2246,6 +2211,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        TabAim.shared.settle()
         // a section opened by a jump goes back to how the owner left it
         FoldMemory.shared.clearReveals()
         // a number still waiting out its pause is written now, so closing the panel never loses it

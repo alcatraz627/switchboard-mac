@@ -160,6 +160,19 @@ func probeQuickCycle() -> String {
     targets.set("slider", frame: CGRect(x: 0, y: 50, width: 300, height: 20), inContent: true, stepper: .slider())
     check("a slider scrolled up under the header does not catch a scroll", targets.target(at: CGPoint(x: 10, y: 55)) == nil)
     check("the tab row does", targets.target(at: CGPoint(x: 10, y: 65)) == "tabs")
+    // the page scrolls under a still pointer until a slider is below it
+    let spot = CGPoint(x: 10, y: 300)
+    let onPage = targets.owner(at: spot, phase: .began, momentum: false, at: 0)
+    targets.set("slider", frame: CGRect(x: 0, y: 290, width: 300, height: 20), inContent: true, stepper: .slider())
+    check("a slider passing under the pointer does not take the page's scroll",
+          onPage == nil && targets.owner(at: spot, phase: .changed, momentum: false, at: 0.1) == nil
+          && targets.owner(at: spot, phase: .none, momentum: true, at: 0.2) == nil)
+    check("a scroll that starts on the slider moves it", targets.owner(at: spot, phase: .began, momentum: false, at: 1) == "slider")
+    check("a scroll along the tabs stays theirs when the pointer drifts off",
+          targets.owner(at: CGPoint(x: 10, y: 65), phase: .began, momentum: false, at: 2) == "tabs"
+          && targets.owner(at: CGPoint(x: 10, y: 200), phase: .changed, momentum: false, at: 2.1) == "tabs")
+    check("a wheel starts again once the pointer moves",
+          targets.owner(at: spot, phase: .none, momentum: false, at: 2.2) == "slider")
 
     // Where the card reopens: the page it last showed, or the first when that page is gone.
     var m = QuickCycle()

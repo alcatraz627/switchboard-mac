@@ -99,6 +99,11 @@ final class ScrollTargets {
     private(set) var targets: [String: Target] = [:]
     /// The visible part of the panel's scrolling content.
     var contentFrame: CGRect = .null
+    /// Where the content's own measurements start: the panel's tabs measure from their own corner, a card from the window's.
+    var contentOrigin: CGPoint = .zero
+
+    /// A point in the window as the content measures it.
+    func inContent(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - contentOrigin.x, y: p.y - contentOrigin.y) }
 
     func set(_ id: String, frame: CGRect, inContent: Bool, stepper: @autoclosure () -> ScrollStepper) {
         if targets[id] == nil { targets[id] = Target(frame: frame, inContent: inContent, stepper: stepper()) }
@@ -110,17 +115,40 @@ final class ScrollTargets {
     func target(at p: CGPoint) -> String? {
         if let hit = targets.first(where: { !$0.value.inContent && $0.value.frame.contains(p) }) { return hit.key }
         guard contentFrame.contains(p) else { return nil }
-        return targets.first { $0.value.inContent && $0.value.frame.contains(p) }?.key
+        let q = inContent(p)
+        return targets.first { $0.value.inContent && $0.value.frame.contains(q) }?.key
     }
 
-    /// Handles a scroll at a point on the panel; true when a target took it,
-    /// whether or not it was a whole step yet. A step is posted by name.
-    func handle(_ e: NSEvent, at p: CGPoint) -> Bool {
-        guard let id = target(at: p) else { return false }
+    /// What the scroll now going on belongs to: one of the places, or the page itself (nil).
+    private var held: String?
+    private var heldFrom = CGPoint.zero
+    private var lastEvent: TimeInterval = -.infinity
+    /// A wheel that has rested this long starts a new scroll.
+    static let wheelRest: TimeInterval = 0.3
+
+    /// Which place a scroll belongs to. It is decided where the scroll starts and kept until it ends, its glide
+    /// included, so a slider that passes under the pointer while the page scrolls is never moved by it.
+    /// A wheel has no start or end: it starts again after a rest, or once the pointer has moved.
+    func owner(at p: CGPoint, phase: ScrollStepper.Phase, momentum: Bool, at t: TimeInterval) -> String? {
+        let moved = abs(p.x - heldFrom.x) > 3 || abs(p.y - heldFrom.y) > 3
+        let starts = phase == .began || (phase == .none && !momentum && (moved || t - lastEvent > Self.wheelRest))
+        lastEvent = t
+        if starts { held = target(at: p); heldFrom = p }
+        if let h = held, targets[h] == nil { held = nil }
+        return held
+    }
+
+    /// Handles a scroll over the window's content; true when a place took it, whether or not it was a
+    /// whole step yet. A step is posted by name. Every window that scrolls goes through here.
+    func handle(_ e: NSEvent, in v: NSView) -> Bool {
+        let q = v.convert(e.locationInWindow, from: nil)
+        let p = CGPoint(x: q.x, y: v.isFlipped ? q.y : v.bounds.height - q.y)
+        let phase = ScrollStepper.Phase(e), momentum = !e.momentumPhase.isEmpty
+        guard let id = owner(at: p, phase: phase, momentum: momentum, at: e.timestamp) else { return false }
         // sideways travel counts too, for a trackpad swipe along a row of tabs
         let d = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
-        let s = targets[id]!.stepper.step(delta: d, precise: e.hasPreciseScrollingDeltas, phase: .init(e),
-                                         momentum: !e.momentumPhase.isEmpty, at: e.timestamp)
+        let s = targets[id]!.stepper.step(delta: d, precise: e.hasPreciseScrollingDeltas, phase: phase,
+                                         momentum: momentum, at: e.timestamp)
         if s != 0 { NotificationCenter.default.post(name: Self.stepped, object: id, userInfo: ["step": s]) }
         return true
     }
@@ -137,8 +165,8 @@ extension View {
         modifier(ScrollStepsPlace(id: id, inContent: inContent, card: card, stepper: stepper, act: act))
     }
 
-    /// Marks the visible frame of the panel's scrolling content.
-    func scrollContentFrame() -> some View { modifier(ScrollContentPlace()) }
+    /// Marks the visible frame of the panel's scrolling content. `local` when the content measures itself from its own corner.
+    func scrollContentFrame(local: Bool = false) -> some View { modifier(ScrollContentPlace(local: local)) }
 }
 
 private struct ScrollStepsPlace: ViewModifier {
@@ -167,18 +195,22 @@ private struct ScrollStepsPlace: ViewModifier {
 }
 
 private struct ScrollContentPlace: ViewModifier {
+    let local: Bool
     @Environment(\.panelSpace) private var panelSpace
     func body(content: Content) -> some View {
         content.background(GeometryReader { g in
             let f = g.frame(in: .named(panelSpace))
             Color.clear
-                .onAppear { ScrollTargets.forSpace(panelSpace).contentFrame = f }
-                .onChange(of: f) { nf in ScrollTargets.forSpace(panelSpace).contentFrame = nf }
+                .onAppear { place(f) }
+                .onChange(of: f) { place($0) }
         })
     }
-}
 
-extension View {
+    private func place(_ f: CGRect) {
+        let t = ScrollTargets.forSpace(panelSpace)
+        t.contentFrame = f
+        if local { t.contentOrigin = f.origin }
+    }
 }
 
 /// The next item in a list, `by` places along, stopping at either end.
