@@ -11,7 +11,8 @@ import SwiftUI
 
 /// One pinned panel, or a window of several: what it shows and where it sits.
 struct DeskItem: Codable, Equatable {
-    enum Kind: String, Codable { case page, tab, stack }
+    /// A section is `<tab>::<title>`; a note is its id.
+    enum Kind: String, Codable { case page, tab, stack, section, note }
     var kind: Kind
     var id: String
     var frame: [Double]? = nil
@@ -25,6 +26,16 @@ struct DeskItem: Codable, Equatable {
     /// The window space its card draws in, so its clicks and wheel steps stay its own.
     var space: String { "desk-" + key }
     var isCollapsed: Bool { collapsed ?? false }
+
+    /// The tab whose keys this card answers.
+    var keyTab: String? {
+        switch kind {
+        case .tab: return id
+        case .note: return "notes"
+        case .section: return DeskSection.parts(id)?.tab
+        case .page, .stack: return nil
+        }
+    }
 }
 
 /// The saved list of panels, read one by one. A panel this build does not know, saved by a newer one,
@@ -359,8 +370,8 @@ final class DeskPanels: NSObject, NSWindowDelegate {
         }) { watches.append(m) }
         // a pinned tab answers the same keys it does in the panel; in a stack, the card under the pointer does
         if let k = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
-            guard let self, let (_, card) = self.card(at: e, pointer: true), card.kind == .tab else { return e }
-            return KeyRouter.handle(e, space: card.space, tab: card.id) ? nil : e
+            guard let self, let (_, card) = self.card(at: e, pointer: true), let tab = card.keyTab else { return e }
+            return KeyRouter.handle(e, space: card.space, tab: tab) ? nil : e
         }) { watches.append(k) }
     }
 
@@ -376,7 +387,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
             guard let h = cardHosts[c.key], h.window === w else { continue }
             if h.convert(h.bounds, to: nil).contains(at) { return (h, c) }
         }
-        if pointer, let t = kids.first(where: { $0.kind == .tab }), let h = cardHosts[t.key] { return (h, t) }
+        if pointer, let t = kids.first(where: { $0.keyTab != nil }), let h = cardHosts[t.key] { return (h, t) }
         return nil
     }
 }
@@ -479,6 +490,71 @@ struct DeskTab: View {
     }
 }
 
+/// One section of a list tab on its own, drawn by the tab itself with the others left out.
+struct DeskSection: View {
+    let tab: String, title: String
+    @ObservedObject var store: PolicyStore
+    let space: String
+
+    static func id(_ tab: String, _ title: String) -> String { tab + "::" + title }
+    static func parts(_ id: String) -> (tab: String, title: String)? {
+        guard let r = id.range(of: "::") else { return nil }
+        return (String(id[..<r.lowerBound]), String(id[r.upperBound...]))
+    }
+    /// The tabs drawn by the shared list, whose sections stand on their own.
+    static func source(_ tab: String) -> SystemTabView.Source? {
+        switch tab {
+        case "system": return .machine
+        case "remote": return .remote
+        case "tailscale": return .tailscale
+        case "runtime", "schedules", "rules", "plugins", "library", "ledger", "queue": return .catalog(tab)
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            if let s = Self.source(tab) { SystemTabView(store: store, source: s).environment(\.onlySection, title) }
+        }
+        .scrollContentFrame()
+        .frame(minWidth: PT.width, idealWidth: PT.width, maxWidth: .infinity, minHeight: sw(90), idealHeight: sw(260), maxHeight: .infinity)
+        .coordinateSpace(name: space)
+        .environment(\.panelSpace, space).environment(\.foldScope, tab)
+        .environment(\.lineSpace, Visibility.space(of: tab) ?? "")
+    }
+}
+
+/// One note on its own, open to read, write or both.
+struct DeskNote: View {
+    let id: String, space: String
+    @ObservedObject var notes: NotesStore
+    @ObservedObject private var nav: NotesNav
+
+    init(id: String, space: String, notes: NotesStore) {
+        self.id = id; self.space = space; self.notes = notes
+        nav = NotesNav.forSpace(space)
+    }
+
+    private var here: Bool { if case .open(id, _, _) = nav.focus { return true }; return false }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            if let n = notes.notes.first(where: { $0.id == id }) {
+                NoteRow(note: n, notes: notes, nav: nav, grip: AnyView(EmptyView()), takeover: true, alone: true).id("note-" + id).padding(.top, 4)
+            } else {
+                Text(notes.loaded ? "Deleted" : "").font(PT.caption).foregroundStyle(.secondary).padding(PT.gap)
+            }
+        }
+        .scrollContentFrame()
+        // Esc would go back to the list; here there is none, so the note goes back to reading
+        .onAppear { if !here { nav.focus = .open(id, .body, typing: false) } }
+        .onChange(of: nav.focus) { _, _ in if !here { DispatchQueue.main.async { nav.focus = .open(id, .body, typing: false) } } }
+        .frame(minWidth: sw(300), idealWidth: PT.width, maxWidth: .infinity, minHeight: sw(160), idealHeight: sw(420), maxHeight: .infinity)
+        .coordinateSpace(name: space)
+        .environment(\.panelSpace, space).environment(\.lineSpace, Visibility.space(of: "notes") ?? "")
+    }
+}
+
 /// The rules for saving and naming desk panels, without opening one.
 func probeDesk() -> [String] {
     var lines: [String] = []
@@ -491,6 +567,10 @@ func probeDesk() -> [String] {
     check("each panel draws in a window space of its own", a.space == "desk-page-sessions" && a.space != ScrollTargets.cardSpace)
     check("a page and a tab of the same name are different panels",
           DeskItem(kind: .page, id: "notes").key != DeskItem(kind: .tab, id: "notes").key)
+    let one = DeskItem(kind: .section, id: DeskSection.id("remote", "A::B"))
+    check("a section panel knows its tab and its title", DeskSection.parts(one.id).map { [$0.tab, $0.title] } == ["remote", "A::B"] && one.keyTab == "remote")
+    check("a note panel saves, loads and takes the notes' keys",
+          (try? JSONDecoder().decode([DeskItem].self, from: JSONEncoder().encode([DeskItem(kind: .note, id: "n1")])))?.first?.keyTab == "notes")
     // panels saved before folding and stacking existed still load
     let old = #"[{"kind":"tab","id":"notes","onTop":false}]"#.data(using: .utf8)!
     let back2 = (try? JSONDecoder().decode([DeskItem].self, from: old)) ?? []

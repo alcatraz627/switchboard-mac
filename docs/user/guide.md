@@ -359,9 +359,15 @@ A compose bar is pinned above the list. A note has a title over a body. Either c
 
 Each note is one markdown file, so its path can be handed to an agent. The default folder is `~/Library/Application Support/Switchboard/notes`, and you can choose another in Settings. The file has a small header (title, created time, tags, expiry, reminder) and then the body. If you drop your own markdown file into the folder, Switchboard reads it: a file with no header takes its first line as the title (a leading `#` is dropped). Editing such a file keeps its body.
 
+The strip above the search shows every note as a small card in its own colour, in the order of the list. A pinned note stands taller, one with a reminder to come wears a dot, and one your filter leaves out is faint. Point at a card for its title; click it to open the note.
+
 A row shows the title and a second line with the first line of the body, a dot in the note's tag colour, "reminds 3 Oct, 9:00 AM, weekly" and "expires 5 Oct, 6:00 PM". Point at a row and its buttons appear. The copy buttons follow what the note has: one copies the file's full path, one the text if there is a body, one the title if there is a title. The pin button puts the note on the Pinned notes page of the hover card. Drag the grip at the left to reorder; the order is saved. Click the row to open its editor.
 
 The editor has the title, the body, the tag colour (shown as colour only), an expiry chip and a reminder chip. The expiry chip opens the time picker, with a "No expiry" link. Once a note has expired it dims, is struck through, and moves to a folded section at the end called "EXPIRED 2". Nothing is deleted. The reminder chip opens the picker with "Once / Every day / Every week / Every month" and a "No reminder" link. For a one-off reminder, a checkbox "Expire the note when it fires" appears. The editor saves by itself 0.7 seconds after you stop typing, and saves when you fold the row, so there is no Save button. The trash icon asks first ("The file and any reminder it set are removed").
+
+An open note has three modes. Write is the text as typed. Read lays it out. Split shows both and follows as you type: the page is under the text in the panel, and beside it in a window wide enough for two.
+
+To keep one note in view, right-click it and choose Keep on the desktop. It opens in a window of its own that comes back after a restart. A section of Machine, Services, Schedules, Remote, Tailscale, MCP, Hooks, Library, Ledger or Queue can be kept the same way: right-click its heading.
 
 Writing in the body. A formatting line above the text has bold, italic, code, strikethrough, heading, quote, bullet, numbered and task lists, link, table and picture, and every one of them is also a key (the list is under Settings, General, Keyboard, "Writing"). Tab and Shift-Tab indent the lines you have selected. Return in a list starts the next item and, on an empty item, ends the list. Option-Up and Option-Down move lines, with Shift they copy them. Command-F finds a word in the note: Return goes to the next match, Shift-Return to the one before, and Escape returns to the text. Command-S saves, Option-Command-Up and Down open the previous or next note, and Command-Shift-Delete deletes the note. A tag is at most 32 characters, a note keeps at most 12, and "pin" is not allowed as a tag. A title is one line of at most 200 characters. If another app changes a note while you have unsaved words in it, a bar asks you to load theirs or keep yours; leaving the note keeps theirs as a note of its own. The reminder picker lists the timer templates the phone shares, as times from now.
 
@@ -374,6 +380,8 @@ If a note cannot be saved or deleted, a red line at the top says so. The folder 
 Answers: how long until the tea is ready?
 
 The top of the tab is a small form: a label field ("Label, e.g. Tea"), a row of eight colour dots, and a Start button. Press Enter in the label, or click Start, and pick how long; the timer starts at once. With no label, it is named "Timer". The picker takes minute presets and any typed time (see [the time picker](#the-time-picker)).
+
+The track at the top shows the running timers, each moving left to the station as its time runs out. The number at its right end is the length the track stands for.
 
 Each timer is a coloured row with its label, the time left as a clock ("4:05", or "1:02:05" past an hour) and a progress bar. Click the label to rename it; Enter or clicking away saves. Drag the grip to reorder. The plus button adds a minute to a running timer, or restarts a finished one for a minute. The X cancels a running timer or clears a finished one. A finished timer stays listed as "done" with "went off 3m ago" until you clear it.
 
@@ -468,7 +476,7 @@ Each section reads its own source: the port ledger tool, pm2, the local-models s
 
 Answers: how do I change sound, screen brightness, Wi-Fi and Bluetooth without hunting for four menu bar icons?
 
-Four sections, each talking to macOS directly with nothing to install.
+Four sections, each talking to macOS directly with nothing to install. The tiles above them show the sound and screen levels and which radios are on; a click on Sound mutes it.
 
 Sound shows the current output and its volume, with a mute button (when the output reports muting), a menu of outputs to switch to, and a volume slider. An output whose volume apps cannot set, such as some HDMI displays and docks, shows "volume set on the device" and no slider. If a change fails, the red line says why ("This output does not take a volume from apps.").
 
@@ -490,6 +498,8 @@ Answers: what are the lights doing?
 Home controls Philips WiZ smart bulbs on your home network. It talks to them directly over the local network, with no account or cloud. The panel scans for bulbs every time it opens (one broadcast, about three seconds of listening), keeps the last list on screen meanwhile, and has a reload arrow to look again.
 
 The header has "All off" and "All on", shown when at least one bulb answers, and they act on the bulbs that are reachable. A status line says when the scan ran; it turns amber after ten minutes. If a scan fails and there are bulbs from before, they stay with an amber "couldn't refresh"; with none, a red line says "Could not look for bulbs". With none found, the card says "No bulbs answered on this network."
+
+The line of lamps shows every bulb in the colour it is showing, stronger as it is brighter; a click switches it. A dashed ring is a bulb that is not answering.
 
 Each bulb row shows a lamp icon (yellow when on), its name, and a second line: "80% · Warm White", "80% · #FF9500" or "80% · 2700K" while on, "off", or "not answering" when it cannot be reached (the row then dims and its controls are disabled). Click the name to rename it; Enter saves, Escape cancels. Names live on this Mac in `wiz-names.json` in the state folder, keyed by the bulb's address, so an unreachable bulb can still be renamed. The controls are:
 
@@ -528,9 +538,9 @@ If csync cannot be read, Console shows a red line, or an amber one with old valu
 
 Answers: which of my devices can open what on this Mac?
 
-The tab reads Tailscale for your devices and the listening ports for the apps, and changes one thing: csync's device list. It is hidden unless csync is installed. Nothing in it is typed in by hand. Device names, people and ports are whatever Tailscale and the Mac report when the tab is read.
+The tab reads Tailscale for your devices and the listening ports for the apps, and changes two things: Tailscale's own rules, and csync's device list. It is hidden unless csync is installed. Nothing in it is typed in by hand. Device names, people and ports are whatever Tailscale and the Mac report when the tab is read.
 
-Checks has two rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Your rules. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
+Checks has three rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. Tailscale's rules shows On, Open to all, or Not read, and when they were last read; its arrow reads them again. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Your rules. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
 
 The line at the top shows this Mac and its devices: a lamp is lit while one is online, and a dashed ring is a device that is not on csync's list. Devices lists each one Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so. Open a row for the pages it can reach through csync and its address, which a click copies.
 
@@ -541,6 +551,8 @@ The line at the top shows this Mac and its devices: a lamp is lit while one is o
 | Undo | Brings back the list as it was before the last change | Only when that lets a device back in |
 
 A change writes the list whole, keeps the old file for Undo, restarts the csync agent and checks the agent's log shows it loaded the list. If the restart fails or the log disagrees, the old list goes back and the row says so. This Mac cannot be taken off, and the list cannot be left empty.
+
+Tailscale's rules decide every port on every device, so they are the stronger of the two. Open a device and its Tailscale row says Everything, Nothing, or how many apps were chosen, with a button for each. Open that row to let in or close one app at a time. Letting anything in asks first and names it. Tailscale checks each change before it is saved, and refuses one that would cut off another device. Undo on the rules row puts back the rules from before the last change, and its question says who would gain access. This needs a Tailscale key in `TAILSCALE_CLIENT_ID` and `TAILSCALE_CLIENT_SECRET`; without one the row says so and nothing changes.
 
 This Mac lists every port the tailnet can reach, with what decides who opens it. Pages csync serves read "2 devices" and open to the listed devices. A port held by another program, such as Sessions, reads Your rules: the list does not cover it, and your Tailscale rules decide who reaches it. A csync page that Tailscale Serve also publishes reads Your rules too, because Serve reaches csync from this Mac and csync does not check callers on this Mac. Ports with no name are folded into Other ports. A row's chevron shows the devices that can open it, and where Tailscale Serve or Funnel also publishes it.
 

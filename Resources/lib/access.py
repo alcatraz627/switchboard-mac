@@ -385,8 +385,19 @@ def build(cfg):
         "apps": apps, "public": public, "serve": [e for e in serve if not e["public"]],
         "sources": {"ports": {"state": l_state, "detail": l_detail}, "apps": {"state": a_state, "detail": a_detail},
                     "serve": {"state": s_state, "detail": s_detail}},
-        "undo": undo_info(cfg, listed, devices),
+        "undo": undo_info(cfg, listed, devices), "rules": read_rules(),
     }
+
+
+def read_rules():
+    """What Tailscale's own rules let each device open, as tailrules.py last noted it; None before the first read."""
+    folder = os.environ.get("SB_TAILSCALE_KEEP") or os.path.expanduser("~/Library/Application Support/Switchboard/tailscale-rules")
+    try:
+        with open(os.path.join(folder, "now.json")) as f:
+            r = json.load(f)
+        return r if isinstance(r, dict) and isinstance(r.get("chosen"), dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def undo_info(cfg, listed, devices):

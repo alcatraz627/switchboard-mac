@@ -44,6 +44,7 @@ extension View {
 
 private struct FoldScopeKey: EnvironmentKey { static let defaultValue = "" }
 private struct FoldSearchingKey: EnvironmentKey { static let defaultValue = false }
+private struct OnlySectionKey: EnvironmentKey { static let defaultValue: String? = nil }
 
 extension EnvironmentValues {
     /// The tab whose sections these are ("agents"), or "card.<page>" on the hover card. A section's
@@ -51,6 +52,11 @@ extension EnvironmentValues {
     var foldScope: String {
         get { self[FoldScopeKey.self] }
         set { self[FoldScopeKey.self] = newValue }
+    }
+    /// The one section drawn, in a window of its own: the window's row names it, so its plate is left out.
+    var onlySection: String? {
+        get { self[OnlySectionKey.self] }
+        set { self[OnlySectionKey.self] = newValue }
     }
     /// The tab's search box holds a query: every section draws open, and what the owner folded is left alone.
     var foldSearching: Bool {
@@ -160,6 +166,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
 
     @Environment(\.foldScope) private var scope
     @Environment(\.foldSearching) private var searching
+    @Environment(\.onlySection) private var only
     @Environment(\.look) private var look
     @ObservedObject private var memory = FoldMemory.shared
 
@@ -179,12 +186,18 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     private var key: String { FoldMemory.key(scope, title) }
     /// One row alone has nothing to fold away: it is as short as its own plate.
     private var foldable: Bool { count != 1 }
-    private var open: Bool { !foldable || memory.isOpen(key, searching: searching) }
+    private var open: Bool { only != nil || !foldable || memory.isOpen(key, searching: searching) }
 
     var body: some View {
         let open = open
         VStack(alignment: .leading, spacing: 0) {
-            plate(open)
+            if only == nil {
+                plate(open).contextMenu {
+                    if DeskSection.source(scope) != nil {
+                        Button { DeskPanels.shared.pin(.section, DeskSection.id(scope, title)) } label: { Label("Keep on the desktop", systemImage: "macwindow.on.rectangle") }
+                    }
+                }
+            }
             // clipped, so rows fade inside the section's edge instead of drawing over the one below
             VStack(alignment: .leading, spacing: 0) {
                 if open {

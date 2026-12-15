@@ -17,7 +17,7 @@ enum AccessTab {
     private static func str(_ d: [String: Any], _ k: String) -> String { d[k] as? String ?? "" }
     private static func flag(_ d: [String: Any], _ k: String) -> Bool { d[k] as? Bool ?? false }
 
-    static func groups(_ a: [String: Any], status: ReadingState?, demoFailure: Bool = false, run: @escaping Run) -> [SystemGroup] {
+    static func groups(_ a: [String: Any], status: ReadingState?, demoFailure: Bool = false, rules change: @escaping Run = { _ in nil }, run: @escaping Run) -> [SystemGroup] {
         guard !a.isEmpty else {
             return status.map { [SystemGroup(title: "Checks", rows: [], status: $0)] } ?? []
         }
@@ -26,8 +26,8 @@ enum AccessTab {
         let apps = list(a["apps"])
         let all = list(a["devices"])
 
-        var checks = SystemGroup(title: "Checks", rows: [tailscaleRow(ts, all), csyncRow(cs)])
-        var devices = SystemGroup(title: "Devices", rows: deviceRows(a, cs, apps: apps, running: running, run: run, demoFailure: demoFailure))
+        var checks = SystemGroup(title: "Checks", rows: [tailscaleRow(ts, all), rulesRow(a, change), csyncRow(cs)])
+        var devices = SystemGroup(title: "Devices", rows: deviceRows(a, cs, apps: apps, running: running, run: run, change: change, demoFailure: demoFailure))
         if devices.rows.isEmpty, !running {
             devices.status = .unavailable("Names and presence need Tailscale running")
         }
@@ -106,6 +106,88 @@ enum AccessTab {
         }
     }
 
+    // Tailscale's own rules
+
+    /// The rules Tailscale holds: when they were read, and the way back to the ones before.
+    private static func rulesRow(_ a: [String: Any], _ change: @escaping Run) -> SystemRow {
+        let rules = dict(a["rules"]), before = dict(rules["before"])
+        let again = RowButton(label: "Read again", kind: .run { change(["read"]) }, help: "Read the rules from Tailscale",
+                              icon: "arrow.clockwise", doing: "read the rules")
+        guard !rules.isEmpty else {
+            var r = row("Tailscale's rules", key: "tail-rules", word: "Not read", tint: nil, tip: "Which device may open what")
+            r.buttons = [again]
+            return r
+        }
+        func when(_ d: [String: Any]) -> String { (d["at"] as? Double).map { Date(timeIntervalSince1970: $0).formatted(date: .abbreviated, time: .shortened) } ?? "" }
+        let open = flag(rules, "open")
+        var r = row("Tailscale's rules", key: "tail-rules", word: open ? "Open to all" : "On", tint: open ? caution : good,
+                    note: "Read " + when(rules), tip: open ? "Every device may open everything" : "Devices open only what the rules allow")
+        r.buttons = [again]
+        if !before.isEmpty {
+            r.buttons.append(RowButton(label: "Undo", kind: .run { change(["undo", "--confirmed"]) }, help: "Put back the rules from \(when(before))",
+                                       icon: "arrow.uturn.backward", words: true, doing: "put the earlier rules back",
+                                       confirm: "Put back the rules from \(when(before))? " + (flag(before, "open")
+                                           ? "Every device on your tailnet could then open everything on every other."
+                                           : gained(rules, before, list(a["devices"])))))
+        }
+        return r
+    }
+
+    /// What going back would let in, named, or that it lets in nothing new.
+    private static func gained(_ now: [String: Any], _ old: [String: Any], _ devices: [[String: Any]]) -> String {
+        func all(_ r: [String: Any]) -> Set<String> { Set(r["everything"] as? [String] ?? []) }
+        func some(_ r: [String: Any], _ ip: String) -> Set<String> {
+            Set(dict(dict(r["chosen"])[ip]).flatMap { dst, ps in (ps as? [Int] ?? []).map { "\(dst):\($0)" } })
+        }
+        let more = all(old).union(dict(old["chosen"]).keys).filter { ip in
+            !all(now).contains(ip) && (all(old).contains(ip) || !some(old, ip).isSubset(of: some(now, ip)))
+        }
+        guard !more.isEmpty else { return "No device gains access." }
+        let names = more.sorted().map { ip in devices.first { ($0["ips"] as? [String] ?? []).contains(ip) }.map { str($0, "title") } ?? ip }
+        return ListFormatter.localizedString(byJoining: names) + " could open more than now."
+    }
+
+    /// What Tailscale's rules let one device open, with the two ways to change it, and a row per app while it opens only some.
+    private static func allowed(_ d: [String: Any], _ a: [String: Any], apps: [[String: Any]], _ change: @escaping Run) -> SystemRow? {
+        let rules = dict(a["rules"]), node = str(d, "node"), title = str(d, "title")
+        // a device shared in from another tailnet is not named by these rules
+        guard !rules.isEmpty, !flag(rules, "open"), !flag(d, "shared_in"), let ip = (d["ips"] as? [String])?.first(where: { $0.contains(".") }) else { return nil }
+        let everything = (rules["everything"] as? [String] ?? []).contains(ip)
+        let chosen = dict(dict(rules["chosen"])[ip]).compactMapValues { $0 as? [Int] }
+        let n = chosen.values.reduce(0) { $0 + $1.count }
+        var r = row("Tailscale", key: "tail-dev-\(node)-rules", word: everything ? "Everything" : n > 0 ? "\(n) chosen" : "Nothing",
+                    tint: everything || n > 0 ? good : nil, tip: "Tailscale's own rules, for every port")
+        r.icon = "point.3.connected.trianglepath.dotted"
+        if !everything {
+            r.buttons.append(RowButton(label: "Everything", kind: .run { change(["device", ip, "everything", "--confirmed"]) }, help: "Let it open everything on every device",
+                                       icon: "checkmark.circle", words: true, doing: "let \(title) open everything",
+                                       confirm: "Let \(title) open everything? That is every port on every device in your tailnet."))
+        }
+        if everything || n > 0 {
+            r.buttons.append(RowButton(label: "Nothing", kind: .run { change(["device", ip, "nothing", "--confirmed"]) }, help: "Let it open nothing",
+                                       icon: "minus.circle", words: true, doing: "stop \(title)",
+                                       confirm: "Stop \(title) from opening anything on your other devices?"))
+        }
+        guard !everything, let me = list(a["devices"]).first(where: { flag($0, "self") }),
+              let mac = (me["ips"] as? [String])?.first(where: { $0.contains(".") }) else { return r }
+        func app(_ name: String, _ dst: String, _ port: Int, on: Bool, where place: String) -> SystemRow {
+            var c = row(name, key: "tail-dev-\(node)-\(dst)-\(port)", word: on ? "Open" : "Closed", tint: on ? good : nil, note: "\(place) :\(port)")
+            c.buttons = [RowButton(label: on ? "Close" : "Open", kind: .run { change(["app", ip, dst, "\(port)", on ? "off" : "on", "--confirmed"]) },
+                                   help: on ? "Stop \(title) opening it" : "Let \(title) open it", icon: on ? "minus.circle" : "plus.circle", words: true,
+                                   doing: on ? "close \(name)" : "open \(name)", confirm: on ? nil : "Let \(title) open \(name) on \(place)?")]
+            return c
+        }
+        let mine = Set(chosen[mac] ?? [])
+        let named = Dictionary(apps.filter { flag($0, "known") }.map { ($0["port"] as? Int ?? 0, appName($0)) }, uniquingKeysWith: { x, _ in x })
+        r.children = Set(named.keys).union(mine).sorted { (named[$0] ?? "~").lowercased() < (named[$1] ?? "~").lowercased() }
+            .map { app(named[$0] ?? "Port \($0)", mac, $0, on: mine.contains($0), where: "This Mac") }
+        for (dst, ports) in chosen.sorted(by: { $0.key < $1.key }) where dst != mac {
+            let place = list(a["devices"]).first { ($0["ips"] as? [String] ?? []).contains(dst) }.map { str($0, "title") } ?? dst
+            r.children += ports.map { app("Port \($0)", dst, $0, on: true, where: place) }
+        }
+        return r
+    }
+
     // Devices
 
     private static func presence(_ d: [String: Any]) -> String {
@@ -149,12 +231,12 @@ enum AccessTab {
         return out
     }
 
-    private static func deviceRow(_ d: [String: Any], apps: [[String: Any]], run: @escaping Run) -> SystemRow {
+    private static func deviceRow(_ d: [String: Any], _ a: [String: Any], apps: [[String: Any]], run: @escaping Run, change: @escaping Run) -> SystemRow {
         let node = str(d, "node"), title = str(d, "title"), listed = flag(d, "listed")
         var r = row(title, key: "tail-dev-" + node, word: listed ? "Listed" : "Not listed", tint: listed ? good : nil,
                     note: ownerNote(d), tip: listed ? "On csync's list: can open its pages" : "Not on csync's list")
         r.phone = ["device": !flag(d, "unused"), "os": str(d, "os"), "online": flag(d, "online"), "linked": listed]
-        r.children = details(d, apps: apps)
+        r.children = (allowed(d, a, apps: apps, change).map { [$0] } ?? []) + details(d, apps: apps)
         if listed {
             r.buttons = [RowButton(label: "Take out", kind: .run { run(["set", node, "off"]) }, help: "Take it off csync's list",
                                    icon: "minus.circle", words: true, doing: "take \(title) off the list")]
@@ -168,13 +250,13 @@ enum AccessTab {
     }
 
     private static func deviceRows(_ a: [String: Any], _ cs: [String: Any], apps: [[String: Any]], running: Bool,
-                                   run: @escaping Run, demoFailure: Bool) -> [SystemRow] {
+                                   run: @escaping Run, change: @escaping Run, demoFailure: Bool) -> [SystemRow] {
         let others = list(a["devices"]).filter { !flag($0, "self") }
-        var rows = others.filter { !flag($0, "unused") }.map { deviceRow($0, apps: apps, run: run) }
+        var rows = others.filter { !flag($0, "unused") }.map { deviceRow($0, a, apps: apps, run: run, change: change) }
         let unused = others.filter { flag($0, "unused") }
         if !unused.isEmpty {
             var fold = row("Unused for months", key: "tail-unused", word: "\(unused.count)", tint: plain, tip: "Offline a long time or key expired")
-            fold.children = unused.map { deviceRow($0, apps: apps, run: run) }
+            fold.children = unused.map { deviceRow($0, a, apps: apps, run: run, change: change) }
             rows.append(fold)
         }
         // a device csync lists that Tailscale does not know: its saved name, with a way to take it off

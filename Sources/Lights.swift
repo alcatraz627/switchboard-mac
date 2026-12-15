@@ -362,6 +362,7 @@ struct LightsTabView: View {
                               busySince: lights.discovering && !lights.bulbs.isEmpty ? lights.scanStarted : nil,
                               retry: lights.error != nil ? { lights.discover() } : nil)
                     .padding(.horizontal, 4)
+                if !lights.bulbs.isEmpty { LeadsTab { BulbLine(lights: lights) } }
                 SBCard {
                     if lights.bulbs.isEmpty && !lights.discovering && lights.error == nil {
                         Text("No bulbs answered. " + LocalNetwork.silentNote())

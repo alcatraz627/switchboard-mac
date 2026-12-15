@@ -383,6 +383,7 @@ private struct TimersList: View {
             if let e = timers.loadError {
                 RowFailure(message: e, dismiss: { timers.loadError = nil })
             }
+            LeadsTab { TimerTrack(timers: timers) }
             // New timer: a name, a colour, then when. Enter in the name opens "when".
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {

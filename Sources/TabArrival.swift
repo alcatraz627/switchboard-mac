@@ -78,7 +78,7 @@ final class Arrival: ObservableObject {
     /// Goes up each time the last waiting rows have been drawn.
     @Published private(set) var settled = 0
     private var queued = false
-    private var waiting: [(turn: Turn, inside: ObjectIdentifier?)] = []
+    private var waiting: [(turn: Turn, inside: ObjectIdentifier?, rows: Int)] = []
     private var spent = 0
     private var ticking = false
 
@@ -91,7 +91,7 @@ final class Arrival: ObservableObject {
             let parent = inside.map(ObjectIdentifier.init)
             // after the earlier groups of the same parent, ahead of everything that came after the parent
             let at = parent == nil ? waiting.count : waiting.firstIndex { $0.inside != parent } ?? waiting.count
-            waiting.insert((t, parent), at: at)
+            waiting.insert((t, parent, rows), at: at)
             queued = true
         }
         tick()
@@ -116,7 +116,13 @@ final class Arrival: ObservableObject {
                 if self.queued { self.queued = false; self.settled += 1 }
                 return
             }
-            self.waiting.removeFirst().turn.here = true
+            // small groups come in together, up to one full group a frame
+            var room = Self.group
+            repeat {
+                let next = self.waiting.removeFirst()
+                next.turn.here = true
+                room -= next.rows
+            } while room > 0 && (self.waiting.first.map { $0.rows <= room } ?? false)
             self.tick()
         }
     }
@@ -158,6 +164,12 @@ struct InTurn<Content: View>: View {
             if turn.here { content().environment(\.arrivalTurn, turn) }
         }
     }
+}
+
+/// What a tab leads with. It takes the whole first screenful, so it is drawn at once and the rows under it follow.
+struct LeadsTab<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { InTurn(rows: Arrival.screenful, content: content) }
 }
 
 /// The rows of one card with a rule between them. A long list comes in a group at a time.
@@ -326,6 +338,14 @@ func probeArrival() -> [String] {
     let watch = [("more", more), ("next", next), ("last", last)].map { n, t in t.$here.sink { if $0 { order.append(n) } } }
     withExtendedLifetime(watch) { wait(0.2) }
     check("rows arrive top to bottom, a section's own rows before the next section's", order == ["more", "last", "next"], order.joined(separator: ","))
+    let lead = Arrival()
+    _ = lead.turn(rows: Arrival.screenful)
+    let small = (0..<5).map { _ in lead.turn(rows: 2) }
+    check("rows wait behind what the tab leads with", small.allSatisfy { !$0.here })
+    var together: [Int] = []
+    let seen = small[0].$here.sink { if $0 { DispatchQueue.main.async { together.append(small.filter(\.here).count) } } }
+    withExtendedLifetime(seen) { wait(0.2) }
+    check("small groups come in together, one full group a frame", together == [3] && small.allSatisfy(\.here), "\(together)")
     check("the queue ends", !arrival.busy && arrival.turn(rows: 40).here)
     let late = arrival.turn(rows: 10)
     arrival.finish()

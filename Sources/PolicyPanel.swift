@@ -694,8 +694,14 @@ struct SystemTabView: View {
         }
     }
 
+    /// One section alone, in a window of its own; nil draws the whole tab.
+    @Environment(\.onlySection) private var only
+
+    /// The sections drawn: every one of the tab's, or the one chosen for a window.
+    private var sections: [ShapedSection] { only.map { t in all.filter { $0.title == t } } ?? all }
+
     /// The sections the owner reads: the reader's groups, shaped by the tab, with a long list cut to a preview.
-    private var sections: [ShapedSection] {
+    private var all: [ShapedSection] {
         let shape = TabShapes.of(tabID, store: store)
         switch source {
         case .machine: return shape.plan(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil })
@@ -703,11 +709,12 @@ struct SystemTabView: View {
         case .tailscale: return shape.plan(store.tailscaleGroups)
         case .approvals: return shape.plan(store.needGroups)
         case .catalog(let id):
-            let q = store.queries[id] ?? ""
+            // a search or a scope chosen in the panel is the panel's own; a section's window shows all of it
+            let q = only == nil ? store.queries[id] ?? "" : ""
             let moved = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == id }
             // Sections titled "Project …" apply in one repo; the scope filter picks them in or out.
             let scoped = Self.visible(moved + (store.catalogs[id] ?? []), tab: id, hidden: store.hiddenSections,
-                                      scope: store.queries[id + "::scope"] ?? "all")
+                                      scope: only == nil ? store.queries[id + "::scope"] ?? "all" : "all")
             let planned = shape.plan(Catalog.filter(scoped, q))
             return q.isEmpty ? planned.map { previewed($0, tab: id) } : planned
         }
@@ -732,6 +739,7 @@ struct SystemTabView: View {
     /// Words for an empty tab: nothing waiting, no search match, or still reading.
     @ViewBuilder private var emptyLine: some View {
         switch source {
+        case _ where only != nil: Text("Nothing here now").font(PT.caption).foregroundStyle(.secondary)
         case .approvals:
             Text("Nothing is waiting on you.").font(PT.caption).foregroundStyle(.secondary)
         case .catalog(let id) where (store.queries[id] ?? "").isEmpty && !(store.catalogs[id] ?? []).isEmpty
@@ -747,7 +755,7 @@ struct SystemTabView: View {
     var body: some View {
         let sections = sections
         VStack(alignment: .leading, spacing: PT.gap) {
-            TabShapeHeader(tab: tabID, store: store)
+            if only == nil { TabShapeHeader(tab: tabID, store: store) }
             if sections.isEmpty { emptyLine.padding(.horizontal, 4) }
             // the Session group shows at once, so the tab is never empty while the first read runs
             else if case .machine = source, !store.systemReadOnce { ReadingStatus(state: .loading).padding(.horizontal, 4) }
@@ -782,7 +790,7 @@ struct TabShapeHeader: View {
     var body: some View {
         let shape = TabShapes.of(tab, store: store)
         let bits = shape.summary()
-        if let focal = shape.focal { focal() }
+        if let focal = shape.focal { LeadsTab { focal() } }
         if !bits.isEmpty { KitSummaryLine(bits: bits) }
     }
 }
@@ -1859,8 +1867,12 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
 
         // Desk panels draw from the same stores as the hover card and the panel.
         DeskPanels.shared.title = { [weak self] item in
-            item.kind == .page ? (QuickPage(rawValue: item.id)?.title ?? item.id)
-                : (self?.concerns.first { $0.id == item.id }?.title ?? item.id)
+            switch item.kind {
+            case .page: return QuickPage(rawValue: item.id)?.title ?? item.id
+            case .section: return DeskSection.parts(item.id)?.title ?? item.id
+            case .note: return NotesStore.shared.notes.first { $0.id == item.id }?.heading ?? "Note"
+            case .tab, .stack: return self?.concerns.first { $0.id == item.id }?.title ?? item.id
+            }
         }
         DeskPanels.shared.content = { [weak self] item in
             guard let self else { return nil }
@@ -1890,6 +1902,13 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
                 guard let c = self.concerns.first(where: { $0.id == item.id }) else { return nil }
                 c.refresh()
                 return AnyView(DeskTab(concern: c, space: item.space))
+            case .section:
+                guard let (tab, title) = DeskSection.parts(item.id), DeskSection.source(tab) != nil else { return nil }
+                self.concerns.first { $0.id == tab }?.refresh()
+                return AnyView(DeskSection(tab: tab, title: title, store: self.store, space: item.space))
+            case .note:
+                NotesStore.shared.load()
+                return AnyView(DeskNote(id: item.id, space: item.space, notes: NotesStore.shared))
             case .stack:
                 // a stack draws its cards itself, one card per child
                 return nil
@@ -2269,6 +2288,24 @@ let catalogReaders: [String: () -> [SystemGroup]] = [
     "schedules": ScheduleCatalog.groups,
 ]
 
+/// `--desk-section TAB::TITLE` and `--desk-note` draw that window's card in place of the panel.
+private func deskPicture(store: PolicyStore) -> AnyView? {
+    let args = CommandLine.arguments
+    func frame<V: View>(_ item: DeskItem, _ title: String, _ card: V) -> AnyView {
+        AnyView(DeskFrame(item: item, title: title, inStack: false, first: true, others: { [] }, toggleTop: {}, toggleFold: {}, combine: { _ in },
+                          takeOut: {}, close: {}) { card }.frame(width: args.contains("--wide") ? 760 : PT.width, height: 460))
+    }
+    if let i = args.firstIndex(of: "--desk-section"), i + 1 < args.count, let (tab, title) = DeskSection.parts(args[i + 1]) {
+        let item = DeskItem(kind: .section, id: args[i + 1])
+        return frame(item, title, DeskSection(tab: tab, title: title, store: store, space: item.space))
+    }
+    if args.contains("--desk-note"), let n = NotesStore.shared.live.first {
+        let item = DeskItem(kind: .note, id: n.id)
+        return frame(item, n.heading, DeskNote(id: n.id, space: item.space, notes: NotesStore.shared))
+    }
+    return nil
+}
+
 /// Draws the real panel offscreen, so it can be checked in dark and light
 /// without opening anything on the owner's screen. Returns false on failure.
 @discardableResult
@@ -2361,7 +2398,7 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
         ? AnyView(VStack(alignment: .leading, spacing: 0) {
               ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {} }
           }.padding(6).frame(width: sw(300)))
-        : AnyView(PolicyPanel(concerns: concerns, store: store, unbounded: true, forcedTab: tab))
+        : deskPicture(store: store) ?? AnyView(PolicyPanel(concerns: concerns, store: store, unbounded: true, forcedTab: tab))
     let host = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
     host.appearance = appearance
     host.safeAreaRegions = []

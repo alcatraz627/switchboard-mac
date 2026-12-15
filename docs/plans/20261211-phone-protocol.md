@@ -20,7 +20,7 @@ pin one page, Home, and find the rest from it.
 | What | Where | State |
 |---|---|---|
 | Home, the one page to pin | `http://<device>:5000/` on every device running the agent | Live on the Mac and the Pi |
-| Home as a phone app | `https://aakarshs-m5-pro.tail905820.ts.net:5443/`, then Install app | Live on the Mac |
+| Home as a phone app | `https://<this Mac on the tailnet>:5443/`, then Install app | Live on the Mac |
 | Each app's pages | Its own tailnet port, listed on Home | Live |
 | Notices, held writes, signed calls, one Pi address | The csync agent | Live |
 | csync app's Mac page | Lists Home first, then every app | Released in 3.92 |

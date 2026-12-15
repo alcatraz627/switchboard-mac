@@ -54,10 +54,12 @@ struct SavedTabView: View {
     @ObservedObject var saved: SavedStore
     @State private var query = ""
     @State private var tagFilter: Set<String> = []
+    @State private var kind: SavedKind?
 
     private var shown: [Note] {
         let words = query.lowercased().split(separator: " ").map(String.init)
         return saved.items.filter { n in
+            (kind == nil || kind == SavedKind.of(n)) &&
             (tagFilter.isEmpty || tagFilter.isSubset(of: Set(n.tags))) &&
             words.allSatisfy { w in ([n.title, n.url ?? "", n.body] + n.tags).contains { $0.lowercased().contains(w) } }
         }
@@ -72,6 +74,7 @@ struct SavedTabView: View {
                 Text("Nothing saved yet. Paste a link or a file path above, or save one from your phone.").font(PT.caption)
                     .foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
+                LeadsTab { SavedTiles(items: saved.items, kind: $kind) }
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").font(.sbIcon(10)).foregroundStyle(.secondary)
                     TextField("Search saved", text: $query).textFieldStyle(.plain).font(PT.caption)
@@ -87,8 +90,10 @@ struct SavedTabView: View {
                 } else {
                     Card {
                         ForEach(Array(shown.enumerated()), id: \.element.id) { i, n in
-                            if i > 0 { Divider().padding(.leading, PT.rowH) }
-                            SavedRow(item: n, saved: saved)
+                            InTurn(rows: 2) {
+                                if i > 0 { Divider().padding(.leading, PT.rowH) }
+                                SavedRow(item: n, saved: saved)
+                            }
                         }
                     }
                 }
@@ -134,9 +139,7 @@ private struct SavedRow: View {
     @State private var confirmRemove = false
 
     private var icon: String {
-        guard let u = item.url else { return "text.alignleft" }
-        if u.lowercased().hasPrefix("file://") { return u.hasSuffix("/") ? "folder" : "doc" }
-        return "link"
+        SavedKind.of(item).icon
     }
 
     var body: some View {

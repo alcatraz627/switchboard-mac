@@ -285,6 +285,7 @@ struct ControlsTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: sc(7)) {
+            LeadsTab { ControlsTiles(controls: controls) }
             soundGroup
             displayGroup
             radiosGroup

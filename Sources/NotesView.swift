@@ -218,6 +218,11 @@ private struct NotesList: View {
                     .padding(.horizontal, 4)
             }
             if !notes.live.isEmpty {
+                if !mine.isEmpty {
+                    LeadsTab {
+                        NoteStrip(notes: nav.sort.apply(mine), shown: Set(shown.map(\.id))) { nav.focus = .open($0.id, nil, typing: false) }
+                    }
+                }
                 NoteFilterBar(nav: nav, hidden: mine.count - shown.count, tags: notes.live.tagCounts)
             }
             if !shown.isEmpty {
@@ -475,6 +480,8 @@ struct NoteRow: View {
     let grip: AnyView
     /// The note is the whole tab: a way back to the list, Write and Read, and room for the text.
     let takeover: Bool
+    /// The note has a window of its own, with no list to go back to.
+    var alone = false
     /// Snapshots draw the first note open without touching where the keyboard is.
     @State private var snapshotOpen = false
     @State private var draft: Note?
@@ -518,7 +525,13 @@ struct NoteRow: View {
         return snapshotOpen ? (.body, !Self.startReading) : nil
     }
     /// Reading: the body is laid out, nothing takes typing. Esc while typing gets here; Return or a click leaves it.
-    private var reading: Bool { takeover && !(openState?.typing ?? true) }
+    private var reading: Bool { takeover && !splitting && !(openState?.typing ?? true) }
+    /// The text and the page it makes, together.
+    private var splitting: Bool { takeover && (nav.split || Self.startSplit) }
+    /// Snapshots draw the open note split.
+    static var startSplit = CommandLine.arguments.contains("--split")
+    /// There is room for the page beside the text rather than under it.
+    @State private var wide = false
     private var open: Bool { openState != nil }
     /// The part of this note the keyboard is on, when it is open.
     private var part: NoteBlock? { openState?.block }
@@ -544,6 +557,8 @@ struct NoteRow: View {
         rows
             .onChange(of: open) { o in
                 if o { begin() } else { leave() }
+                // a note in a window of its own is always open, which must not keep the panel's new-note box from the keyboard
+                if alone { return }
                 if o { EditingState.shared.note = note.id } else if EditingState.shared.note == note.id { EditingState.shared.note = nil }
             }
             .onChange(of: nav.focus) { _ in
@@ -577,7 +592,7 @@ struct NoteRow: View {
                 // the note ⌘↩ just saved is drawn already open, so nothing above fires for it
                 guard open, draft == nil else { return }
                 begin()
-                EditingState.shared.note = note.id
+                if !alone { EditingState.shared.note = note.id }
                 syncFields()
             }
     }
@@ -594,7 +609,7 @@ struct NoteRow: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
-                if takeover { backToList; readWriteSwitch } else { grip }
+                if takeover { if !alone { backToList }; readWriteSwitch } else { grip }
                 // the note's one colour: shown here, and changed here
                 ColorDot(selection: colorBinding, size: si(9), isOpen: open ? pickerBinding(.color) : nil, palette: palette.colors)
                     .keyRing(ringed(.color), radius: 8)
@@ -645,6 +660,7 @@ struct NoteRow: View {
                 Divider()
                 Button { send() } label: { Label("Send…", systemImage: "square.and.arrow.up") }
                 Button { showOnPi() } label: { Label("Show on Pi", systemImage: "tv") }
+                if !alone { Button { DeskPanels.shared.pin(.note, note.id) } label: { Label("Keep on the desktop", systemImage: "macwindow.on.rectangle") } }
                 Divider()
                 if !note.title.isEmpty { Button { copy(note.title) } label: { Label("Copy title", systemImage: "textformat") } }
                 if !note.body.isEmpty { Button { copy(note.body) } label: { Label("Copy text", systemImage: "text.alignleft") } }
@@ -684,12 +700,13 @@ struct NoteRow: View {
             switchButtons(typing: typing, words: true)
             switchButtons(typing: typing, words: false)
         }
-        .help("Write as typed, or read laid out")
+        .help("Write it, read it, or both")
     }
     private func switchButtons(typing: Bool, words: Bool) -> some View {
         HStack(spacing: 0) {
-            modeButton("pencil", "Write", on: typing, words: words) { nav.focus = .open(note.id, .body, typing: true) }
-            modeButton("book", "Read", on: !typing, words: words) { save(); nav.focus = .open(note.id, .body, typing: false) }
+            modeButton("pencil", "Write", on: typing && !splitting, words: words) { nav.split = false; nav.focus = .open(note.id, .body, typing: true) }
+            modeButton("rectangle.split.1x2", "Split", on: splitting, words: words) { nav.split = true; nav.focus = .open(note.id, .body, typing: true) }
+            modeButton("book", "Read", on: !typing && !splitting, words: words) { save(); nav.split = false; nav.focus = .open(note.id, .body, typing: false) }
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
     }
@@ -829,8 +846,9 @@ struct NoteRow: View {
         NSPasteboard.general.setString(s, forType: .string)
     }
 
-    init(note: Note, notes: NotesStore, nav: NotesNav, grip: AnyView, takeover: Bool = false) {
+    init(note: Note, notes: NotesStore, nav: NotesNav, grip: AnyView, takeover: Bool = false, alone: Bool = false) {
         self.note = note
+        self.alone = alone
         self.notes = notes
         self.nav = nav
         self.grip = grip
@@ -986,10 +1004,20 @@ struct NoteRow: View {
                     readView(d)
                 } else {
                     if let find = nav.find { NoteFindBar(find: find) { closeFind() } } else { formatRow }
-                    NoteSheet(title: d.title, text: d.body, focus: $focus, bodyMax: takeover ? 460 : 220, editable: openState?.typing ?? true, caret: nav.caret,
+                    let sides = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    sides {
+                    NoteSheet(title: d.title, text: d.body, focus: $focus, bodyMax: splitting && !wide ? 230 : takeover ? 460 : 220, editable: openState?.typing ?? true, caret: nav.caret,
                               onClickReadOnly: { f in nav.focus = .open(note.id, f == .title ? .title : .body, typing: true) },
                               onSave: { save(asked: true) }, onStep: { step($0) }, onDelete: { confirmDelete() }, onImage: { d, tv in pasteImages(d, in: tv) })
-                        .frame(minHeight: takeover ? 220 : 0, alignment: .top)
+                        .frame(minHeight: splitting && !wide ? 110 : takeover ? 220 : 0, alignment: .top)
+                    if splitting {
+                        if !wide { Divider().padding(.horizontal, 8) }
+                        page(d.wrappedValue.body).overlay(alignment: .leading) { if wide { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1) } }
+                    }
+                    }
+                    .background(GeometryReader { g in
+                        Color.clear.onAppear { wide = g.size.width > sw(620) }.onChange(of: g.size.width) { _, w in wide = w > sw(620) }
+                    })
                 }
                 // tags as chips; the box after them takes the next one (comma or Return), ⌫ on an empty box drops the last
                 FlowLayout(spacing: 4) {
@@ -1060,6 +1088,18 @@ struct NoteRow: View {
     private func clearButton(_ help: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: "xmark.circle.fill").font(.sbIcon(11)) }
             .buttonStyle(.borderless).foregroundStyle(.tertiary).help(help)
+    }
+
+    /// The body as it reads, under or beside the text while both show. It follows each change as it is typed.
+    private func page(_ text: String) -> some View {
+        ScrollView(.vertical) {
+            Group {
+                if text.isEmpty { Text("The page shows here").font(.sb(12)).foregroundStyle(.tertiary) }
+                else { MarkdownBody(text: text, dir: NotesStore.dir) }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading).padding(.horizontal, 8).padding(.vertical, 6)
+        }
+        .frame(maxWidth: .infinity, minHeight: 110, maxHeight: wide ? 460 : 230)
     }
 
     /// The note laid out: the title, then the body as headings, lists, code and pictures. A click starts writing there.

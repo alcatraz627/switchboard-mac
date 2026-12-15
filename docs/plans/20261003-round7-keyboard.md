@@ -74,7 +74,7 @@ A focused row shows a ring, the same accent the reveal flash uses, so you always
 ## Already done this turn
 
 - **Desk panels** now behave like ordinary windows. They used to sit on the desktop layer, so every window covered them and a click could not raise them. Now a click brings one forward, the stack button keeps it above every window, and the white title strip is gone (commit "Desk panels behave like windows").
-- **The hub on your phone:** it was stopped in pm2, so the tailnet URL was dead. It is running again at http://aakarshs-m5-pro.tail905820.ts.net:5400/ and set to come back after a restart. The csync plan is noted in `docs/roadmap.md`.
+- **The hub on your phone:** it was stopped in pm2, so the tailnet URL was dead. It is running again at port 5400 of this Mac and set to come back after a restart. The csync plan is noted in `docs/roadmap.md`.
 - **The animation direction** has your approval recorded in its memo.
 
 ## What was built, and where it differs from the above

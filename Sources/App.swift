@@ -1545,7 +1545,14 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
     /// The Tailscale tab: which device can open what on this Mac, and the csync device list behind it.
     func panelTailscaleGroups() -> [SystemGroup] {
         AccessTab.groups(sbSnapshot.access, status: probeStatus("access.py"),
-                         demoFailure: CommandLine.arguments.contains("--demo-states")) { [weak self] args in
+                         demoFailure: CommandLine.arguments.contains("--demo-states"),
+                         rules: { [weak self] args in
+            // the key stays in the Keychain: `with-token`, where there is one, hands it to this one command
+            let err = Self.helperError(Services.run("/bin/zsh", ["-c", "if whence with-token >/dev/null; then with-token TAILSCALE_CLIENT_ID TAILSCALE_CLIENT_SECRET -- \"$@\"; else \"$@\"; fi",
+                                                                 "tailrules", "/usr/bin/env", "python3", AppPaths.lib("tailrules.py")] + args, timeout: 90))
+            self?.refreshSnapshot()
+            return err
+        }) { [weak self] args in
             let err = Self.helperError(Services.run("/usr/bin/env", ["python3", AppPaths.lib("access.py")] + args, timeout: 90))
             self?.refreshSnapshot()
             return err

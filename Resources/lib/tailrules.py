@@ -8,6 +8,13 @@ comments included, stays as it was. Who gets what is read from a plan, never fro
   tailrules.py save PLAN.json --confirmed    keep the rules as they are now, then save the new ones
   tailrules.py restore FILE --confirmed      put back rules that a save kept
 
+For the Tailscale tab, each answering {"ok": true} or {"ok": false, "error": "..."}:
+
+  tailrules.py read                                    read the rules and note what each device may open
+  tailrules.py device IP everything|nothing --confirmed
+  tailrules.py app IP MACHINE PORT on|off --confirmed  one app on one machine, for a device that opens chosen apps
+  tailrules.py undo --confirmed                        put back the rules from before the last change
+
 A save is checked by Tailscale first, refused if the rules changed since they were read, and read
 back afterwards. The kept rules go in SB_TAILSCALE_KEEP (default: the Switchboard state folder).
 
@@ -127,9 +134,12 @@ def validate(token, text):
 
 def keep(text):
     """Write the rules as they are now beside the others kept, and say where."""
-    folder = os.environ.get("SB_TAILSCALE_KEEP") or os.path.expanduser("~/Library/Application Support/Switchboard/tailscale-rules")
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    path = os.path.join(folder, time.strftime("%Y%m%d-%H%M%S") + ".hujson")
+    os.makedirs(folder(), mode=0o700, exist_ok=True)
+    stem, n = os.path.join(folder(), time.strftime("%Y%m%d-%H%M%S")), 1
+    path = stem + ".hujson"
+    while os.path.exists(path):   # two saves in one second each keep their own copy
+        n += 1
+        path = f"{stem}-{n}.hujson"
     with open(path, "x") as f:
         f.write(text)
     return path
@@ -156,9 +166,137 @@ def save(token, old, tag, new):
     return path
 
 
+def plan_in(text):
+    """What the rules say now: the plan between Switchboard's markers, or {"open": True} while Tailscale's
+    default, which lets every device open everything, is still there."""
+    ours = re.findall(r"^[ \t]*" + re.escape(START) + r"$(.*?)^[ \t]*" + re.escape(END) + r"$", text, re.M | re.S)
+    if not ours and len(ALLOW_ALL.findall(text)) == 1:
+        return {"open": True, "everything": [], "chosen": {}, "tests": []}
+    if len(ours) != 2:
+        raise Refused("The rules are not in a shape Switchboard wrote.")
+    rows, tests = (json.loads("[" + re.sub(r",(?=\s*[\]}])", "", body.strip().rstrip(",")) + "]") for body in ours)
+    plan = {"open": False, "everything": [], "chosen": {}, "tests": tests}
+    for r in rows:
+        if r["dst"] == ["*"]:
+            plan["everything"] += r["src"]
+        else:
+            for src in r["src"]:
+                for dst in r["dst"]:
+                    plan["chosen"].setdefault(src, {})[dst] = [int(p.split(":")[1]) for p in r["ip"]]
+    return plan
+
+
+def opens(plan, src, dst, port):
+    return src in plan["everything"] or port in plan["chosen"].get(src, {}).get(dst, [])
+
+
+def changed(plan, src, mode=None, app=None):
+    """The plan with one device changed, and its own tests turned to say what it may now open. Every other
+    device keeps its tests, so a change that would cut one of them off is still refused by Tailscale."""
+    if plan.get("open"):
+        raise Refused("Your rules still let every device open everything. Save a first set before changing one device.")
+    device(src)
+    new = json.loads(json.dumps(plan))
+    asked = [t.rsplit(":", 1) for x in new["tests"] if x["src"] == src for t in x.get("accept", []) + x.get("deny", [])]
+    if app:
+        dst, port, on = app
+        if src in new["everything"]:
+            raise Refused("This device opens everything. Set it to Nothing first, then let in the apps it needs.")
+        held = new["chosen"].setdefault(src, {}).setdefault(device(dst), [])
+        held[:] = sorted(set(held) | {port}) if on else [p for p in held if p != port]
+        if not held:
+            del new["chosen"][src][dst]
+        asked.append([dst, str(port)])
+    else:
+        new["everything"] = [i for i in new["everything"] if i != src] + ([src] if mode == "everything" else [])
+        new["chosen"].pop(src, None)
+        if not new["everything"]:
+            raise Refused("No device would be able to open everything, which would cut off this Mac.")
+        other = next((i for i in new["everything"] if i != src), None)
+        if not asked and other:
+            asked = [[other, "22"]]
+    if not new["chosen"].get(src, True):
+        del new["chosen"][src]
+    test = {"src": src}
+    for dst, port in sorted({(d, int(p)) for d, p in asked}):
+        test.setdefault("accept" if opens(new, src, dst, port) else "deny", []).append(f"{dst}:{port}")
+    new["tests"] = [x for x in new["tests"] if x["src"] != src] + ([test] if len(test) > 1 else [])
+    return new
+
+
+def folder():
+    return os.environ.get("SB_TAILSCALE_KEEP") or os.path.expanduser("~/Library/Application Support/Switchboard/tailscale-rules")
+
+
+def note(text, before=None):
+    """Write down what the rules say, for the tab to show without asking Tailscale. `before` is the copy Undo puts back."""
+    path = os.path.join(folder(), "now.json")
+    def brief(t):
+        p = plan_in(t)
+        return {k: p[k] for k in ("open", "everything", "chosen")}
+    if before is None:
+        # the copy Undo would put back: the one noted last, or the newest kept
+        try:
+            with open(path) as f:
+                before = os.path.join(folder(), json.load(f)["before"]["file"])
+        except (OSError, ValueError, KeyError, TypeError):
+            kept = sorted(n for n in (os.listdir(folder()) if os.path.isdir(folder()) else []) if n.endswith(".hujson"))
+            before = os.path.join(folder(), kept[-1]) if kept else None
+    out = dict(brief(text), at=time.time(), before=None)
+    if before and os.path.exists(before):
+        with open(before) as f:
+            old = f.read()
+        if not same(old, text):
+            out["before"] = dict(brief(old), file=os.path.basename(before), at=os.path.getmtime(before))
+    os.makedirs(folder(), mode=0o700, exist_ok=True)
+    with open(path + ".new", "w") as f:
+        json.dump(out, f)
+    os.replace(path + ".new", path)
+
+
+def tab(a, sure):
+    """The tab's own commands. Answers None, or raises Refused with why not."""
+    verb = a[0]
+    if verb != "read" and not sure:
+        raise Refused("This changes who can open what, so it needs --confirmed.")
+    token = sign_in()
+    old, tag = call("/tailnet/-/acl", token, kind="application/hujson")
+    if verb == "read":
+        return note(old)
+    if verb == "undo":
+        try:
+            with open(os.path.join(folder(), "now.json")) as f:
+                noted = json.load(f)["before"]["file"]
+            with open(os.path.join(folder(), os.path.basename(noted))) as f:
+                new = f.read()
+        except (OSError, ValueError, KeyError, TypeError):
+            raise Refused("There is no earlier set of rules to put back.")
+    elif verb == "device":
+        new = rewrite(old, changed(plan_in(old), a[1], mode=a[2]))
+    else:
+        new = rewrite(old, changed(plan_in(old), a[1], app=(a[2], int(a[3]), a[4] == "on")))
+    if same(old, new):
+        return note(old)
+    kept = save(token, old, tag, new)
+    note(new, before=kept)
+
+
+def tab_command(a):
+    return (a in (["read"], ["undo"]) or (len(a) == 3 and a[0] == "device" and a[2] in ("everything", "nothing"))
+            or (len(a) == 5 and a[0] == "app" and a[3].isdigit() and a[4] in ("on", "off")))
+
+
 def main(a):
     sure = "--confirmed" in a
     a = [x for x in a if x != "--confirmed"]
+    if tab_command(a):
+        try:
+            tab(a, sure)
+            print(json.dumps({"ok": True}))
+            return 0
+        except (Refused, OSError, ValueError, KeyError) as e:
+            print(json.dumps({"ok": False, "error": str(e)}))
+            return 1
     if len(a) == 2 and a[0] in ("save", "restore"):
         if not sure:
             print("REFUSED This changes who can open what, so it needs --confirmed.")

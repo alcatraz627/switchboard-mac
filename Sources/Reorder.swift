@@ -19,10 +19,13 @@ struct ReorderStack<Item: Identifiable, Row: View>: View where Item.ID == String
 
     var body: some View {
         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-            row(i, item, AnyView(grip(item.id)))
-                .opacity(dragging == item.id ? 0.35 : 1)
-                .onDrop(of: [UTType.text], delegate: ReorderDrop(target: item.id, dragging: $dragging,
-                                                                 move: move, commit: commit))
+            // one row a turn, so a row keeps its place in the queue and its state wherever it is dragged
+            InTurn(rows: 2) {
+                row(i, item, AnyView(grip(item.id)))
+                    .opacity(dragging == item.id ? 0.35 : 1)
+                    .onDrop(of: [UTType.text], delegate: ReorderDrop(target: item.id, dragging: $dragging,
+                                                                     move: move, commit: commit))
+            }
         }
     }
 

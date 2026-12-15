@@ -79,6 +79,49 @@ class Rules(unittest.TestCase):
         self.assertIn("test failed", str(refused))
         self.assertEqual(sent, [])
 
+    def test_one_device_changes_and_the_others_keep_their_tests(self):
+        text = t.rewrite(TEXT, plan(tests=[{"src": B, "accept": [A + ":22"]}, {"src": C, "accept": [A + ":5119"], "deny": [A + ":5127"]}]))
+        now = t.plan_in(text.replace('"dst": ["*"]', '"dst": [\n\t\t\t"*",\n\t\t]'))   # as Tailscale lays it out
+        self.assertEqual((now["everything"], now["chosen"]), ([A, B], {C: {A: [22, 5119]}}))
+        none = t.changed(now, C, mode="nothing")
+        self.assertNotIn(C, none["chosen"])
+        self.assertEqual(none["tests"], [{"src": B, "accept": [A + ":22"]}, {"src": C, "deny": [A + ":5119", A + ":5127"]}])
+        one = t.changed(none, C, app=(A, 5127, True))
+        self.assertEqual(one["chosen"], {C: {A: [5127]}})
+        self.assertEqual(one["tests"][-1], {"src": C, "accept": [A + ":5127"], "deny": [A + ":5119"]})
+        self.assertEqual(t.changed(one, C, app=(A, 5127, False))["chosen"], {})
+        self.assertEqual(t.changed(none, C, mode="everything")["tests"][-1]["accept"], [A + ":5119", A + ":5127"])
+        for bad in (lambda: t.changed(now, A, app=(B, 22, True)), lambda: t.changed(dict(now, everything=[A]), A, mode="nothing"),
+                    lambda: t.changed(now, "*", mode="everything"), lambda: t.changed(t.plan_in(TEXT), C, mode="nothing")):
+            self.assertRaises(t.Refused, bad)
+
+    def test_the_tab_changes_a_device_and_undo_puts_the_rules_back(self):
+        held = {"text": t.rewrite(TEXT, plan())}
+
+        def call(path, token=None, data=None, kind=None, match=None):
+            if path.endswith("/validate"):
+                return "{}", None
+            if data:
+                held["text"] = data.decode()
+            return held["text"], "v1"
+
+        first = held["text"]
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, SB_TAILSCALE_KEEP=d), \
+                mock.patch.object(t, "call", call), mock.patch.object(t, "sign_in", lambda: "token"):
+            noted = lambda: __import__("json").loads((Path(d) / "now.json").read_text())
+            t.tab(["read"], False)
+            self.assertIsNone(noted()["before"])
+            self.assertRaises(t.Refused, t.tab, ["undo"], True)
+            self.assertRaises(t.Refused, t.tab, ["device", C, "nothing"], False)
+            self.assertEqual(held["text"], first)
+            t.tab(["device", C, "nothing"], True)
+            self.assertEqual((noted()["chosen"], noted()["before"]["chosen"]), ({}, {C: {A: [22, 5119]}}))
+            t.tab(["read"], False)
+            self.assertEqual(noted()["before"]["chosen"], {C: {A: [22, 5119]}})
+            t.tab(["undo"], True)
+            self.assertEqual(held["text"], first)
+            self.assertEqual((noted()["chosen"], noted()["before"]["chosen"]), ({C: {A: [22, 5119]}}, {}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -319,6 +319,10 @@ final class NotesNav: ObservableObject {
     @Published var draftColor: String?
     /// The open note's expiry, reminder or colour picker, while it shows.
     @Published var picker: NoteBlock?
+    /// The open note shows its text and the laid-out page together. Remembered, as a way of working rather than a place.
+    @Published var split = NotesStore.defaults.bool(forKey: "notes.split") {
+        didSet { NotesStore.defaults.set(split, forKey: "notes.split") }
+    }
     /// Find in the open note, while its line shows.
     @Published var find: NoteFind?
     /// Which field of the new note was last typed in.
