@@ -2,10 +2,14 @@
 """Which device may open what, written as Tailscale's own rules.
 
 Only the lines between Switchboard's two markers are ever written; the rest of the rules file, its
-comments included, stays as it was. This file can write nothing to Tailscale: it makes the new text
-and asks Tailscale to check it. Who gets what is read from a plan, never from this file.
+comments included, stays as it was. Who gets what is read from a plan, never from this file.
 
-  tailrules.py check PLAN.json    print the new rules and what Tailscale says about them
+  tailrules.py check PLAN.json               print the new rules and what Tailscale says about them
+  tailrules.py save PLAN.json --confirmed    keep the rules as they are now, then save the new ones
+  tailrules.py restore FILE --confirmed      put back rules that a save kept
+
+A save is checked by Tailscale first, refused if the rules changed since they were read, and read
+back afterwards. The kept rules go in SB_TAILSCALE_KEEP (default: the Switchboard state folder).
 
 The plan: {"everything": ["100.x", ...], "chosen": {"100.y": {"100.x": [5119, 8445]}}, "tests": [...]}
 Run it with the credential in TAILSCALE_CLIENT_ID and TAILSCALE_CLIENT_SECRET.
@@ -15,6 +19,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -86,14 +91,18 @@ def rewrite(text, plan):
     return ALLOW_ALL.sub(lambda _: g, end[:-1].rstrip(), count=1) + '\n\n\t"tests": [\n' + t + "\n\t],\n}\n"
 
 
-def call(path, token=None, data=None, kind=None):
+def call(path, token=None, data=None, kind=None, match=None):
     h = {"Authorization": "Bearer " + token} if token else {}
+    if match:
+        h["If-Match"] = match
     if kind:
         h["Content-Type" if data else "Accept"] = kind
     try:
         with urllib.request.urlopen(urllib.request.Request(API + path, data=data, headers=h), timeout=20) as r:
             return r.read().decode(), r.headers.get("ETag")
     except urllib.error.HTTPError as e:
+        if e.code == 412:
+            raise Refused("The rules were changed elsewhere just now, so nothing was saved.")
         raise Refused(f"Tailscale answered {e.code} to {path.split('?')[0]}.")
     except OSError as e:
         raise Refused(f"Tailscale could not be reached: {getattr(e, 'reason', e)}.")
@@ -116,7 +125,55 @@ def validate(token, text):
     return " ".join([out.get("message") or "Tailscale refused the rules."] + said)
 
 
+def keep(text):
+    """Write the rules as they are now beside the others kept, and say where."""
+    folder = os.environ.get("SB_TAILSCALE_KEEP") or os.path.expanduser("~/Library/Application Support/Switchboard/tailscale-rules")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    path = os.path.join(folder, time.strftime("%Y%m%d-%H%M%S") + ".hujson")
+    with open(path, "x") as f:
+        f.write(text)
+    return path
+
+
+def same(a, b):
+    """Whether two rules files say the same thing. Tailscale lays a saved file out its own way, so
+    spacing and a comma before a closing bracket do not count."""
+    flat = [re.sub(r",(?=[\]}])", "", re.sub(r"\s+", "", x)) for x in (a, b)]
+    return flat[0] == flat[1]
+
+
+def save(token, old, tag, new):
+    """Save checked rules over the ones that were read. Returns where the old ones are kept."""
+    if not tag:
+        raise Refused("Tailscale gave no version for the rules, so a newer edit could be lost.")
+    problem = validate(token, new)
+    if problem:
+        raise Refused(problem)
+    path = keep(old)
+    call("/tailnet/-/acl", token, new.encode(), "application/hujson", match=tag)
+    if not same(call("/tailnet/-/acl", token, kind="application/hujson")[0], new):
+        raise Refused(f"The rules Tailscale holds are not the ones saved. The earlier rules are in {path}")
+    return path
+
+
 def main(a):
+    sure = "--confirmed" in a
+    a = [x for x in a if x != "--confirmed"]
+    if len(a) == 2 and a[0] in ("save", "restore"):
+        if not sure:
+            print("REFUSED This changes who can open what, so it needs --confirmed.")
+            return 1
+        try:
+            with open(a[1]) as f:
+                given = f.read()
+            token = sign_in()
+            old, tag = call("/tailnet/-/acl", token, kind="application/hujson")
+            path = save(token, old, tag, given if a[0] == "restore" else rewrite(old, json.loads(given)))
+            print(f"SAVED. The rules before this are in {path}")
+            return 0
+        except (Refused, OSError, ValueError) as e:
+            print(f"REFUSED {e}")
+            return 1
     if len(a) != 2 or a[0] != "check":
         print(__doc__)
         return 0 if a[:1] in ([], ["help"], ["-h"], ["--help"]) else 64

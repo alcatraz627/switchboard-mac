@@ -1,7 +1,10 @@
 """The Tailscale rules writer, offline: only Switchboard's lines change, and an unsafe plan is refused."""
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Resources" / "lib"))
 import tailrules as t
@@ -47,6 +50,34 @@ class Rules(unittest.TestCase):
         for text in (TEXT.replace('"dst": ["*"]', '"dst": ["tag:x"]'), first.replace(t.END, "", 1), TEXT.replace('"ssh"', '"tests": [],\n\t"ssh"')):
             with self.assertRaises(t.Refused):
                 t.rewrite(text, plan())
+
+    def saving(self, held, problem="{}"):
+        """Save new rules against a stand-in Tailscale that then holds `held`. Gives the result and what was sent."""
+        sent = []
+
+        def call(path, token=None, data=None, kind=None, match=None):
+            if path.endswith("/validate"):
+                return problem, None
+            if data:
+                sent.append((data.decode(), match))
+            return held, "v1"
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, SB_TAILSCALE_KEEP=d), mock.patch.object(t, "call", call):
+            try:
+                return Path(t.save("token", TEXT, "v1", t.rewrite(TEXT, plan()))).read_text(), sent
+            except t.Refused as e:
+                return e, sent
+
+    def test_a_save_keeps_the_old_rules_and_accepts_tailscales_own_layout(self):
+        new = t.rewrite(TEXT, plan())
+        kept, sent = self.saving(new.replace('"dst": ["*"]', '"dst": [\n\t\t\t"*",\n\t\t]'))
+        self.assertEqual((kept, sent), (TEXT, [(new, "v1")]))
+
+    def test_a_save_that_did_not_land_or_was_not_allowed_says_so(self):
+        self.assertIn("not the ones saved", str(self.saving(TEXT)[0]))
+        refused, sent = self.saving(TEXT, '{"message": "test failed"}')
+        self.assertIn("test failed", str(refused))
+        self.assertEqual(sent, [])
 
 
 if __name__ == "__main__":
