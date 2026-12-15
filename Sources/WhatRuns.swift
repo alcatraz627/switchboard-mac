@@ -606,6 +606,8 @@ enum WhatRuns {
 
     /// What the adapters hand over besides records: the aggregated rows that are not one thing each.
     struct ServicesExtras {
+        /// One row per project that owns a set of ports, with those ports inside it.
+        var projects: [SystemRow] = []
         /// The One-offs summary row: running ones as children, Reap on its buttons.
         var oneOffs: SystemRow? = nil
         /// Memory pressure, mem-guard and the mlx jobs: facts about the models, not services.
@@ -638,6 +640,8 @@ enum WhatRuns {
                 return rs.sorted { $0.name < $1.name }.map(flagged)
             case "Dev servers":
                 return devServerRows(rs)
+            case "Projects":
+                return extras.projects
             case "One-offs":
                 return extras.oneOffs.map { [$0] } ?? []
             case "Models":
@@ -647,7 +651,7 @@ enum WhatRuns {
             }
         }
         var out: [SystemGroup] = []
-        for title in ["Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"] {
+        for title in ["Projects", "Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"] {
             let r = rows(title)
             let st = extras.statuses[title]
             if !r.isEmpty || st != nil { out.append(SystemGroup(title: title, rows: r, status: st)) }
@@ -820,7 +824,7 @@ func probeWhatRuns() -> [String] {
           && one(rs, "mac/port:5000")?.addresses == [":5000", ":5080", ":5443"] && one(rs, "mac/port:5000")?.name == "Home")
     check("Docs is not joined to the csync agent that serves it", one(rs, "mac/port:5123")?.owners.contains(.launchd) == false
           && one(rs, "mac/com.csync.agent") != nil)
-    check("lm-net's port, launchd job and registry entry are one record", rs.filter { $0.name == "lm-net" }.count == 1
+    check("lm net's port, launchd job and registry entry are one record", rs.filter { $0.name == "lm net" }.count == 1
           && one(rs, "mac/com.alcatraz.lm-net")?.owners.count == 3)
     check("Ollama joins its on-demand launchd job", one(rs, "mac/com.alcatraz.local-models-ollama")?.owners.contains(.lm) == true
           && one(rs, "mac/com.alcatraz.local-models-ollama").map { WhatRuns.placement($0) } == .services("Models"))

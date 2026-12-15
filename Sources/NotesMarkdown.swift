@@ -1,5 +1,5 @@
 // NotesMarkdown.swift
-// A note's body laid out for reading: headings, lists, tasks, code, images
+// A note's body laid out for reading: headings, lists, tasks, quotes, rules, code, images
 // from the notes folder, and inline bold, italic, code and links. Enough for
 // notes, not a markdown engine; what it does not know it shows as a line.
 
@@ -11,11 +11,15 @@ struct MarkdownBody: View {
     /// The notes folder, where a relative image path starts.
     let dir: String
 
-    enum Block: Equatable {
+    indirect enum Block: Equatable {
         case heading(Int, String), bullet(String), numbered(String, String), task(Bool, String)
         case code(String), image(String, String), para(String), blank
         /// A pipe table: the header row, then the body rows, each a list of cells.
         case table([String], [[String]])
+        /// Lines marked `>`, read as a small note of their own, so a quote can hold a list or another quote.
+        case quote([Block]), rule
+        /// A list item under another: how many levels in, then the item.
+        case nested(Int, Block)
     }
 
     /// The cells of one table line: `| a | b |` gives ["a", "b"].
@@ -33,8 +37,17 @@ struct MarkdownBody: View {
     static func blocks(_ text: String) -> [Block] {
         var out: [Block] = []
         var code: [String]? = nil
-        var table: [String] = []
+        var table: [String] = [], quote: [String] = []
+        // the indents of the list items above this line, outermost first
+        var levels: [Int] = []
+        func item(_ raw: String, _ b: Block) {
+            let indent = raw.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+            while let last = levels.last, last >= indent { levels.removeLast() }
+            out.append(levels.isEmpty ? b : .nested(levels.count, b))
+            levels.append(indent)
+        }
         func flush() {
+            if !quote.isEmpty { out.append(.quote(blocks(quote.joined(separator: "\n")))); quote = [] }
             defer { table = [] }
             guard !table.isEmpty else { return }
             if table.count >= 2, isSeparator(table[1]) { out.append(.table(cells(table[0]), table.dropFirst(2).map(cells))) }
@@ -42,7 +55,15 @@ struct MarkdownBody: View {
         }
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            if code == nil, line.hasPrefix("|") { table.append(line); continue }
+            if code == nil, line.hasPrefix(">") {
+                if !table.isEmpty { flush() }
+                let inner = line.dropFirst()
+                quote.append(String(inner.hasPrefix(" ") ? inner.dropFirst() : inner)); continue
+            }
+            if code == nil, line.hasPrefix("|") {
+                if !quote.isEmpty { flush() }
+                table.append(line); continue
+            }
             if code == nil { flush() }
             if line.hasPrefix("```") {
                 if let c = code { out.append(.code(c.joined(separator: "\n"))); code = nil } else { code = [] }
@@ -50,10 +71,12 @@ struct MarkdownBody: View {
             }
             if code != nil { code?.append(raw); continue }
             if line.isEmpty { out.append(.blank); continue }
-            if let m = line.firstMatch(of: #/^(#{1,3})\s+(.*)$/#) { out.append(.heading(m.1.count, String(m.2))); continue }
-            if let m = line.firstMatch(of: #/^[-*]\s+\[([ xX])\]\s+(.*)$/#) { out.append(.task(m.1 != " ", String(m.2))); continue }
-            if let m = line.firstMatch(of: #/^[-*]\s+(.*)$/#) { out.append(.bullet(String(m.1))); continue }
-            if let m = line.firstMatch(of: #/^(\d+)[.)]\s+(.*)$/#) { out.append(.numbered(String(m.1), String(m.2))); continue }
+            if line.firstMatch(of: #/^([-*_])(\s*\1){2,}$/#) != nil { levels = []; out.append(.rule); continue }
+            if let m = line.firstMatch(of: #/^[-*+]\s+\[([ xX])\]\s+(.*)$/#) { item(raw, .task(m.1 != " ", String(m.2))); continue }
+            if let m = line.firstMatch(of: #/^[-*+]\s+(.*)$/#) { item(raw, .bullet(String(m.1))); continue }
+            if let m = line.firstMatch(of: #/^(\d+)[.)]\s+(.*)$/#) { item(raw, .numbered(String(m.1), String(m.2))); continue }
+            levels = []
+            if let m = line.firstMatch(of: #/^(#{1,6})\s+(.*)$/#) { out.append(.heading(m.1.count, String(m.2))); continue }
             if let m = line.firstMatch(of: #/^!\[([^\]]*)\]\(([^)]+)\)$/#) { out.append(.image(String(m.1), String(m.2))); continue }
             out.append(.para(line))
         }
@@ -72,7 +95,9 @@ struct MarkdownBody: View {
     @ViewBuilder private func block(_ b: Block) -> some View {
         switch b {
         case .heading(let n, let s):
-            inline(s).font(.sb(n == 1 ? 15 : n == 2 ? 13.5 : 12.5, weight: .semibold)).padding(.top, 3)
+            // the last three sizes are the text's own, so grey tells them from a bold line
+            inline(s, .sb(n == 1 ? 16 : n == 2 ? 14 : n == 3 ? 13 : n == 4 ? 12 : 11, weight: n < 3 ? .bold : .semibold))
+                .foregroundStyle(n > 4 ? Color.secondary : Color.primary).padding(.top, 3)
         case .bullet(let s): row("•", s)
         case .numbered(let n, let s): row(n + ".", s)
         case .task(let done, let s):
@@ -86,6 +111,15 @@ struct MarkdownBody: View {
         case .image(let alt, let path): image(alt, path)
         case .table(let head, let rows): tableView(head, rows)
         case .para(let s): inline(s)
+        case .quote(let inner):
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(inner.enumerated()), id: \.offset) { _, b in AnyView(block(b)) }
+            }
+            .foregroundStyle(.secondary)
+            .padding(.leading, 10).padding(.vertical, 2)
+            .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.25)).frame(width: 2.5) }
+        case .rule: Divider().padding(.vertical, 4)
+        case .nested(let level, let b): AnyView(block(b)).padding(.leading, CGFloat(min(level, 6)) * 16)
         case .blank: Color.clear.frame(height: 2)
         }
     }
@@ -116,12 +150,13 @@ struct MarkdownBody: View {
         s.replacingOccurrences(of: "](attachments/", with: "](" + URL(fileURLWithPath: dir).absoluteString.replacingOccurrences(of: " ", with: "%20") + (dir.hasSuffix("/") ? "" : "/") + "attachments/")
     }
 
-    private func inline(_ raw: String) -> Text {
+    /// The font is given here because a text keeps the first font it is handed; one set outside is ignored.
+    private func inline(_ raw: String, _ font: Font = .sb(12)) -> Text {
         let s = absolute(raw)
         if let a = try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            return Text(a).font(.sb(12))
+            return Text(a).font(font)
         }
-        return Text(s).font(.sb(12))
+        return Text(s).font(font)
     }
 
     @ViewBuilder private func image(_ alt: String, _ path: String) -> some View {
@@ -151,6 +186,15 @@ func probeMarkdown() -> [String] {
     check("a heading, a bullet, a done task, a numbered line, a code block, an image and a paragraph each become their block",
           b == [.heading(1, "Plan"), .blank, .bullet("milk"), .task(true, "eggs"), .numbered("1", "first"), .code("code here"),
                 .image("pic", "attachments/a.png"), .para("plain **bold**")], "\(b)")
+    let nest = MarkdownBody.blocks("- a\n  - b\n    1. c\n  - d\n- e\n\ntext\n  - f")
+    check("a list keeps its depth, and starts over after a paragraph",
+          nest == [.bullet("a"), .nested(1, .bullet("b")), .nested(2, .numbered("1", "c")), .nested(1, .bullet("d")), .bullet("e"),
+                   .blank, .para("text"), .bullet("f")], "\(nest)")
+    let q = MarkdownBody.blocks("> said\n> - one\n>> deeper\nafter\n---\n* * *\n###### small")
+    check("a quote holds its own list and quote; rules and small headings are read",
+          q == [.quote([.para("said"), .bullet("one"), .quote([.para("deeper")])]), .para("after"), .rule, .rule, .heading(6, "small")], "\(q)")
+    check("what the Quote button writes reads as a quote",
+          MarkdownBody.blocks("> a\n> b") == [.quote([.para("a"), .para("b")])])
     check("an unclosed code fence still ends as code", MarkdownBody.blocks("```\nx").last == .code("x"))
     check("a line that is not markdown is a paragraph", MarkdownBody.blocks("just words").first == .para("just words"))
     return lines

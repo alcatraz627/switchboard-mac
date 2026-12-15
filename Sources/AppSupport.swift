@@ -88,6 +88,76 @@ func fmtErr(_ error: Error) -> String {
     return "\(ns.domain) #\(ns.code): \(ns.localizedDescription)"
 }
 
+// ── Main-thread stalls ──────────────────────────────────────────────────────
+
+/// A small always-on record of the moments the panel could not answer a click: every time the main
+/// thread stays busy past a threshold, one log line says how long and what it was doing.
+///
+/// It watches the main run loop, not a clock: one pass from waking up to going back to sleep is one
+/// stretch in which no click, scroll or redraw could be served. Code that knows it is about to do
+/// something heavy names it with `mark` or `timed`, so the line says "refreshPanel 80 ms" and not
+/// just "held 140 ms"; whatever is left over was drawing.
+enum MainWatch {
+    struct Hold {
+        let ms: Double
+        /// What was named during the stretch, with its own time where it was measured.
+        let marks: [String]
+        let at: Date
+    }
+
+    /// The log line is written for holds at or above this many seconds.
+    static var threshold: TimeInterval = 0.05
+    /// Every hold of at least `threshold`, as it ends. A drive sets this to read them.
+    static var onHold: ((Hold) -> Void)?
+
+    private static var woke: CFAbsoluteTime = 0
+    private static var labels: [String] = []
+    private static var millis: [String: Double] = [:]
+    private static var installed = false
+
+    /// Say what the main thread is doing now, for the stretch it is part of.
+    static func mark(_ what: String, ms: Double? = nil) {
+        guard Thread.isMainThread else { return }
+        if millis[what] == nil, labels.count < 10 { labels.append(what) }
+        millis[what, default: 0] += ms ?? 0
+    }
+
+    /// Run `body` and name it, with how long it took on its own.
+    @discardableResult
+    static func timed<T>(_ what: String, _ body: () -> T) -> T {
+        guard Thread.isMainThread else { return body() }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let r = body()
+        mark(what, ms: (CFAbsoluteTimeGetCurrent() - t0) * 1000)
+        return r
+    }
+
+    static func start(threshold t: TimeInterval = 0.05) {
+        threshold = t
+        guard !installed else { return }
+        installed = true
+        let loop = CFRunLoopGetMain()
+        let wake = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, _ in
+            woke = CFAbsoluteTimeGetCurrent()
+            labels.removeAll(keepingCapacity: true)
+            millis.removeAll(keepingCapacity: true)
+        }
+        // after Core Animation's own commit (order 2000000), so the redraw is inside the stretch
+        let sleep = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_000) { _, _ in
+            guard woke > 0 else { return }
+            let ms = (CFAbsoluteTimeGetCurrent() - woke) * 1000
+            woke = 0
+            guard ms >= threshold * 1000 else { return }
+            let marks = labels.map { l in millis[l, default: 0] >= 1 ? "\(l) \(Int(millis[l]!.rounded())) ms" : l }
+            let hold = Hold(ms: ms, marks: marks, at: Date())
+            dwarn("main thread held \(Int(ms.rounded())) ms" + (marks.isEmpty ? "" : ": " + marks.joined(separator: ", ")))
+            onHold?(hold)
+        }
+        CFRunLoopAddObserver(loop, wake, .commonModes)
+        CFRunLoopAddObserver(loop, sleep, .commonModes)
+    }
+}
+
 // ── Changes waiting to be confirmed (drawn by States.swift) ─────────────────
 
 enum Pending {
@@ -224,6 +294,7 @@ enum Icons {
         "controls": "slider.horizontal.3",
         "home": "house",
         "remote": "network.badge.shield.half.filled",
+        "tailscale": "circle.grid.3x3",
         "settings": "gearshape",
         "approvals": "hand.raised",
     ]
@@ -278,7 +349,7 @@ enum Icons {
         "Dev servers": "network",
         "Local models": "cpu",
         "Schedules": "calendar.badge.clock",
-        "Pages": "macwindow", "Background": "gearshape.2", "One-offs": "hourglass",
+        "Projects": "folder", "Pages": "macwindow", "Background": "gearshape.2", "One-offs": "hourglass",
         "Failing": "exclamationmark.triangle", "Every few minutes": "arrow.clockwise", "Hourly": "clock",
         "Daily": "sunrise", "Weekly": "calendar", "Monthly": "calendar.badge.plus", "Once": "bell",
         "At login": "power", "Session duties": "repeat",
@@ -290,6 +361,8 @@ enum Icons {
         "Lights": "lightbulb.led",
         "Console": "server.rack",
         "Hosts": "laptopcomputer.and.iphone",
+        "Checks": "checkmark.shield", "Devices": "ipad.and.iphone", "This Mac": "macbook",
+        "Open to the internet": "globe",
         "Feed": "arrow.triangle.2.circlepath",
         "Pushes": "arrow.up.circle",
         "Policy asks": "questionmark.bubble",
@@ -323,7 +396,7 @@ enum Visibility {
                                   "ledger", "queue",
                                   "notes", "saved", "timers",
                                   "system", "runtime", "schedules", "controls",
-                                  "home", "remote",
+                                  "home", "remote", "tailscale",
                                   "settings", "approvals"]
 
     /// The spaces along the top of the panel, each holding related tabs.
@@ -333,7 +406,7 @@ enum Visibility {
         ("records", "Records", ["ledger", "queue"]),
         ("desk", "Desk", ["notes", "saved", "timers"]),
         ("mac", "Mac", ["system", "runtime", "schedules", "controls"]),
-        ("around", "Around", ["home", "remote"]),
+        ("around", "Around", ["home", "remote", "tailscale"]),
     ].map { ($0.0, $0.1, Icons.space[$0.0] ?? "square", $0.2) }
     static func space(of tab: String) -> String? { spaces.first { $0.tabs.contains(tab) }?.id }
 
@@ -384,7 +457,7 @@ enum Visibility {
         "ledger": ["Mistakes", "Proposals", "Checkpoints"],
         "queue": ["Frontdesk", "Agent asks", "Deploy queue"],
         "library": ["Skills", "Parked skills", "Knowledge", "Personas", "Scripts"],
-        "runtime": ["Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"],
+        "runtime": ["Projects", "Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"],
         "schedules": ["Failing", "Every few minutes", "Hourly", "Daily", "Weekly", "Monthly", "Once", "At login", "Session duties"],
         "plugins": ["Plugins", "MCP servers", "Project plugins", "Project MCP servers"],
         "system": ["Session", "Drives", "Repos"],
@@ -397,7 +470,7 @@ enum Visibility {
     static let fixedGroupTab: [String: String] = [
         "Guards": "rules", "Context": "agents",
         "Pages": "runtime", "Background": "runtime", "Databases": "runtime", "Dev servers": "runtime",
-        "One-offs": "runtime", "Models": "runtime",
+        "One-offs": "runtime", "Models": "runtime", "Projects": "runtime",
         "Schedules": "schedules",
         "Session": "system", "Drives": "system", "Repos": "system",
     ]
@@ -554,6 +627,6 @@ enum HelperNames {
     ]
     /// The group for a helper, "Hosts" for the remote one, else the name as given.
     static func title(_ name: String) -> String {
-        name == "remote.py" ? "Hosts" : section[name] ?? name
+        name == "remote.py" ? "Hosts" : name == "access.py" ? "Tailscale" : section[name] ?? name
     }
 }

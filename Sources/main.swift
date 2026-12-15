@@ -21,7 +21,8 @@ import Foundation
 import SwiftUI
 
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)   // menu bar only, no Dock icon
+// menu bar only, no Dock icon; a test run can never be the app in front, which macOS otherwise allows at launch
+app.setActivationPolicy(Front.quiet ? .prohibited : .accessory)
 let delegate = SwitchboardApp()
 
 func argAfter(_ flag: String) -> String? {
@@ -356,11 +357,12 @@ if let out = argAfter("--snapshot") {
     if args.contains("--palette") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.open(.all) }
     if args.contains("--hints") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.hints = true }
     // Tabs that draw Machine groups, their own or ones moved to them, need the probe.
-    let usesSystem = tab == "system" || tab == "remote" || SystemTabView.groupHome.values.contains(tab)
+    let usesSystem = tab == "system" || tab == "remote" || tab == "tailscale" || SystemTabView.groupHome.values.contains(tab)
     let fresh = usesSystem ? delegate.panelSystemGroupsFresh() : []
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,
-                                 system: tab == "remote" ? [] : fresh,
-                                 remote: tab == "remote" ? delegate.panelRemoteGroups() : [])
+                                 system: tab == "remote" || tab == "tailscale" ? [] : fresh,
+                                 remote: tab == "remote" ? delegate.panelRemoteGroups() : [],
+                                 tailscale: tab == "tailscale" ? delegate.panelTailscaleGroups() : [])
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }
@@ -521,6 +523,14 @@ if let out = argAfter("--drive-notes") {
     NotesStore.remindersOff = true
     let drive = KeyDrive(out: out)
     DispatchQueue.main.async { drive.run() }
+    app.run()
+}
+
+if let out = argAfter("--drive-smooth") {
+    // How long the panel holds the main thread, driven off screen on the real rows; writes go to a scratch policy folder
+    let drive = SmoothDrive(out: out, run: Int(argAfter("--smooth-run") ?? "") ?? 1, label: argAfter("--smooth-label") ?? "run")
+    drive.prepare()
+    DispatchQueue.main.async { drive.begin() }
     app.run()
 }
 

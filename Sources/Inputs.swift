@@ -152,6 +152,7 @@ final class EditorTextView: NSTextView {
             case "i": return applyFormat(.italic)
             case "e": return applyFormat(.code)
             case "k": return applyFormat(.link)
+            case "y": if isEditable { undoManager?.redo(); return true }
             case "s": if let onSave { onSave(); return true }
             default: break
             }
@@ -172,6 +173,12 @@ final class EditorTextView: NSTextView {
     }
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
         editKey(e) || super.performKeyEquivalent(with: e)
+    }
+    /// Whether Tab here means indent: the cursor is in a list item, or the selection covers more than one line.
+    var tabIndents: Bool {
+        guard isEditable, !isFieldEditor, !hasMarkedText() else { return false }
+        let ns = string as NSString, sel = selectedRange()
+        return ns.substring(with: sel).contains("\n") || ListEdit.isItem(ns.substring(with: ns.lineRange(for: NSRange(location: sel.location, length: 0))))
     }
     /// Tab indents the lines the selection touches (Shift-Tab takes it back); Return carries a list on.
     private func typingKey(_ e: NSEvent) -> Bool {
@@ -294,6 +301,7 @@ struct EditorText: NSViewRepresentable {
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isFieldEditor = singleLine   // Tab moves on, as in any form
+        tv.isContinuousSpellCheckingEnabled = !singleLine
         tv.string = text
         tv.isEditable = editable
         tv.delegate = context.coordinator
@@ -313,7 +321,11 @@ struct EditorText: NSViewRepresentable {
     func updateNSView(_ sv: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = context.coordinator.textView else { return }
-        if tv.string != text { tv.string = text }
+        if tv.string != text {
+            let at = CaretFollow.move(tv.selectedRange(), from: tv.string, to: text)
+            tv.string = text
+            tv.setSelectedRange(at)
+        }
         if tv.font != font { tv.font = font }
         if tv.isEditable != editable {
             tv.isEditable = editable
@@ -582,5 +594,24 @@ struct DevicePicker: View {
             Text("Phone").tag(true)
         }
         .pickerStyle(.segmented).labelsHidden().sbControlSize(.small).fixedSize()
+    }
+}
+
+/// Where the cursor belongs when a field's text is replaced from outside: on the same words, wherever they moved to.
+enum CaretFollow {
+    static func move(_ r: NSRange, from old: String, to new: String) -> NSRange {
+        let a = old as NSString, b = new as NSString
+        // a cursor at the end stays at the end, so typing goes on after what was added
+        if r.location >= a.length { return NSRange(location: b.length, length: 0) }
+        let most = min(a.length, b.length)
+        var head = 0
+        while head < most, a.character(at: head) == b.character(at: head) { head += 1 }
+        var tail = 0
+        while tail < most - head, a.character(at: a.length - 1 - tail) == b.character(at: b.length - 1 - tail) { tail += 1 }
+        func place(_ x: Int) -> Int {
+            x <= head ? x : x >= a.length - tail ? x + b.length - a.length : min(x, b.length - tail)
+        }
+        let start = place(min(r.location, a.length)), end = place(min(r.location + r.length, a.length))
+        return NSRange(location: start, length: max(end - start, 0))
     }
 }

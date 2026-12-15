@@ -88,7 +88,7 @@ struct HistoryPanel: View {
         .onKeyPress(.upArrow) { picked = max(0, picked - 1); return .handled }
         .onKeyPress(.downArrow) { picked = min(min(versions.count, 8) - 1, picked + 1); return .handled }
         .onAppear {
-            NSApp.activate(ignoringOtherApps: true)
+            Front.activate()
             focused = true
         }
     }

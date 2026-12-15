@@ -245,7 +245,7 @@ struct WhenPanel: View {
         .frame(width: sw(300))
         .onAppear {
             if let i = initial { custom = i }
-            NSApp.activate(ignoringOtherApps: true)
+            Front.activate()
             fieldFocused = true
         }
     }
@@ -292,7 +292,8 @@ struct WhenButton<Label: View>: View {
         let shown = isOpen ?? $open
         Button { shown.wrappedValue.toggle() } label: { label() }
             .buttonStyle(.plain)
-            .popover(isPresented: shown, arrowEdge: .bottom) {
+            // a popover is a window of its own, which macOS pulls onto a screen; a quiet run leaves it shut
+            .popover(isPresented: Front.quiet ? .constant(false) : shown, arrowEdge: .bottom) {
                 WhenPanel(title: title, presets: presets, choices: choices, extra: extra, templates: templates, initial: initial,
                           initialChoice: initialChoice, onPick: onPick, dismiss: { shown.wrappedValue = false })
             }

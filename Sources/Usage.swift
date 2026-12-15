@@ -132,8 +132,10 @@ final class UsageStore: ObservableObject {
                 windows.append(UsageWindow(id: "seven_day", label: "Week", pct: p.intValue, resetsAt: Self.epoch(o["resets_at_weekly"])))
             }
         }
-        claude = windows.sorted { Self.order($0.id) < Self.order($1.id) }
-        claudeAsOf = asOf
+        // set only when different: a published value set to what it already holds redraws the tab anyway
+        let sorted = windows.sorted { Self.order($0.id) < Self.order($1.id) }
+        if claude != sorted { claude = sorted }
+        if claudeAsOf != asOf { claudeAsOf = asOf }
         let fm = FileManager.default
         claudeUnreadable = windows.isEmpty && (fm.fileExists(atPath: raw) || fm.fileExists(atPath: legacy))
             && [raw, legacy].allSatisfy { p in
@@ -209,7 +211,7 @@ final class UsageStore: ObservableObject {
     }
 
     func applyCodex(_ o: [String: Any], asOf: Date = Date()) {
-        codexAsOf = asOf
+        if codexAsOf != asOf { codexAsOf = asOf }
         var windows: [UsageWindow] = []
         let byId = o["rateLimitsByLimitId"] as? [String: [String: Any]]
             ?? ["codex": (o["rateLimits"] as? [String: Any]) ?? [:]]
@@ -224,12 +226,15 @@ final class UsageStore: ObservableObject {
                                            pct: pct, resetsAt: Self.epoch(w["resetsAt"])))
             }
         }
-        codex = windows.sorted { ($0.id.hasPrefix("codex") ? "0" : "1") + $0.id < ($1.id.hasPrefix("codex") ? "0" : "1") + $1.id }
-        codexPlan = (o["rateLimits"] as? [String: Any])?["planType"] as? String
+        let sorted = windows.sorted { ($0.id.hasPrefix("codex") ? "0" : "1") + $0.id < ($1.id.hasPrefix("codex") ? "0" : "1") + $1.id }
+        if codex != sorted { codex = sorted }
+        let plan = (o["rateLimits"] as? [String: Any])?["planType"] as? String
+        if codexPlan != plan { codexPlan = plan }
         let credits = ((o["rateLimitResetCredits"] as? [String: Any])?["credits"] as? [[String: Any]]) ?? []
-        codexResets = credits.filter { ($0["status"] as? String) == "available" }.map {
+        let resets = credits.filter { ($0["status"] as? String) == "available" }.map {
             CodexResetCredit(title: ($0["title"] as? String) ?? "Reset", expiresAt: Self.epoch($0["expiresAt"]))
         }
+        if codexResets != resets { codexResets = resets }
     }
 
     // ── Helpers ──
@@ -260,6 +265,12 @@ extension Names {
         "review.quick_model": "Quick review", "review.quick_effort": "Astra effort",
         "review.premium_model": "Premium review", "review.premium_effort": "Effort",
         "ops.astra_warn_pct": "Astra warn at", "ops.astra_strong_pct": "Astra strong warn at",
+        "ops.weekpace": "Weekly pace", "ops.weekpace_aim_pct": "Done by", "ops.weekpace_ramp_pct": "Slow down over",
+        "ops.weekpace_daily_pct": "Rise per day", "ops.weekpace_from_hour": "Overnight from", "ops.weekpace_to_hour": "Overnight to",
+        "ops.weekpace_day_aim_pct": "Done by, daytime",
+        "keepwarm.friction_m": "Cold start costs", "keepwarm.due_min": "Ping every", "keepwarm.max_pings": "Most pings",
+        "keepwarm.compact_margin_pct": "Checkpoint when within", "keepwarm.band_from_hour": "Hours from",
+        "keepwarm.band_to_hour": "Hours to", "keepwarm.band_weight_pct": "Chance in those hours",
     ]
 }
 
@@ -280,6 +291,24 @@ struct UsageTabView: View {
                         asOf: usage.claudeAsOf, refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again",
                         lamp: lamp(usage.claude)) {
                     claudeCard
+                }
+            }
+            if pol("keepwarm.friction_m") != nil {
+                // How idle sessions are held: the day's picture, then the numbers behind it.
+                KitFoldSection(title: "Keep-warm", icon: "flame") {
+                    KitCard {
+                        VStack(spacing: 0) {
+                            KeepwarmBlock(knobs: keepwarmKnobs, now: now)
+                            policyRow("keepwarm.friction_m", indent: true)
+                            policyRow("keepwarm.due_min", indent: true)
+                            policyRow("keepwarm.max_pings", indent: true)
+                            policyRow("keepwarm.compact_margin_pct", indent: true)
+                            // a stretch of the day treated differently: its hours, then how
+                            policyRow("keepwarm.band_from_hour", indent: true)
+                            policyRow("keepwarm.band_to_hour", indent: true)
+                            policyRow("keepwarm.band_weight_pct", mark: .lamp(.caution), indent: true)
+                        }
+                    }
                 }
             }
             if pol("model.fable") != nil {
@@ -340,6 +369,22 @@ struct UsageTabView: View {
                 ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
                 policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
             }
+            // The pace band: pressure on the weekly meter, drawn over a day so a value can be judged first.
+            policyRow("ops.weekpace")
+            KitFold(isOn("ops.weekpace")) {
+                // only built while on: a folded block must not fetch a picture nobody sees
+                if isOn("ops.weekpace") { PaceBlock(live: paceSettings, policy: policy, now: now) }
+                // the usual values: the number, how early slowing starts, how it grows through the week
+                policyRow("ops.weekpace_aim_pct", mark: .lamp(.caution), indent: true)
+                policyRow("ops.weekpace_ramp_pct", mark: .lamp(.caution, hold: true), indent: true)
+                policyRow("ops.weekpace_daily_pct", indent: true)
+                // when it applies
+                KitFold(pol("ops.weekpace")?.value == .text("overnight")) {
+                    policyRow("ops.weekpace_from_hour", indent: true)
+                    policyRow("ops.weekpace_to_hour", indent: true)
+                    policyRow("ops.weekpace_day_aim_pct", mark: .lamp(.caution), indent: true)
+                }
+            }
             ForEach(fiveHour) { w in
                 KitRule()
                 windowBlock(w, size: .small)
@@ -351,7 +396,29 @@ struct UsageTabView: View {
                 policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
             }
         }
-        .foldMotion([isOn("ops.usage_watch_7d"), isOn("ops.usage_watch_5h")])
+        .foldMotion([isOn("ops.usage_watch_7d"), isOn("ops.usage_watch_5h"), isOn("ops.weekpace"),
+                     pol("ops.weekpace")?.value == .text("overnight")])
+    }
+
+    /// Keep-warm's settings as they stand, for its preview to draw.
+    private var keepwarmKnobs: [String: Double] {
+        var out: [String: Double] = [:]
+        for item in policy.items where item.key.hasPrefix("keepwarm.") {
+            if case .number(let d) = item.value { out[item.key] = d }
+        }
+        return out
+    }
+
+    /// The pace settings as they stand, for the preview to draw.
+    private var paceSettings: PaceSettings {
+        var mode = "off"
+        if case .text(let m)? = pol("ops.weekpace")?.value { mode = m }
+        return PaceSettings(mode: mode, aim: Double(policyNumber("ops.weekpace_aim_pct") ?? 70),
+                            ramp: Double(policyNumber("ops.weekpace_ramp_pct") ?? 5),
+                            daily: Double(policyNumber("ops.weekpace_daily_pct") ?? 0),
+                            from: policyNumber("ops.weekpace_from_hour") ?? 22,
+                            to: policyNumber("ops.weekpace_to_hour") ?? 8,
+                            dayAim: Double(policyNumber("ops.weekpace_day_aim_pct") ?? 0))
     }
 
     // ── Codex ──
@@ -440,7 +507,11 @@ struct UsageTabView: View {
         "ops.usage_gate_pct", "ops.usage_watch_7d", "ops.usage_watch_5h", "ops.usage5h_amber_pct",
         "ops.usage5h_red_pct", "ops.usage5h_brake_pct", "model.fable", "ops.fable_warn_pct",
         "ops.fable_strong_pct", "model.codex", "ops.codex_gate_pct", "review.quick_model", "review.quick_effort",
-        "review.premium_model", "review.premium_effort", "ops.astra_warn_pct", "ops.astra_strong_pct"]
+        "review.premium_model", "review.premium_effort", "ops.astra_warn_pct", "ops.astra_strong_pct",
+        "ops.weekpace", "ops.weekpace_aim_pct", "ops.weekpace_ramp_pct", "ops.weekpace_daily_pct",
+        "ops.weekpace_from_hour", "ops.weekpace_to_hour", "ops.weekpace_day_aim_pct",
+        "keepwarm.friction_m", "keepwarm.due_min", "keepwarm.max_pings", "keepwarm.compact_margin_pct",
+        "keepwarm.band_from_hour", "keepwarm.band_to_hour", "keepwarm.band_weight_pct"]
 
     /// One policy row as the Agents tab draws it, under a rule, wearing this tab's name for it and
     /// the lamp and indent of the group it hangs from.

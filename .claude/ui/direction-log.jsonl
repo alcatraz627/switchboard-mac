@@ -1,0 +1,8 @@
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "hub page transitions crude", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "smooth scrolling everywhere", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "mac shared motion + reduce motion", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "mac working aliveness", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "one flash shape", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "hover card page turns", "outcome": "direction", "closed_by": ""}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "loading animation", "outcome": "no-direction", "closed_by": "R10 skeleton law + R4 owner keeps visible loading"}
+{"ts": "2026-10-02T21:58:33Z", "surface": "hub + switchboard", "problem": "retune hub motion tokens", "outcome": "no-direction", "closed_by": "R9 handoff-r2 motion final, no retuning"}

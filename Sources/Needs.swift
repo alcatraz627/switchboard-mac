@@ -315,8 +315,11 @@ extension PolicyStore {
     /// Publish what waits to the Approvals tab. The badge counts only what a
     /// live session is still waiting on you for; an approved item is not.
     func setNeeds(_ items: [NeedItem], refresh: @escaping () -> Void) {
-        needGroups = NeedsYou.groups(items, refresh: refresh)
-        needsWaiting = items.filter { $0.sessionDir != nil && !$0.approved }.count
+        let groups = NeedsYou.groups(items, refresh: refresh)
+        // the same rows read again are not a change, so the Approvals tab is not redrawn for them
+        if SystemGroup.signatureOfAll(groups) != SystemGroup.signatureOfAll(needGroups) { needGroups = groups }
+        let waiting = items.filter { $0.sessionDir != nil && !$0.approved }.count
+        if needsWaiting != waiting { needsWaiting = waiting }
     }
 }
 

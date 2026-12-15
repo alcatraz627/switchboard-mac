@@ -204,7 +204,7 @@ struct SettingsTabView: View {
         ("Notes", [("→  → ", "Open, then edit"), ("Tab", "The note's parts"), ("/", "Search"), ("⌘↩", "Save"),
                    ("P  C", "Pin, copy"), ("1 – 8", "Colour")]),
         ("Writing", [("⌘B  ⌘I  ⌘E", "Bold, italic, code"), ("⌘⇧X  ⌘⇧H", "Strikethrough, heading level"),
-                     ("⌘K  ⌘⇧.", "Link, quote"), ("⌘⇧7", "Numbered list"), ("⇥  ⇧⇥", "Indent, outdent the lines"),
+                     ("⌘K  ⌘⇧.", "Link, quote"), ("⌘⇧7", "Numbered list"), ("⇥  ⇧⇥", "Indent, outdent in a list"), ("F2", "Rename the note"), ("⌘Z  ⌘Y", "Undo, redo"),
                      ("⌥↑  ⌥↓", "Move lines; with ⇧ copy them"), ("↩", "Carry a list on; on an empty item, end it"),
                      ("⌘S", "Save"), ("⌘⌥↑  ⌘⌥↓", "Previous, next note"), ("⌘⇧⌫", "Delete the note")]),
     ] }
@@ -554,7 +554,7 @@ struct SettingsTabView: View {
                 let p = NSOpenPanel()
                 p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
                 p.prompt = "Use this folder"
-                NSApp.activate(ignoringOtherApps: true)
+                Front.activate()
                 if p.runModal() == .OK, let url = p.url {
                     AppDefaults.store.set(url.path, forKey: NotesStore.folderKey)
                     NotesStore.shared.load()

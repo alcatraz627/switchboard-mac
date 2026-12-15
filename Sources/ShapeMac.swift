@@ -44,7 +44,8 @@ enum ShapeMac {
             bits.append(KitSummaryBit("\(a.running) always on"))
             if !a.down.isEmpty { bits.append(KitSummaryBit("\(a.down.count) down", lamp: .stop)) }
         }
-        let dev = groups.first { $0.title == "Dev servers" }?.rows.filter { $0.phone["running"] as? Bool == true }.count ?? 0
+        let inProjects = groups.first { $0.title == "Projects" }?.rows.flatMap { $0.children }.filter(\.isOn).count ?? 0
+        let dev = inProjects + (groups.first { $0.title == "Dev servers" }?.rows.filter { $0.phone["running"] as? Bool == true }.count ?? 0)
         if dev > 0 { bits.append(KitSummaryBit("\(dev) dev server\(dev == 1 ? "" : "s") up")) }
         if let o = groups.first(where: { $0.title == "One-offs" })?.rows.first, case .count(let n, _) = o.state, n > 0 {
             bits.append(KitSummaryBit("\(n) one-off\(n == 1 ? "" : "s")"))
@@ -62,7 +63,7 @@ enum ShapeMac {
         let up = g.rows.filter { $0.phone["running"] as? Bool == true }.count
         switch g.title {
         case "Background": s.words = down > 0 ? "\(down) down" : "all up"
-        case "Databases", "Dev servers": s.words = "\(up) up"
+        case "Databases", "Dev servers", "Projects": s.words = "\(up) up"
         case "One-offs": s.words = g.rows.first?.note
         case "Models":
             s.words = g.rows.first.map { "Ollama " + $0.note }

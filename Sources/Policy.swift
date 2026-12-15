@@ -81,6 +81,15 @@ struct PolicyItem: Identifiable, Equatable {
     }
 
     /// The most named choices drawn side by side as a segmented picker anywhere in the app; more become a menu.
+    /// Numbers where zero means the setting is not in use, not a target of zero.
+    static let noneAtZero: Set<String> = ["ops.weekpace_daily_pct", "ops.weekpace_day_aim_pct"]
+
+    /// A slider's number as its row says it: "28%", "3.5M", or "None".
+    static func figure(_ n: Double, unit: String, key: String) -> String {
+        if n == 0, noneAtZero.contains(key) { return "None" }
+        return (n == n.rounded() ? String(Int(n)) : String(format: "%.1f", n)) + unit
+    }
+
     static let maxSegments = 3
 
     static func from(_ d: [String: Any], now: Date) -> PolicyItem? {
@@ -156,8 +165,16 @@ enum PolicyCLI {
     /// owner's surface, so its child process never carries them.
     static let agentMarkers = ["CLAUDECODE", "AI_AGENT", "CODEX_SANDBOX", "CODEX_THREAD_ID", "GCC_DISPATCH"]
 
+    /// A probe turns this on to read back every pol.sh call the panel made.
+    static var recording = false
+    private static let sentLock = NSLock()
+    private static var sentCalls: [[String]] = []
+    static var sent: [[String]] { sentLock.lock(); defer { sentLock.unlock() }; return sentCalls }
+    static func forgetSent() { sentLock.lock(); sentCalls = []; sentLock.unlock() }
+
     /// Runs pol.sh with a hard time cap. Returns stdout, stderr and the exit code.
     static func run(_ args: [String], timeout: TimeInterval = 5) -> (out: String, err: String, code: Int32) {
+        if recording { sentLock.lock(); sentCalls.append(args); sentLock.unlock() }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
         p.arguments = [script] + args
@@ -263,6 +280,10 @@ struct SystemRow: Identifiable {
     var startsOpen = false
     /// Extra fields only the phone's --json reads (a meter's percent, a bulb's brightness).
     var phone: [String: Any] = [:]
+    /// The state word in place of the badge's "On", "Off" or count ("Listed", "Any device"); the badge's colour stays.
+    var word: String? = nil
+    /// A failure line the row opens with, for a picture of one before anything has failed.
+    var failure: String? = nil
 
     var id: String { key ?? label }
     /// A plain on/off with a single action renders as a switch.
@@ -317,10 +338,64 @@ struct SystemGroup: Identifiable {
     var id: String { title }
 }
 
+extension SystemRow {
+    /// Everything a row shows, as one string: two rows with the same text look the same on screen,
+    /// so a re-read that produced the same text does not need the screen redrawn.
+    var signature: String {
+        var s = [label, note, tip, link ?? "", key ?? "", icon ?? "", word ?? "", failure ?? "", buttonLabel ?? "",
+                 enabled ? "e" : "", labelIsName ? "n" : "", broken ? "b" : "", struck ? "s" : "", startsOpen ? "o" : "",
+                 showsBadge ? "" : "nb", "\(noteLines)", timerKey ?? ""]
+        switch state {
+        case .on(let c): s.append("on\(c.hashValue)")
+        case .off: s.append("off")
+        case .count(let n, let c): s.append("n\(n).\(c.hashValue)")
+        case .ok: s.append("ok")
+        }
+        if let t = timer { s.append("t\(Int(t.until.timeIntervalSince1970))\(t.restoreOn)") }
+        if let c = choices { s.append(c.joined(separator: "\u{1}") + "@\(selected)") }
+        s.append(action == nil ? "" : "a")
+        s.append(menu == nil ? "" : "m")
+        s.append(buttons.map { b in
+            [b.label, b.help, b.icon ?? "", b.words ? "w" : "", b.doing ?? "", b.confirm ?? "", b.doneTip ?? "", b.kind.signature].joined(separator: "|")
+        }.joined(separator: "\u{2}"))
+        s.append(children.map(\.signature).joined(separator: "\u{3}"))
+        return s.joined(separator: "\u{0}")
+    }
+}
+
+extension RowButton.Kind {
+    /// What pressing the button would use, where that can be read: a row whose Copy now holds other text has changed.
+    var signature: String {
+        switch self {
+        case .copy(let text): return "c" + text
+        case .run: return "r"
+        case .ask(let placeholder, _): return "a" + placeholder
+        case .menu(let items): return "m" + items.map { $0.title + ($0.run == nil ? "-" : "") }.joined(separator: "\u{7}")
+        }
+    }
+}
+
+extension SystemGroup {
+    var signature: String {
+        title + "\u{4}" + String(describing: status) + "\u{4}" + rows.map(\.signature).joined(separator: "\u{5}")
+    }
+
+    static func signatureOfAll(_ groups: [SystemGroup]) -> String { groups.map(\.signature).joined(separator: "\u{6}") }
+}
+
 // ── The store the panel observes ────────────────────────────────────────────
 
+/// What one slider row shows while its change waits out the pause before it is written.
+/// Each row watches only its own, so a drag redraws that one row and nothing else.
+final class StagedValue: ObservableObject {
+    @Published fileprivate(set) var value: PolicyValue?
+}
+
 final class PolicyStore: ObservableObject {
-    @Published var scope: PolicyScope = .global
+    /// Changing the repository a row writes to first sends every change still waiting, to the repository it was made in.
+    @Published var scope: PolicyScope = .global {
+        willSet { if newValue != scope { flushHeld() } }
+    }
     @Published private(set) var items: [PolicyItem] = []
     @Published private(set) var projects: [String] = []
     @Published private(set) var error: String?
@@ -338,6 +413,8 @@ final class PolicyStore: ObservableObject {
     @Published var systemRefreshing = false
     /// The Remote tab's rows (csync hosts), built by the same snapshot.
     @Published var remoteGroups: [SystemGroup] = []
+    /// The Tailscale tab's rows (who can open what), built by the same snapshot.
+    @Published var tailscaleGroups: [SystemGroup] = []
     /// Each list tab's sections (Library, Hooks, Ledger…), by tab id.
     @Published var catalogs: [String: [SystemGroup]] = [:]
     /// What each list tab's search field holds, by tab id.
@@ -440,6 +517,14 @@ final class PolicyStore: ObservableObject {
     /// Runs its argument once a snapshot requested now has reached the rows.
     var afterFreshSnapshot: (@escaping () -> Void) -> Void = { $0() }
 
+    /// Hand over the rows a machine snapshot made. A list that reads the same as the one on screen is
+    /// left alone, so a refresh that found nothing new redraws nothing.
+    func setMachineRows(system: [SystemGroup], remote: [SystemGroup], tailscale: [SystemGroup]) {
+        if SystemGroup.signatureOfAll(system) != SystemGroup.signatureOfAll(systemGroups) { systemGroups = system }
+        if SystemGroup.signatureOfAll(remote) != SystemGroup.signatureOfAll(remoteGroups) { remoteGroups = remote }
+        if SystemGroup.signatureOfAll(tailscale) != SystemGroup.signatureOfAll(tailscaleGroups) { tailscaleGroups = tailscale }
+    }
+
     /// Whether the switch with this id is on in the rows the panel shows now.
     func systemRowIsOn(_ id: String) -> Bool? {
         func find(_ rows: [SystemRow]) -> SystemRow? {
@@ -462,7 +547,9 @@ final class PolicyStore: ObservableObject {
             let groups = read()
             dlog("catalog \(tab) read in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             DispatchQueue.main.async {
-                self.catalogs[tab] = groups
+                MainWatch.mark("list landed: \(tab)")
+                // a re-read that found the same list leaves the screen alone
+                if self.catalogs[tab].map(SystemGroup.signatureOfAll) != SystemGroup.signatureOfAll(groups) { self.catalogs[tab] = groups }
                 self.catalogReadAt[tab] = Date()
                 self.catalogReading.remove(tab)
             }
@@ -513,16 +600,41 @@ final class PolicyStore: ObservableObject {
     /// keepError holds on to a write's refusal message through the reload
     /// that follows it, so the owner sees why a change did not stick.
     func reload(keepError: Bool = false, completion: (() -> Void)? = nil) {
+        // One read runs at a time. A request made while it runs waits for a second read that starts after the
+        // request, so its completion still sees values newer than the call, and a burst of writes costs two reads.
+        if reloadRunning {
+            var next = reloadAgain ?? (keepError: false, waiters: [])
+            next.keepError = next.keepError || keepError
+            if let c = completion { next.waiters.append(c) }
+            reloadAgain = next
+            return
+        }
+        startReload(keepError: keepError, waiters: completion.map { [$0] } ?? [])
+    }
+
+    /// A read of the store is on its way; the drive and the tests wait on this, not on `loading`.
+    var reloading: Bool { reloadRunning }
+    private var reloadRunning = false
+    private var reloadAgain: (keepError: Bool, waiters: [() -> Void])?
+
+    private func startReload(keepError: Bool, waiters: [() -> Void]) {
         let scope = self.scope
-        loading = true
+        reloadRunning = true
+        // "Reading" is drawn only where there is nothing else to show, so a re-read of rows already on screen is not a change
+        if items.isEmpty || loadedScope != scope, !loading { loading = true }
         let unresolved = Set(liveDirs()).subtracting(rootCache.keys).subtracting(rootMisses)
         queue.async { [weak self] in
             // Values first, so the rows are current before the scope list is.
             let r = PolicyCLI.load(scope)
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                self.reloadRunning = false
                 self.applyLoaded(r, for: scope, keepError: keepError)
-                completion?()
+                waiters.forEach { $0() }
+                if let n = self.reloadAgain {
+                    self.reloadAgain = nil
+                    self.startReload(keepError: n.keepError, waiters: n.waiters)
+                }
             }
             guard !unresolved.isEmpty else { return }
             var found: [String: String] = [:], missed: [String] = []
@@ -543,18 +655,29 @@ final class PolicyStore: ObservableObject {
     /// shown (they are only stale), unless they were read for another scope, which
     /// would show one repository's values under another's name.
     func applyLoaded(_ r: (items: [PolicyItem], projects: [String], error: String?), for scope: PolicyScope, keepError: Bool = false) {
-        loading = false
+        // Every assignment below is made only when it changes something: a published property that is set
+        // to the value it already holds still redraws everything watching the store. What did change is
+        // named for the stall log.
+        var changed: [String] = []
+        if loading { loading = false; changed.append("loading") }
         if r.error == nil {
-            items = r.items
-            projects = r.projects
-            loadedScope = scope
+            if items != r.items { items = r.items; changed.append("items") }
+            if projects != r.projects { projects = r.projects; changed.append("projects") }
+            if loadedScope != scope { loadedScope = scope; changed.append("scope") }
             loadedAt = Date()
-        } else if loadedScope != scope {
-            items = []
+        } else if loadedScope != scope, !items.isEmpty {
+            items = []; changed.append("items cleared")
         }
-        if !keepError || r.error != nil { error = r.error }
-        now = Date()
+        if !keepError || r.error != nil, error != r.error { error = r.error; changed.append("error") }
+        // Countdowns read in whole minutes, so the clock moves the screen once a minute at most.
+        let t = Date()
+        if Int(t.timeIntervalSince1970 / 60) != Int(now.timeIntervalSince1970 / 60) { now = t; changed.append("clock") }
+        readCount += 1
+        MainWatch.mark(changed.isEmpty ? "policy rows landed, none changed" : "policy rows landed, changed: " + changed.joined(separator: " "))
     }
+
+    /// How many reads have landed; a test waits for it to grow instead of for a clock that no longer moves each read.
+    private(set) var readCount = 0
 
     /// Changes sent to pol.sh and not yet confirmed, by policy key. A value
     /// here is what the row shows until the store confirms or refuses it.
@@ -565,25 +688,57 @@ final class PolicyStore: ObservableObject {
     /// The last args per key, so Retry can resend exactly what failed.
     private var lastArgs: [String: [String]] = [:]
 
+    /// A change made now, on this row, is the latest word on it: whatever was waiting out its pause is dropped.
     private func write(_ key: String, _ args: [String], showing value: PolicyValue? = nil) {
+        dropHeld(key)
+        send(key, args, showing: value)
+    }
+
+    /// Writes made on a key, counting from one: the queue skips a write a newer one has already replaced,
+    /// so a change made while an earlier one is still running is the one that ends up stored.
+    private var generation: [String: Int] = [:]
+    private let generationLock = NSLock()
+    /// Writes on a key that have been asked for and have not finished (a skipped one counts until it is passed).
+    private var outstanding: [String: Int] = [:]
+
+    private func send(_ key: String, _ args: [String], showing value: PolicyValue?) {
         busyKey = key
-        pending[key] = PendingChange(target: value, since: Date())
+        pending[key] = PendingChange(target: value, since: pending[key]?.since ?? Date())
         lastArgs[key] = args
+        outstanding[key, default: 0] += 1
+        generationLock.lock()
+        let mine = (generation[key] ?? 0) + 1
+        generation[key] = mine
+        generationLock.unlock()
         queue.async { [weak self] in
-            let r = PolicyCLI.run(args)
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.busyKey = nil
-                if r.code != 0 {
-                    self.failures[key] = plainErrorText(r.err, fallback: "Could not save this change.")
-                    dwarn("policy write failed: \(key): \(self.failures[key]!)")
-                } else {
-                    self.failures[key] = nil
-                }
-                // The row keeps showing the asked value until the reload lands,
-                // so a successful change never flicks back for a frame.
-                self.reload { self.pending[key] = nil }
-            }
+            guard let self = self else { return }
+            self.generationLock.lock()
+            let stillLatest = self.generation[key] == mine
+            self.generationLock.unlock()
+            // A write a newer one has replaced is not sent; the newer one is behind it in this queue.
+            let r = stillLatest ? PolicyCLI.run(args) : nil
+            DispatchQueue.main.async { self.finished(key, r) }
+        }
+    }
+
+    private func finished(_ key: String, _ r: (out: String, err: String, code: Int32)?) {
+        outstanding[key, default: 1] -= 1
+        // Only the last write on a key speaks for it; an earlier one it replaced has nothing left to say.
+        guard outstanding[key] == 0 else { return }
+        outstanding[key] = nil
+        if outstanding.isEmpty { busyKey = nil }
+        guard let r = r else { return }
+        if r.code != 0 {
+            failures[key] = plainErrorText(r.err, fallback: "Could not save this change.")
+            dwarn("policy write failed: \(key): \(failures[key]!)")
+        } else if failures[key] != nil {
+            failures[key] = nil
+        }
+        // The row keeps showing the asked value until the reload lands, so a successful change never
+        // flicks back for a frame; a failed one drops back to the stored value the same way.
+        reload { [weak self] in
+            guard let self = self, self.outstanding[key] == nil, self.held[key] == nil else { return }
+            self.pending[key] = nil
         }
     }
 
@@ -594,9 +749,86 @@ final class PolicyStore: ObservableObject {
         write(key, args, showing: pending[key]?.target ?? nil)
     }
 
+    // ── Changes that wait out a pause ────────────────────────────────────────
+    // A slider moves through many values on its way to the one the owner means, and writing each would
+    // run pol.sh for every step and redraw the panel after each. A number is therefore shown at once and
+    // written once, a moment after the last step. A permission (a switch, a choice) is never held:
+    // it is written the moment it is chosen.
+
+    /// How long a number waits after its last change before it is written.
+    static var pause: TimeInterval = 0.35
+
+    private struct Held {
+        let args: [String]
+        let value: PolicyValue
+        let work: DispatchWorkItem
+    }
+    private var held: [String: Held] = [:]
+    private var stages: [String: StagedValue] = [:]
+
+    /// What a row watches to show its number while that number waits to be written.
+    func stage(_ key: String) -> StagedValue {
+        if let s = stages[key] { return s }
+        let s = StagedValue()
+        stages[key] = s
+        return s
+    }
+
+    /// The number a row shows: the one waiting out its pause, else the one being written, else the stored one.
+    func shown(_ item: PolicyItem) -> PolicyValue {
+        stages[item.key]?.value ?? (pending[item.key]?.target ?? nil) ?? item.value
+    }
+
+    /// Whether this key has a number waiting out its pause.
+    func isHeld(_ key: String) -> Bool { held[key] != nil }
+
+    private func dropHeld(_ key: String) {
+        held.removeValue(forKey: key)?.work.cancel()
+        if stages[key]?.value != nil { stages[key]?.value = nil }
+    }
+
+    /// Writes this number now and stops waiting on it.
+    private func release(_ key: String) {
+        guard let h = held.removeValue(forKey: key) else { return }
+        h.work.cancel()
+        send(key, h.args, showing: h.value)
+        stages[key]?.value = nil
+    }
+
+    /// Writes everything still waiting out its pause, now. The panel closing, a new scope and a timed override all call it.
+    func flushHeld() {
+        for key in Array(held.keys) { release(key) }
+    }
+
+    /// The same, for quitting: waits for the writes to finish, because nothing runs after the app has gone.
+    func flushHeldForQuit() {
+        let jobs = held.values.map(\.args)
+        held.values.forEach { $0.work.cancel() }
+        held = [:]
+        stages.values.forEach { $0.value = nil }
+        // behind every write already queued, so the order the owner made them in is kept
+        queue.sync { for args in jobs { _ = PolicyCLI.run(args) } }
+    }
+
     func set(_ item: PolicyItem, _ value: PolicyValue) {
-        guard value != item.value || (scopeIsProject && item.source != "project") else { return }
-        write(item.key, ["set", item.key, value.cli] + scope.cliArgs, showing: value)
+        let key = item.key
+        let busy = held[key] != nil || pending[key] != nil
+        guard busy || value != item.value || (scopeIsProject && item.source != "project") else { return }
+        let args = ["set", key, value.cli] + scope.cliArgs
+        guard case .slider = item.kind else {
+            write(key, args, showing: value)
+            return
+        }
+        // back at the stored value with nothing in flight: there is nothing to write
+        if value == item.value, pending[key] == nil, !(scopeIsProject && item.source != "project") {
+            dropHeld(key)
+            return
+        }
+        held[key]?.work.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.release(key) }
+        held[key] = Held(args: args, value: value, work: work)
+        stage(key).value = value
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pause, execute: work)
     }
 
     func snooze(_ item: PolicyItem, seconds: Int, then: PolicyValue) {
@@ -613,6 +845,53 @@ final class PolicyStore: ObservableObject {
     func cancelSnooze(_ item: PolicyItem) {
         let args = item.snooze?.scope == "global" ? PolicyScope.global.cliArgs : scope.cliArgs
         write(item.key, ["unsnooze", item.key] + args)
+    }
+
+    /// Uses other values everywhere until a set time, after which each goes back to its usual one.
+    /// A value whose return could not be timed is put back at once, so nothing temporary is left for good.
+    func startTimed(_ changes: [(key: String, new: PolicyValue, usual: PolicyValue)], until: Date, failure row: String) {
+        let end = String(Int(until.timeIntervalSince1970))
+        // a number still waiting out its pause is written first, so it cannot land after the override and undo it
+        flushHeld()
+        writeAll(row) {
+            for c in changes {
+                var r = PolicyCLI.run(["set", c.key, c.new.cli, "--global"])
+                guard r.code == 0 else { return r.err }
+                r = PolicyCLI.run(["snooze", c.key, "--until", end, "--then", c.usual.cli, "--global"])
+                guard r.code == 0 else {
+                    _ = PolicyCLI.run(["set", c.key, c.usual.cli, "--global"])
+                    return r.err
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Ends timed values early: each goes to what it was going to return to. Setting a value also drops its timer.
+    func endTimed(_ items: [PolicyItem], failure row: String) {
+        let back = items.compactMap { i in i.snooze.map { (i.key, $0.then.cli) } }
+        flushHeld()
+        writeAll(row) {
+            for (key, value) in back {
+                let r = PolicyCLI.run(["set", key, value, "--global"])
+                guard r.code == 0 else { return r.err }
+            }
+            return nil
+        }
+    }
+
+    /// Several writes behind one button: the first complaint shows under `row`, and the rows reload after.
+    private func writeAll(_ row: String, _ work: @escaping () -> String?) {
+        busyKey = row
+        queue.async { [weak self] in
+            let complaint = work()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.busyKey = nil
+                self.failures[row] = complaint.map { plainErrorText($0, fallback: "Could not save this change.") }
+                self.reload()
+            }
+        }
     }
 
     /// Remove this scope's own value, so the policy falls back to the next level.

@@ -27,6 +27,26 @@ struct DeskItem: Codable, Equatable {
     var isCollapsed: Bool { collapsed ?? false }
 }
 
+/// The saved list of panels, read one by one. A panel this build does not know, saved by a newer one,
+/// is carried through untouched: read as a whole, one such entry emptied the list and the next save
+/// wrote that over every panel the owner had.
+enum DeskSave {
+    static func read(_ data: Data) -> (items: [DeskItem], unknown: [Any]) {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return ([], []) }
+        var items: [DeskItem] = [], unknown: [Any] = []
+        for row in rows {
+            if let d = try? JSONSerialization.data(withJSONObject: row, options: .fragmentsAllowed),
+               let item = try? JSONDecoder().decode(DeskItem.self, from: d) { items.append(item) } else { unknown.append(row) }
+        }
+        return (items, unknown)
+    }
+    static func write(_ items: [DeskItem], unknown: [Any]) -> Data? {
+        guard let d = try? JSONEncoder().encode(items),
+              let rows = (try? JSONSerialization.jsonObject(with: d)) as? [Any] else { return nil }
+        return try? JSONSerialization.data(withJSONObject: rows + unknown)
+    }
+}
+
 final class DeskPanels: NSObject, NSWindowDelegate {
     static let shared = DeskPanels()
     /// Probes point this at a list of their own so real panels are never touched.
@@ -35,14 +55,16 @@ final class DeskPanels: NSObject, NSWindowDelegate {
     var content: (DeskItem) -> AnyView? = { _ in nil }
     /// The name an item is shown under.
     var title: (DeskItem) -> String = { $0.id }
-    private(set) var items: [DeskItem] = DeskPanels.load()
+    private(set) var items: [DeskItem] = []
+    /// Saved panels from a newer build, kept for it and never shown.
+    private var unknown: [Any] = []
     private var windows: [String: NSPanel] = [:]
     /// Each card's own view, by the card's key, so events in a stack find the card under them.
     private var cardHosts: [String: NSView] = [:]
     private var watches: [Any] = []
     /// A panel list of a probe's own, not the app's.
-    init(probe: Bool) { super.init(); items = Self.load() }
-    override init() { super.init() }
+    init(probe: Bool) { super.init(); load() }
+    override init() { super.init(); load() }
     var openKeys: [String] { Array(windows.keys) }
     func foldCard(_ card: String, in window: String) { toggleFold(card, in: window) }
     func takeCardOut(_ card: String, from stack: String) { takeOut(card, from: stack) }
@@ -51,12 +73,12 @@ final class DeskPanels: NSObject, NSWindowDelegate {
     /// The height of a folded card: its title row.
     static var foldedHeight: CGFloat { sc(30) }
 
-    static func load() -> [DeskItem] {
-        guard let d = AppDefaults.store.data(forKey: saveKey) else { return [] }
-        return (try? JSONDecoder().decode([DeskItem].self, from: d)) ?? []
+    private func load() {
+        guard let d = AppDefaults.store.data(forKey: Self.saveKey) else { return }
+        (items, unknown) = DeskSave.read(d)
     }
     private func save() {
-        if let d = try? JSONEncoder().encode(items) { AppDefaults.store.set(d, forKey: Self.saveKey) }
+        if let d = DeskSave.write(items, unknown: unknown) { AppDefaults.store.set(d, forKey: Self.saveKey) }
     }
 
     /// Whether a page or tab is pinned, on its own or inside a stack.
@@ -68,7 +90,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
     func pin(_ kind: DeskItem.Kind, _ id: String) {
         let key = kind.rawValue + "-" + id
         if let w = windows[key] ?? windows.first(where: { k, _ in items.first { $0.key == k }?.children?.contains { $0.key == key } ?? false })?.value {
-            w.orderFrontRegardless(); return
+            Front.show(w); return
         }
         let item = DeskItem(kind: kind, id: id)
         items.append(item)
@@ -178,7 +200,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
         }
         let p = makeWindow(item, contentView: view, size: size)
         windows[item.key] = p
-        p.orderFrontRegardless()
+        Front.show(p)
     }
 
     /// Closes a window and draws it again from its item, after the item changed shape.
@@ -282,7 +304,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
         items[i].onTop.toggle()
         save()
         Self.applyLevel(p, onTop: items[i].onTop)
-        p.orderFrontRegardless()
+        Front.show(p)
     }
 
     // keep each window's place when it is moved or resized; a folded window keeps its open height
@@ -458,6 +480,12 @@ func probeDesk() -> [String] {
     check("a panel saved before folding existed still loads, open", back2.count == 1 && !back2[0].isCollapsed)
 
     // folding, combining and taking out, on a list of the probe's own
+    let newer = #"[{"kind":"page","id":"limits","onTop":false},{"kind":"widget","id":"w1","size":{"w":3}},{"kind":"tab","id":"notes","onTop":true}]"#
+    let read = DeskSave.read(Data(newer.utf8))
+    let again = DeskSave.write(read.items + [a], unknown: read.unknown).map(DeskSave.read)
+    check("a panel kind from a newer build loses none of the others", read.items.map(\.id) == ["limits", "notes"])
+    check("and is still there after this build saves", again?.items.count == 3
+          && ((again?.unknown.first as? [String: Any])?["size"] as? [String: Int]) == ["w": 3])
     let real = DeskPanels.saveKey
     DeskPanels.saveKey = "switchboard.deskPanels.probe"
     AppDefaults.store.removeObject(forKey: DeskPanels.saveKey)
@@ -467,6 +495,7 @@ func probeDesk() -> [String] {
     d.title = { $0.id }
     d.pin(.tab, "notes"); d.pin(.page, "limits")
     check("two pins make two windows", d.items.count == 2 && d.openKeys.count == 2)
+    check("a test run puts no window where a person can see it", Front.quiet && Front.seen.isEmpty)
     d.combine("page-limits", into: "tab-notes")
     let st = d.items.first
     check("combining makes one window holding both, in order",

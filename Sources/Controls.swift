@@ -235,7 +235,7 @@ final class ControlsStore: NSObject, ObservableObject, CLLocationManagerDelegate
         let m = CLLocationManager()
         m.delegate = self
         location = m
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         m.requestWhenInUseAuthorization()
     }
 
@@ -493,7 +493,7 @@ struct ControlsTabView: View {
         a.alertStyle = .warning
         a.addButton(withTitle: "Turn off")
         a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         return a.runModal() == .alertFirstButtonReturn
     }
 }

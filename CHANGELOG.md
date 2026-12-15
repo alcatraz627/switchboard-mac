@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **The panel stays responsive while it works.** A slider (or a scroll or key step on one) shows its number as it moves and saves it once, a third of a second after the last step; before, every step ran pol.sh and redrew the panel, and a 30-step drag held the panel for over a second. A permission (a switch or a choice) is still saved the moment you pick it. A waiting number is saved when the panel closes, when you quit, when you change scope and when a timed override starts. A re-read that finds nothing new, and a refresh whose rows read the same, no longer redraw the panel. Any time the main thread is held for 50 ms or more, the app's log says how long and what it was doing ("main thread held 180 ms: tab switch: usage").
+- **A Tailscale tab (Around).** Shows which of your devices can open what on this Mac, read live from Tailscale and the listening ports, with what decides each: csync's list or nothing. Let in and Take out change csync's device list, check the agent loaded it, put the old list back if it did not, and keep it for Undo. In log or off mode the tab says the list refuses no device, and a csync page that Tailscale Serve also publishes reads Any device.
+- **Projects, first on Services.** Each project that owns a set of ports is one row, with its servers inside it.
+- **Tests no longer put windows on your screen.** A test or snapshot run keeps its windows see-through, leaves popovers shut and never comes to the front.
+- **A timed pace override cannot get stuck.** If its return time is refused, the usual value goes back at once and the row says why.
+- **A note that cannot be saved says so.** It reads "Not saved, trying again", keeps your words, saves them once it can, and brings them back after a restart. Before, it read "Saved" and the words were lost when the note closed.
+- In a note's list, Tab and Shift-Tab indent and outdent; anywhere else Tab still walks the note's parts. F2 renames the note, ⌘Y redoes, and a format button works without a click into the text first.
+- Reading a note shows quotes, rules, nested lists and all six heading sizes; the Quote button's own lines used to show as plain text. Misspelled words are underlined while you write.
+- A note shows "Edited" until its save lands, and the cursor stays on its words when another app changes the text around it.
+- **Done by, daytime.** The weekly pace can have a separate number for the hours outside overnight. None leaves the day alone.
+- Rows with a second line keep their height instead of running into the row below, and a slider shows half steps (3.5M, not 3M).
+- Desk panels saved by a newer version are kept instead of emptying the whole list.
 - **Every button is four words or fewer, and every tooltip eight.** `tests/ui_words.py` fails on a new one, including the row kit's `help:`.
 - The app builds again with the macOS 27.2 command line tools, which leave out the part SwiftUI now needs; `scripts/sdk.sh` falls back to the macOS 26 SDK.
 

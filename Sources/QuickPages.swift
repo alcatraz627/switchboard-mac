@@ -1121,7 +1121,7 @@ struct QuickCard: View {
         let a = NSAlert()
         a.messageText = title; a.informativeText = detail; a.alertStyle = .warning
         a.addButton(withTitle: "Turn off"); a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         return a.runModal() == .alertFirstButtonReturn
     }
 
@@ -1227,7 +1227,7 @@ struct QuickNeedRow: View {
                             if let q = b.confirm {
                                 let a = NSAlert(); a.messageText = q
                                 a.addButton(withTitle: b.label); a.addButton(withTitle: "Cancel")
-                                NSApp.activate(ignoringOtherApps: true)
+                                Front.activate()
                                 guard a.runModal() == .alertFirstButtonReturn else { return }
                             }
                             busy = b.label; failed = nil

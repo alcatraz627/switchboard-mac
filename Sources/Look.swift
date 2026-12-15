@@ -99,7 +99,7 @@ enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
         "approvals": "Approvals", "agents": "Agents", "usage": "Usage", "system": "Machine",
-        "home": "Lights", "controls": "Controls", "remote": "Remote", "runtime": "Services", "schedules": "Schedules",
+        "home": "Lights", "controls": "Controls", "remote": "Remote", "tailscale": "Tailscale", "runtime": "Services", "schedules": "Schedules",
         "plugins": "Claude MCP", "timers": "Timers", "notes": "Notes", "saved": "Saved",
         "rules": "Hooks", "queue": "Queue", "ledger": "Ledger", "library": "Library", "settings": "Settings",
     ]
@@ -133,9 +133,11 @@ enum Names {
     static let runs: [String: String] = [
         "mac/port:5106": "Decision Pages", "mac/port:5400": "Session Hub", "mac/port:5127": "Frontdesk",
         "mac/port:5123": "Docs", "mac/port:3999": "Services page", "mac/port:5000": "Home",
+        "mac/port:5119": "lm net", "mac/port:5118": "claude-see", "mac/port:5126": "Phone terminal",
+        "mac/port:5122": "csync SSH", "mac/port:8790": "csync",
         "mac/com.alcatraz.frontdesk": "Frontdesk",
         "mac/com.alcatraz.claude-ipc": "ipc Broker", "mac/com.alcatraz.gcc-claude-rc": "Claude Remote",
-        "mac/com.alcatraz.gcc-cron": "Scheduler", "mac/com.alcatraz.lm-net": "lm-net",
+        "mac/com.alcatraz.gcc-cron": "Scheduler", "mac/com.alcatraz.lm-net": "lm net",
         "mac/com.alcatraz.zrecover": "zrecover", "mac/com.alcatraz.svc-reap": "svc-reap",
         "mac/com.alcatraz.gcc-claude-see": "gcc-claude-see", "mac/com.alcatraz.gcc-codex-rc": "gcc-codex-rc",
         "mac/com.alcatraz.local-models-ollama": "Ollama", "mac/com.alcatraz627.no-autolaunch": "no-autolaunch",

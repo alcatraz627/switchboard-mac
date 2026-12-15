@@ -82,6 +82,7 @@ enum FooterFacts {
         "controls": ("apple.logo", "macOS"),
         "home": ("wifi", "bulbs on the LAN"),
         "remote": ("terminal", "csync"),
+        "tailscale": ("network", "Tailscale and csync"),
         "notes": ("arrow.triangle.2.circlepath", "GitHub"),
         "saved": ("bookmark", "the notes folder"),
     ]
@@ -112,6 +113,7 @@ enum SwitchboardConcerns {
         let tabs = registry(policy: policy, usage: usage, lights: lights, controls: controls)
             .filter { $0.id != "agents" || Integrations.policyStore }
             .filter { $0.id != "remote" || Integrations.csync }
+            .filter { $0.id != "tailscale" || Integrations.csync }
         // Settings lists every other tab, so it is built from the rest. Approvals
         // cannot be hidden: it is how a waiting push reaches you.
         let listed = tabs.filter { $0.id != "approvals" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
@@ -162,6 +164,10 @@ enum SwitchboardConcerns {
             SwitchboardConcern(id: "remote", title: Names.tab("remote"), subtitle: "Other machines", icon: Icons.tab["remote"]!,
                                footer: "Every action is a csync command, recorded in its log.", footerIcon: "terminal",
                                content: AnyView(SystemTabView(store: policy, source: .remote)),
+                               refresh: { policy.requestSystemRefresh() }),
+            SwitchboardConcern(id: "tailscale", title: Names.tab("tailscale"), subtitle: "Who can open what", icon: Icons.tab["tailscale"]!,
+                               footer: "Letting a device in asks first; taking one out does not.", footerIcon: "lock.open",
+                               content: AnyView(SystemTabView(store: policy, source: .tailscale)),
                                refresh: { policy.requestSystemRefresh() }),
             SwitchboardConcern(id: "runtime", title: Names.tab("runtime"), subtitle: "What runs", icon: Icons.tab["runtime"]!,
                                footer: "Stop and Disable ask first; a command copies instead of opening a terminal.", footerIcon: "doc.on.doc",
@@ -219,6 +225,40 @@ enum SwitchboardConcerns {
                            pinned: AnyView(SearchField(text: Binding(get: { policy.queries[id] ?? "" },
                                                                      set: { policy.queries[id] = $0 }),
                                                        prompt: search)))
+    }
+}
+
+/// The scrolling area holding the open tab. It is redrawn when the tab changes and not otherwise: the
+/// panel around it changing its height, or the store publishing, draws the tab again through the tab's
+/// own views, never through this one (a tab's content is type-erased, so redrawing here would redraw every row).
+private struct PanelContent: View, Equatable {
+    let tab: String
+    let content: AnyView
+
+    static func == (a: PanelContent, b: PanelContent) -> Bool { a.tab == b.tab }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                // a new tab fades in; the panel's height snaps, since animating it would lay out every row each frame
+                content.id(tab).transition(Motion.fade).background(GeometryReader { g in
+                    Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
+                })
+            }
+            .animation(Motion.fast, value: tab)
+            // a link that lands on a row brings it into view, then the row flashes
+            .onReceive(Reveal.shared.$key) { k in
+                guard let k else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation(Motion.slow) { proxy.scrollTo(k, anchor: .center) }
+                }
+            }
+            // the row the keyboard moved to stays in view, scrolled no further than needed
+            .onReceive(FocusScroll.shared.$key) { k in
+                guard let k else { return }
+                DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }
+            }
+        }
     }
 }
 
@@ -281,30 +321,11 @@ struct PolicyPanel: View {
             } else {
                 // Sized to the content, up to the screen cap, so a short tab
                 // does not leave the popover padded with space.
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: true) {
-                        // a new tab fades in; the panel's height snaps, since animating it would lay out every row each frame
-                        current.content.id(current.id).transition(Motion.fade).background(GeometryReader { g in
-                            Color.clear.preference(key: ContentHeightKey.self, value: g.size.height)
-                        })
-                    }
-                    .animation(Motion.fast, value: current.id)
-                    // a link that lands on a row brings it into view, then the row flashes
-                    .onReceive(Reveal.shared.$key) { k in
-                        guard let k else { return }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            withAnimation(Motion.slow) { proxy.scrollTo(k, anchor: .center) }
-                        }
-                    }
-                    // the row the keyboard moved to stays in view, scrolled no further than needed
-                    .onReceive(FocusScroll.shared.$key) { k in
-                        guard let k else { return }
-                        DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }
-                    }
-                }
-                .frame(height: min(max(contentHeight, 120), PT.maxHeight))
-                .scrollContentFrame()
-                .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
+                PanelContent(tab: current.id, content: current.content)
+                    .equatable()
+                    .frame(height: min(max(contentHeight, 120), PT.maxHeight))
+                    .scrollContentFrame()
+                    .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
             }
     }
 
@@ -365,9 +386,10 @@ struct PolicyPanel: View {
 
     private func open(_ c: SwitchboardConcern) {
         if c.id == "settings" { SettingsWindow.shared.show(); return }
+        MainWatch.mark("tab switch: \(c.id)")
         storedTab = c.id
         Visibility.rememberTab(c.id)
-        c.refresh()
+        MainWatch.timed("refresh: \(c.id)") { c.refresh() }
     }
 
     /// A small icon button in the header's right cluster; lit in the line colour when it is switched on.
@@ -447,7 +469,7 @@ struct PolicyPanel: View {
 
     @State private var busySince: Date?
     private var tabBusy: Bool {
-        let readsMachine = current.id == "system" || current.id == "remote" || SystemTabView.groupHome.values.contains(current.id)
+        let readsMachine = current.id == "system" || current.id == "remote" || current.id == "tailscale" || SystemTabView.groupHome.values.contains(current.id)
         return store.catalogReading.contains(current.id) || (readsMachine && store.systemRefreshing)
     }
 
@@ -555,7 +577,7 @@ struct AgentsTabView: View {
                             let columns = SystemRowView.Columns(g.rows)
                             ForEach(Array(g.rows.enumerated()), id: \.element.id) { i, row in
                                 if i > 0 { KitRule() }
-                                SystemRowView(row: row, store: store, columns: columns)
+                                SystemRowView(row: row, store: store, columns: columns).equatable()
                             }
                         }
                     }
@@ -648,7 +670,7 @@ private struct ScopeRow: View {
 struct SystemTabView: View {
     @ObservedObject var store: PolicyStore
     /// Which of the store's group lists this tab draws with the shared rows.
-    enum Source: Equatable { case machine, remote, approvals, catalog(String) }
+    enum Source: Equatable { case machine, remote, tailscale, approvals, catalog(String) }
     var source: Source = .machine
 
     /// Machine groups that live on another tab now, by that tab's id. The
@@ -660,6 +682,7 @@ struct SystemTabView: View {
         switch source {
         case .machine: return "system"
         case .remote: return "remote"
+        case .tailscale: return "tailscale"
         case .approvals: return "approvals"
         case .catalog(let id): return id
         }
@@ -683,6 +706,7 @@ struct SystemTabView: View {
         switch source {
         case .machine: return shape.plan(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil })
         case .remote: return shape.plan(store.remoteGroups)
+        case .tailscale: return shape.plan(store.tailscaleGroups)
         case .approvals: return shape.plan(store.needGroups)
         case .catalog(let id):
             let q = store.queries[id] ?? ""
@@ -706,7 +730,7 @@ struct SystemTabView: View {
 
     private var retryable: Bool {
         switch source {
-        case .machine, .remote: return true
+        case .machine, .remote, .tailscale: return true
         default: return false
         }
     }
@@ -745,7 +769,7 @@ struct SystemTabView: View {
                             let columns = SystemRowView.Columns(sec.rows)
                             ForEach(Array(sec.rows.enumerated()), id: \.element.id) { i, row in
                                 if i > 0 { KitRule() }
-                                SystemRowView(row: row, store: store, columns: columns)
+                                SystemRowView(row: row, store: store, columns: columns).equatable()
                             }
                         }
                     }
@@ -847,9 +871,13 @@ struct Card<Content: View>: View {
 
 // ── A system row: the dropdown Switchboard's row, as a panel row ───────────
 
-struct SystemRowView: View {
+struct SystemRowView: View, Equatable {
     let row: SystemRow
-    @ObservedObject var store: PolicyStore
+    /// What a click does goes through the store; nothing the row draws is read from it, so a change to
+    /// the store never redraws a row. The one thing it draws from the store, the clock, is `clock`.
+    let store: PolicyStore
+    /// The store's clock for a row counting down to a timed flip; the same fixed value for every other row.
+    private let clock: Date
     @Environment(\.panelSpace) private var panelSpace
     @Environment(\.look) private var look
     /// A flip asked for and not yet seen by the next probe.
@@ -887,10 +915,18 @@ struct SystemRowView: View {
     init(row: SystemRow, store: PolicyStore, indent: CGFloat = 0, columns: Columns = Columns()) {
         self.row = row
         self.store = store
+        self.clock = row.timer == nil ? .distantPast : store.now
         self.indent = indent
         self.columns = columns
         // Headless --expand opens the top rows only, so nested lists stay folded.
         _expanded = State(initialValue: (SystemRowView.startExpanded && indent == 0) || row.startsOpen)
+        _failure = State(initialValue: row.failure)
+    }
+
+    /// Two rows that read the same on screen are the same row: a re-read that changed nothing redraws nothing.
+    static func == (a: SystemRowView, b: SystemRowView) -> Bool {
+        a.indent == b.indent && a.columns.slot == b.columns.slot && a.columns.tail == b.columns.tail
+            && a.clock == b.clock && a.row.signature == b.row.signature
     }
 
     /// Headless renders set this (--expand) so opened rows can be checked.
@@ -959,7 +995,7 @@ struct SystemRowView: View {
                 VStack(spacing: 0) {
                     ForEach(row.children) { child in
                         KitRule()
-                        AnyView(SystemRowView(row: child, store: store, indent: indent + 14))
+                        AnyView(SystemRowView(row: child, store: store, indent: indent + 14).equatable())
                     }
                 }
                 .background(look.cardHover.color.opacity(0.35))
@@ -1048,12 +1084,18 @@ struct SystemRowView: View {
     /// The second line of a switch with a timer running: where it goes back to, with a way to cancel.
     private var timerNote: RowNote? {
         guard let t = row.timer, let key = row.timerKey else { return nil }
-        return .snoozed(text: "→ \(t.restoreOn ? "On" : "Off") in \(countdown(to: t.until, now: store.now))",
+        return .snoozed(text: "→ \(t.restoreOn ? "On" : "Off") in \(countdown(to: t.until, now: clock))",
                         cancel: { store.cancelSystemTimer(key) })
     }
 
-    /// The row's state as one word in its signal colour.
+    /// The row's state as one word in its signal colour; a row may name its own word.
     private var stateWord: KitState? {
+        guard var word = baseStateWord else { return nil }
+        if let own = row.word { word.text = own }
+        return word
+    }
+
+    private var baseStateWord: KitState? {
         if opens { return row.showsBadge ? Self.badgeWord(row.state) : nil }
         if row.buttonLabel != nil, row.action != nil { return nil }
         if row.choices != nil { return nil }
@@ -1242,7 +1284,7 @@ struct SystemRowView: View {
             askDraft = ""
             asking = b
             // A menu bar app only takes keystrokes once it is the active app.
-            NSApp.activate(ignoringOtherApps: true)
+            Front.activate()
             DispatchQueue.main.async { askFocused = true }
         case .menu:
             break
@@ -1253,7 +1295,7 @@ struct SystemRowView: View {
                 a.alertStyle = .warning
                 a.addButton(withTitle: b.label)
                 a.addButton(withTitle: "Cancel")
-                NSApp.activate(ignoringOtherApps: true)
+                Front.activate()
                 guard a.runModal() == .alertFirstButtonReturn else { return }
             }
             runWork(b, b.doing ?? "\(b.label.lowercased()) \(row.label)", work)
@@ -1347,15 +1389,55 @@ struct SwitchWord: View {
 struct PolicyRowView: View {
     let item: PolicyItem
     @ObservedObject var store: PolicyStore
+
+    /// Reads what this row shows from the store and hands it to the row proper, which is redrawn
+    /// only when one of those values changed: a change to another row, or to nothing this row shows,
+    /// costs a comparison here and no drawing.
+    var body: some View {
+        PolicyRowContent(item: item, store: store, pendingChange: store.pending[item.key], failureText: store.failures[item.key],
+                         // the clock matters only to a row counting down to a timed change
+                         now: item.snooze == nil ? .distantPast : store.now,
+                         scopeIsProject: store.scopeIsProject, hasOwn: store.hasOwnValue(item))
+            .equatable()
+    }
+}
+
+struct PolicyRowContent: View, Equatable {
+    let item: PolicyItem
+    /// Used for what a click does; never read while drawing, so it is left out of the comparison.
+    let store: PolicyStore
+    let pendingChange: PendingChange<PolicyValue?>?
+    let failureText: String?
+    let now: Date
+    let scopeIsProject: Bool
+    let hasOwn: Bool
+    /// A number waiting out its pause before it is written; this row alone watches it.
+    @ObservedObject private var stage: StagedValue
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     @State private var draft: Double = 0
     @State private var dragging = false
 
-    private var pendingChange: PendingChange<PolicyValue?>? { store.pending[item.key] }
-    /// What the row shows: the value just asked for while it is being saved,
-    /// otherwise the stored one.
-    private var shown: PolicyValue { (pendingChange?.target ?? nil) ?? item.value }
+    init(item: PolicyItem, store: PolicyStore, pendingChange: PendingChange<PolicyValue?>?, failureText: String?,
+         now: Date, scopeIsProject: Bool, hasOwn: Bool) {
+        self.item = item
+        self.store = store
+        self.pendingChange = pendingChange
+        self.failureText = failureText
+        self.now = now
+        self.scopeIsProject = scopeIsProject
+        self.hasOwn = hasOwn
+        _stage = ObservedObject(wrappedValue: store.stage(item.key))
+    }
+
+    static func == (a: PolicyRowContent, b: PolicyRowContent) -> Bool {
+        a.item == b.item && a.pendingChange == b.pendingChange && a.failureText == b.failureText
+            && a.now == b.now && a.scopeIsProject == b.scopeIsProject && a.hasOwn == b.hasOwn
+    }
+
+    /// What the row shows: the number waiting to be written, else the value just asked for
+    /// while it is being saved, otherwise the stored one.
+    private var shown: PolicyValue { stage.value ?? (pendingChange?.target ?? nil) ?? item.value }
 
     private var rowKey: String { "pol-" + item.key }
 
@@ -1398,7 +1480,7 @@ struct PolicyRowView: View {
                     .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
             case .slider(let lo, let hi, let step, let unit):
                 KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label),
-                       state: KitState("\(Int(dragging ? draft : numeric(shown)))\(unit)"),
+                       state: KitState(PolicyItem.figure(dragging ? draft : numeric(shown), unit: unit, key: item.key)),
                        note: note, failure: failure, pending: pendingChange?.since,
                        control: {
                            // Snapped by hand rather than with `step:`, which draws a tick
@@ -1408,7 +1490,7 @@ struct PolicyRowView: View {
                                set: { draft = (($0 - lo) / step).rounded() * step + lo }),
                                   in: lo...hi,
                                   onEditingChanged: { editing in
-                                      if editing { draft = numeric(item.value); dragging = true }
+                                      if editing { draft = numeric(shown); dragging = true }
                                       else { dragging = false; store.set(item, .number(draft)) }
                                   })
                                 .sbControlSize(.mini)
@@ -1418,7 +1500,6 @@ struct PolicyRowView: View {
                                     let notch = max(step, ((hi - lo) / 20).rounded())
                                     store.set(item, .number(min(hi, max(lo, numeric(shown) - Double(by) * notch))))
                                 }
-                                .allowsHitTesting(pendingChange == nil)
                        },
                        slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp)
@@ -1450,7 +1531,7 @@ struct PolicyRowView: View {
     private var changedHelp: String? { item.isDefault ? nil : "Changed from the default (\(item.defaultValue.cli))" }
 
     private var failure: KitFailure? {
-        store.failures[item.key].map { f in
+        failureText.map { f in
             KitFailure(message: f, retry: { store.retry(item.key) }, dismiss: { store.failures[item.key] = nil })
         }
     }
@@ -1458,17 +1539,17 @@ struct PolicyRowView: View {
     // What sits under the label: a pending flip, an override, or nothing.
     private var note: RowNote? {
         if let z = item.snooze, !z.expired {
-            return .snoozed(text: "→ \(word(z.then)) in \(countdown(to: z.until, now: store.now))",
+            return .snoozed(text: "→ \(word(z.then)) in \(countdown(to: z.until, now: now))",
                             cancel: { store.cancelSnooze(item) })
         }
-        if store.scopeIsProject {
+        if scopeIsProject {
             if item.source == "project" {
                 return .everywhere(text: "Everywhere is \(word(item.globalValue ?? item.defaultValue))",
                                    reset: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
             }
             return .follows
         }
-        if store.hasOwnValue(item) && !item.isDefault {
+        if hasOwn && !item.isDefault {
             return .defaultIs(text: "Default is \(word(item.defaultValue))",
                               undo: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
         }
@@ -1478,8 +1559,8 @@ struct PolicyRowView: View {
     /// Whether the clock rides the second line rather than the row's slot.
     private var clockInCaption: Bool {
         if let z = item.snooze, !z.expired { return false }
-        if store.scopeIsProject { return item.source == "project" }
-        return store.hasOwnValue(item) && !item.isDefault
+        if scopeIsProject { return item.source == "project" }
+        return hasOwn && !item.isDefault
     }
 
     /// The timed-change clock in the row's slot, unless the second line already carries it.
@@ -1860,7 +1941,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         if !popover.isShown {
             // so Escape can hand the keyboard back to the app the owner came from
             cameFrom = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
+            Front.activate()
             show(tab: tab ?? AppDefaults.store.string(forKey: PolicyPanel.tabKey))
             return
         }
@@ -1878,7 +1959,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let nav = NotesNav.forSpace(ScrollTargets.space)
         if !popover.isShown {
             cameFrom = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
+            Front.activate()
             show(tab: "notes")
         } else {
             switchTab("notes")
@@ -1980,8 +2061,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             if z == .none { _ = KeyRouter.handle(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_DownArrow))!, space: ScrollTargets.space, tab: currentTab) }
         }
         let order: [PanelKeys.Zone] = topField == nil ? [.spaces, .tabs, .none] : [.spaces, .tabs, .top, .none]
-        // Tab and ⇧Tab walk the zones from anywhere, a field included
-        if code == kVK_Tab, mods.isEmpty || mods == .shift {
+        // Tab and ⇧Tab walk the zones from anywhere, a field included; an open note keeps them for its own parts and lists
+        if code == kVK_Tab, mods.isEmpty || mods == .shift, !KeyRouter.keepsTab(space: ScrollTargets.space, tab: currentTab) {
             let here: PanelKeys.Zone = typing ? .top : keys.zone
             let i = order.firstIndex(of: here) ?? order.count - 1
             enter(order[(i + (mods == .shift ? -1 : 1) + order.count) % order.count])
@@ -2070,7 +2151,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             show(tab: tab)
         }
         // a row inside a folded section opens that section for this visit, without changing what the owner folded
-        let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.needGroups
+        let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.tailscaleGroups + store.needGroups
         if let title = FoldMemory.section(holding: key, in: sections) ?? store.items.first(where: { $0.key == key })?.group {
             FoldMemory.shared.reveal(FoldMemory.key(tab, title))
         }
@@ -2165,6 +2246,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         // a section opened by a jump goes back to how the owner left it
         FoldMemory.shared.clearReveals()
+        // a number still waiting out its pause is written now, so closing the panel never loses it
+        store.flushHeld()
         ticker?.invalidate()
         ticker = nil
         capturing = false
@@ -2201,13 +2284,15 @@ let catalogReaders: [String: () -> [SystemGroup]] = [
 /// without opening anything on the owner's screen. Returns false on failure.
 @discardableResult
 func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
-                         tab: String = "agents", system: [SystemGroup] = [], remote: [SystemGroup] = []) -> Bool {
+                         tab: String = "agents", system: [SystemGroup] = [], remote: [SystemGroup] = [],
+                         tailscale: [SystemGroup] = []) -> Bool {
     let store = PolicyStore()
     if let d = scopeDir, let root = PolicyCLI.root(of: d) { store.scope = .project(root) }
     let r = PolicyCLI.load(store.scope)
     store.applyForSnapshot(items: r.items, projects: r.projects, error: r.error)
     store.systemGroups = system
     store.remoteGroups = remote
+    store.tailscaleGroups = tailscale
     if let read = catalogReaders[tab] { store.catalogs[tab] = read() }
     if tab == "timers", CommandLine.arguments.contains("--demo-states"), TimerStore.shared.timers.isEmpty {
         TimerStore.shared.add(label: "Tea", color: "green", fireAt: Date().addingTimeInterval(245))
@@ -2371,6 +2456,6 @@ struct SearchField: View {
         .inputBox(focused: focused)
         .padding(.horizontal, PT.gap).padding(.top, PT.gap - 2).padding(.bottom, 2)
         // A menu bar app takes keystrokes only once it is active.
-        .onTapGesture { NSApp.activate(ignoringOtherApps: true); focused = true }
+        .onTapGesture { Front.activate(); focused = true }
     }
 }

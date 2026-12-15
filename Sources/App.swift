@@ -10,6 +10,9 @@ import IOKit.pwr_mgt
 
 final class SwitchboardApp: NSObject, NSApplicationDelegate {
     private var policyController: PolicyStatusController?
+    /// The store a timing drive reads the rows into, in place of the menu bar panel's own (which a drive never builds).
+    var driveStore: PolicyStore?
+    private var panelStore: PolicyStore? { policyController?.store ?? driveStore }
     private var systemTimerTick: Timer?
     private var sbSnapshot = SBSnapshot()
 
@@ -31,6 +34,8 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         dlog("─── switchboard starting (pid \(getpid()), lib \(AppPaths.libDir)) ───")
+        // every time the main thread is held for 50 ms or more is written to the log with what it was doing
+        MainWatch.start()
         PreferenceMigration.run()
         Visibility.migrateRound2()
         EditMenu.install()
@@ -80,7 +85,11 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    func applicationWillTerminate(_ note: Notification) { dlog("terminating") }
+    func applicationWillTerminate(_ note: Notification) {
+        // quitting with a number still waiting out its pause writes it first
+        policyController?.store.flushHeldForQuit()
+        dlog("terminating")
+    }
 
     private var needsTick: Timer?
     private var needsSignature = ""
@@ -251,9 +260,12 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         var registry: [String: [String: Any]] = [:]
         var wolTargets: [[String: Any]] = []
         var devServers: [[String: Any]] = []
+        var portProjects: [[String: Any]] = []
         var dbServices: [[String: Any]] = []
         var models: [String: Any] = [:]
         var remote: [String: Any] = [:]
+        /// `access.py list`: devices, ports and who can open each (the Tailscale tab).
+        var access: [String: Any] = [:]
         var git: [String: Any] = [:]
         var drives: [[String: Any]] = []
         var needs: [NeedItem] = []
@@ -315,7 +327,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     private func runSnapshot() {
         snapshotRunning = true
-        policyController?.store.systemRefreshing = true
+        panelStore?.systemRefreshing = true
         snapshotRunsStarted += 1
         dlog("snapshot started")
         let previous = sbSnapshot
@@ -334,6 +346,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 // A section hidden in Settings is never read, so it costs nothing.
                 if Self.readHidden(name) { return }
                 if name == "remote.py", Visibility.tabHidden("remote") { return }
+                if name == "access.py", Visibility.tabHidden("tailscale") { return }
                 group.enter()
                 DispatchQueue.global(qos: .utility).async {
                     defer { group.leave() }
@@ -352,7 +365,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 }
             }
             p.jobs = previous.jobs; p.wolTargets = previous.wolTargets; p.drives = previous.drives
-            p.devServers = previous.devServers; p.dbServices = previous.dbServices; p.models = previous.models; p.git = previous.git; p.remote = previous.remote
+            p.devServers = previous.devServers; p.portProjects = previous.portProjects; p.dbServices = previous.dbServices; p.models = previous.models; p.git = previous.git; p.remote = previous.remote; p.access = previous.access
             p.probeReadAt = previous.probeReadAt
             probe("jobs.py", ["list"], timeout: 8) { if let v = $0 as? [[String: Any]] { p.jobs = v } }
             probe("wol.py", ["list"], timeout: 8) { if let v = $0 as? [[String: Any]] { p.wolTargets = v } }
@@ -363,12 +376,14 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             probe("devservers.py", ["list"], timeout: 50) {
                 guard let d = $0 as? [String: Any], let v = d["servers"] as? [[String: Any]] else { return }
                 p.devServers = v
+                p.portProjects = d["projects"] as? [[String: Any]] ?? []
                 p.pm2Error = d["pm2_error"] as? String
             }
             probe("models.py", ["list"], timeout: 25) { if let v = $0 as? [String: Any] { p.models = v } }
             probe("gitscan.py", ["list"], timeout: 90) { if let v = $0 as? [String: Any] { p.git = v } }
             if Integrations.csync {
                 probe("remote.py", ["list"], timeout: 70) { if let v = $0 as? [String: Any] { p.remote = v } }
+                probe("access.py", ["list"], timeout: 40) { if let v = $0 as? [String: Any] { p.access = v } }
             }
             if Integrations.guardHooks && (timersPending || !Visibility.groupHidden("Guards")) {
                 s.muted = Guards.muted()
@@ -414,7 +429,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             s.awakeHolders = Self.sleepHolders()
             group.wait()
             s.jobs = p.jobs; s.wolTargets = p.wolTargets; s.drives = p.drives
-            s.devServers = p.devServers; s.dbServices = p.dbServices; s.pm2Error = p.pm2Error; s.models = p.models; s.git = p.git; s.remote = p.remote
+            s.devServers = p.devServers; s.portProjects = p.portProjects; s.dbServices = p.dbServices; s.pm2Error = p.pm2Error; s.models = p.models; s.git = p.git; s.remote = p.remote; s.access = p.access
             s.probeReadAt = p.probeReadAt; s.probeFailures = p.probeFailures
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -423,11 +438,11 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                     // Read every list tab once at launch, in the background: Hooks so the problem
                     // count is complete, the rest so even a first open shows a filled list.
                     for (tab, read) in catalogReaders where !Visibility.tabHidden(tab) {
-                        self.policyController?.store.reloadCatalog(tab, read)
+                        self.panelStore?.reloadCatalog(tab, read)
                     }
                 }
-                self.snapshotsDone += 1; self.policyController?.store.systemReadOnce = true
-                self.policyController?.store.systemRefreshing = false
+                self.snapshotsDone += 1; self.panelStore?.systemReadOnce = true
+                self.panelStore?.systemRefreshing = false
                 if !self.kanbanBusy { self.kanbanUp = kanban }
                 self.refreshPanel(); self.policyController?.updateDot(problems: self.problems())
                 let waiters = self.snapshotWaiters
@@ -657,9 +672,12 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               note: !wr ? "paused by you, deltas held"
                                   : (s.wardenGated ? "standing down, usage >\(s.wardenGatePct)% (auto-resumes)" : "beats live"),
                               onClick: { [weak self] in
-                                  Warden.set(running: !wr)
-                                  self?.reportFlip("Warden", Warden.running() == !wr ? nil : "The warden's pause file could not be changed.")
-                                  self?.refreshSnapshot()
+                                  // a file write, but a disk that stalls must never stall the panel
+                                  Self.offMain {
+                                      Warden.set(running: !wr)
+                                      self?.reportFlip("Warden", Warden.running() == !wr ? nil : "The warden's pause file could not be changed.")
+                                      self?.refreshSnapshot()
+                                  }
                               },
                               tip: "The session warden. Click toggles YOUR pause. The yellow standing-down state is the usage gate; it clears itself when a window reopens.",
                               buttons: [
@@ -706,9 +724,11 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             rows.append(SBRow(label: "claude.ai connectors", badge: on ? .on(menuGreen) : .off,
                               note: on ? "load in new sessions" : "off from the next new session",
                               onClick: { [weak self] in
-                                  let ok = ContextSwitches.setConnectors(on: !on)
-                                  self?.reportFlip("claude.ai connectors", ok ? nil : Settings.lastError)
-                                  self?.refreshSnapshot()
+                                  Self.offMain {
+                                      let ok = ContextSwitches.setConnectors(on: !on)
+                                      self?.reportFlip("claude.ai connectors", ok ? nil : Settings.lastError)
+                                      self?.refreshSnapshot()
+                                  }
                               },
                               tip: "Vercel, Linear, Figma, Slack and the other claude.ai connectors. Off keeps their tool names and instructions out of every new session. Sets disableClaudeAiConnectors in ~/.claude/settings.json."))
         }
@@ -716,9 +736,11 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             rows.append(SBRow(label: "Browser tools", badge: on ? .on(menuGreen) : .off,
                               note: on ? "Playwright, Chrome DevTools" : "off from the next new session",
                               onClick: { [weak self] in
-                                  let ok = ContextSwitches.setBrowserTools(on: !on)
-                                  self?.reportFlip("Browser tools", ok ? nil : Settings.lastError)
-                                  self?.refreshSnapshot()
+                                  Self.offMain {
+                                      let ok = ContextSwitches.setBrowserTools(on: !on)
+                                      self?.reportFlip("Browser tools", ok ? nil : Settings.lastError)
+                                      self?.refreshSnapshot()
+                                  }
                               },
                               tip: "The Playwright and Chrome DevTools plugins, whose browser MCP servers load into every new session. Turning them off also hides their skills."))
         }
@@ -739,7 +761,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         a.alertStyle = .warning
         a.addButton(withTitle: "Suppress")
         a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         guard a.runModal() == .alertFirstButtonReturn else { return }
         if !Settings.write(key: flag.rawValue, value: true) { warnSettingsRefused() }
         refreshSnapshot()
@@ -750,8 +772,14 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         a.messageText = "That setting was not changed"
         a.informativeText = Settings.lastError ?? "Claude's settings.json could not be written."
         a.alertStyle = .informational
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         a.runModal()
+    }
+
+    /// Runs a small file change off the main thread in the running app. A headless `--act` presses the
+    /// row and exits as soon as it returns, so there the work is done in place.
+    static func offMain(_ work: @escaping () -> Void) {
+        if CommandLine.arguments.contains("--act") { work() } else { DispatchQueue.global(qos: .userInitiated).async(execute: work) }
     }
 
     /// A switch click that failed puts its reason on the row (and in the Problems
@@ -769,12 +797,16 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     /// Hand the panel a fresh set of rows. Hops a tick because a row can
     /// trigger this from inside its own click handler.
-    private func refreshPanel() {
+    func refreshPanel() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.policyController?.store.systemGroups = self.panelSystemGroups()
-            self.policyController?.store.remoteGroups = self.panelRemoteGroups()
-            self.policyController?.store.setNeeds(self.sbSnapshot.needs) { [weak self] in self?.refreshSnapshot() }
+            guard let store = self.panelStore else { return }
+            // each list is published only when it reads differently from the one on screen
+            let system = MainWatch.timed("rows: machine") { self.panelSystemGroups() }
+            let remote = MainWatch.timed("rows: remote") { self.panelRemoteGroups() }
+            let tailscale = MainWatch.timed("rows: tailscale") { self.panelTailscaleGroups() }
+            MainWatch.timed("rows: compare") { store.setMachineRows(system: system, remote: remote, tailscale: tailscale) }
+            MainWatch.timed("rows: needs") { store.setNeeds(self.sbSnapshot.needs) { [weak self] in self?.refreshSnapshot() } }
         }
     }
 
@@ -806,7 +838,9 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         // --demo-down draws the stopped state from a fixture, so a picture never needs a real service stopped
         if CommandLine.arguments.contains("--demo-down") { records = WhatRuns.demoDown(records) }
         var extras = WhatRuns.ServicesExtras()
-        extras.oneOffs = devServerEntries().oneOffs
+        let dev = devServerEntries()
+        extras.oneOffs = dev.oneOffs
+        extras.projects = dev.projects
         extras.modelExtras = modelEntries().extras
         for (title, helper) in [("Background", "jobs.py"), ("Databases", "dbservices.py"), ("Dev servers", "devservers.py"), ("Models", "models.py")] {
             var st = probeStatus(helper)
@@ -1016,9 +1050,14 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     /// The port ledger: your pinned ports (tier 1), local services (tier 2) and one-off demos (tier 3).
     /// See features/dev-servers.md. A one-off is a record only while it runs; the rest are the summary row's count.
-    private func devServerEntries() -> (records: [RunningRecord], oneOffs: SystemRow?) {
-        let all = sbSnapshot.devServers
-        guard !all.isEmpty else { return ([], nil) }
+    /// A project's own ports come back as one row per project and are left out of the other two.
+    private func devServerEntries() -> (records: [RunningRecord], oneOffs: SystemRow?, projects: [SystemRow]) {
+        let owned = sbSnapshot.portProjects
+        func ports(_ p: [String: Any]) -> [[String: Any]] { p["ports"] as? [[String: Any]] ?? [] }
+        let theirs = Set(owned.flatMap(ports).compactMap { $0["port"] as? Int })
+        let ledger = sbSnapshot.devServers
+        let all = ledger.filter { !theirs.contains($0["port"] as? Int ?? 0) }
+        guard !ledger.isEmpty || !owned.isEmpty else { return ([], nil, []) }
         let script = AppPaths.lib("devservers.py")
         let known = Set(sbSnapshot.jobs.compactMap { $0["label"] as? String })
         func live(_ s: [String: Any]) -> Bool { s["live"] as? Bool ?? false }
@@ -1056,6 +1095,21 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                 r.buttons = [RowButton(label: "Kill", kind: .run(act("kill", "\(port)")),
                                        help: "Stop the process listening on :\(port)", doing: "stop \(name)",
                                        confirm: "Stop \(name) on :\(port)? Nothing restarts it.")]
+            }
+            return r
+        }
+        let projects = owned.map { p -> SystemRow in
+            let base = p["base"] as? Int ?? 0, mine = ports(p)
+            let up = mine.filter { $0["running"] as? Bool ?? false }
+            var r = SystemRow(label: p["project"] as? String ?? "?", state: up.isEmpty ? .off : .count(up.count, menuGreen),
+                              note: ":\(base)\u{2013}\(base + 9) \u{00B7} " + (up.isEmpty ? "nothing running" : up.compactMap { $0["name"] as? String }.joined(separator: ", ")),
+                              tip: p["path"] as? String ?? "")
+            r.key = "project-\(base)"; r.labelIsName = true
+            r.phone["running"] = !up.isEmpty
+            r.children = mine.map { m in
+                var s = ledger.first { $0["port"] as? Int == m["port"] as? Int } ?? [:]
+                s["port"] = m["port"]; s["name"] = s["pm2"] is String ? s["name"] : m["name"]; s["live"] = m["running"]
+                return serverRow(s)
             }
             return r
         }
@@ -1097,7 +1151,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             }
             summary = r
         }
-        return (records, summary)
+        return (records, summary, projects)
     }
 
     // ── Models: the lm suite ─────────────────────────────────────────────────
@@ -1479,6 +1533,16 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         return groups
     }
 
+    /// The Tailscale tab: which device can open what on this Mac, and the csync device list behind it.
+    func panelTailscaleGroups() -> [SystemGroup] {
+        AccessTab.groups(sbSnapshot.access, status: probeStatus("access.py"),
+                         demoFailure: CommandLine.arguments.contains("--demo-states")) { [weak self] args in
+            let err = Self.helperError(Services.run("/usr/bin/env", ["python3", AppPaths.lib("access.py")] + args, timeout: 90))
+            self?.refreshSnapshot()
+            return err
+        }
+    }
+
     /// Open a file or folder, or say in words why there is nothing to open.
     static func openPath(_ path: String, missing: String) -> String? {
         guard FileManager.default.fileExists(atPath: path) else { return missing }
@@ -1561,7 +1625,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         a.accessoryView = box
         a.addButton(withTitle: "Save")
         a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let (n, m) = (name.stringValue, mac.stringValue)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1570,7 +1634,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 if let err = err {
                     let e = NSAlert(); e.messageText = "\(n.isEmpty ? "The device" : n) was not saved"; e.informativeText = err
-                    NSApp.activate(ignoringOtherApps: true)
+                    Front.activate()
                     e.runModal()
                 }
                 self?.refreshSnapshot()
@@ -1817,7 +1881,7 @@ extension SwitchboardApp {
         var out: [Problem] = []
         if !s.probeFailures.isEmpty {
             let names = s.probeFailures.keys.sorted()
-            let first = names[0] == "remote.py" ? "remote" : Self.helperSection[names[0]].flatMap { Visibility.groupTab[$0] } ?? "system"
+            let first = names[0] == "remote.py" ? "remote" : names[0] == "access.py" ? "tailscale" : Self.helperSection[names[0]].flatMap { Visibility.groupTab[$0] } ?? "system"
             out.append(Problem(text: "\(names.count == 1 ? "1 source" : "\(names.count) sources") could not be read: "
                                + names.map { HelperNames.title($0) }.joined(separator: ", "), tab: first, level: .error))
         }

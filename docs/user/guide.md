@@ -24,7 +24,7 @@ The tabs are grouped into five spaces along the top: Claude, Records, Desk, Mac 
 | Records | Ledger, Queue |
 | Desk | Notes, Timers |
 | Mac | Machine, Runtime, Controls |
-| Around | Home, Remote |
+| Around | Home, Remote, Tailscale |
 
 Every visible tab is refreshed when the panel opens, and a tab is refreshed again when you click it. The list tabs (Hooks, Ledger, Queue, Library and Claude MCP) are read once when the app starts and are not read again within 20 seconds of their last read, so opening the panel does not refill them every time. While the panel stays open, the Agents values and the Claude usage numbers are re-read every 30 seconds. A hidden tab is never refreshed.
 
@@ -50,6 +50,7 @@ The default order is below. You can change it in Settings (see [Settings in dept
 | Controls | Sound, screen, Wi-Fi, Bluetooth | Always there |
 | Home | What are the lights doing? | Always there |
 | Remote | What are my other machines doing? | Hidden when csync is not installed |
+| Tailscale | Which of my devices can open what on this Mac? | Hidden when csync is not installed |
 | Settings | What does the panel show? | Always there |
 | Approvals | What is waiting on me? | Shown only while something waits |
 
@@ -404,6 +405,8 @@ Five sections, with a search field pinned above them . The footer says "Stop and
 | Decision Pages | A switch for the pm2 process `decision-pages` (port 5197) |
 | Warden | The session warden. The switch is your pause: "beats live", "paused by you, deltas held", or the yellow "standing down, usage >90% (auto-resumes)", which is the usage gate and clears by itself. Transcript opens a window with the warden's session (rendered by the session hub, which it starts if it is off). Copy copies `claude-warden open` |
 
+**Projects** comes first. Each row is a project that owns a set of ten ports, such as "my-app :7100–7109 · web". The set never changes, so a project's servers keep the same addresses from one day to the next. Open the row for each port, with a link when it is running and the same buttons a dev server has. A project gets its set the first time an agent starts a server for it.
+
 **Dev servers** reads the port ledger, pm2 and the ports that are actually listening. Rows fold into "Local services" (persistent local services, with "3 of 5 running"), "Pinned ports" (your own ports, which agents never take), "One-offs" (demos with a time limit, "2 running · 1 expired") and a "Port policy" row that opens the port-policy document. Opened, each server shows its port and how it runs ("pm2", "running", "running outside pm2", "pm2, stopped" or "not running"), with a link to it when it is up and its own buttons:
 
 | Button | What it does | Asks first |
@@ -488,6 +491,28 @@ Hosts lists each machine with a row like "macOS · online", "invited, waiting fo
 A machine that is not online has Forget instead, which drops it from the list. It asks first only for a pending invite ("Cancel the invite for studio-mac?"). The last row, "Invite a machine", has an Invite button that asks for a name in the row itself, then puts the one line to paste on the other machine onto your clipboard. The copied commands begin with `CSYNC_ACTOR=human`, because csync refuses writes it takes to be an agent's.
 
 If csync cannot be read, Console shows a red line, or an amber one with old values if there are any.
+
+### Tailscale
+
+Answers: which of my devices can open what on this Mac?
+
+The tab reads Tailscale for your devices and the listening ports for the apps, and changes one thing: csync's device list. It is hidden unless csync is installed. Nothing in it is typed in by hand. Device names, people and ports are whatever Tailscale and the Mac report when the tab is read.
+
+Checks has two rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Any device. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
+
+Devices lists each device Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so.
+
+| Button | What it does | Asks first |
+|---|---|---|
+| Let in | Puts the device on csync's list, so it can open the pages csync serves on this Mac | Yes, and the question names those pages |
+| Take out | Takes the device off the list | No |
+| Undo | Brings back the list as it was before the last change | Only when that lets a device back in |
+
+A change writes the list whole, keeps the old file for Undo, restarts the csync agent and checks the agent's log shows it loaded the list. If the restart fails or the log disagrees, the old list goes back and the row says so. This Mac cannot be taken off, and the list cannot be left empty.
+
+This Mac lists every port the tailnet can reach, with what decides who opens it. Pages csync serves read "2 devices" and open to the listed devices. A port held by another program, such as Sessions, reads Any device: the list does not cover it, and Tailscale's own rules let every device reach it. A csync page that Tailscale Serve also publishes reads Any device too, because Serve reaches csync from this Mac and csync does not check callers on this Mac. Ports with no name are folded into Other ports. A row's chevron shows the devices that can open it, and where Tailscale Serve or Funnel also publishes it.
+
+Open to the internet lists what Funnel publishes. It is read only.
 
 ### Settings
 

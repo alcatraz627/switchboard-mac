@@ -591,7 +591,7 @@ struct BulbRow: View {
         draftName = bulb.name
         renaming = true
         // A menu bar app only takes keystrokes once it is the active app.
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         DispatchQueue.main.async { nameFocused = true }
     }
 

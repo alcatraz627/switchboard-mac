@@ -6,7 +6,7 @@ pm2 process runs each one.
 The Switchboard's Machine tab calls this. Writes go through the same tools an
 agent uses (pm2, ports.sh reap), so the ledger never disagrees with the panel.
 
-  devservers.py list          JSON {"servers": [...], "ledger": bool}
+  devservers.py list          JSON {"servers": [...], "projects": [...], "ledger": bool}
   devservers.py start <name>  pm2 start <name>; JSON {ok}
   devservers.py stop <name>   pm2 stop <name>; JSON {ok}
   devservers.py reap          ports.sh reap --yes (expired one-offs); JSON {ok}
@@ -130,6 +130,17 @@ def servers():
     return result
 
 
+def projects():
+    """Each project's own ten ports: the ones it uses, and which of them are running."""
+    code, out, err = run(["bash", PORTS, "projects", "--json"])
+    try:
+        if code == 0:
+            return json.loads(out)["projects"]
+    except (ValueError, KeyError):
+        err = "the answer was not readable"
+    raise RuntimeError(f"The projects' ports could not be read: {err.strip() or code}")
+
+
 def answer(code, err):
     print(json.dumps({"ok": code == 0, "error": None if code == 0 else (err.strip() or "failed")}))
     sys.exit(0 if code == 0 else 1)
@@ -141,10 +152,11 @@ def main():
     if cmd == "list":
         try:
             found = servers() if os.path.exists(PORTS) else []
+            owned = projects() if os.path.exists(PORTS) else []
         except RuntimeError as e:
             print(str(e), file=sys.stderr)
             sys.exit(2)
-        print(json.dumps({"servers": found, "ledger": os.path.exists(PORTS), "pm2_error": PM2_ERROR}))
+        print(json.dumps({"servers": found, "projects": owned, "ledger": os.path.exists(PORTS), "pm2_error": PM2_ERROR}))
     elif cmd in ("start", "stop") and len(a) == 2:
         if a[1] not in pm2_status():
             answer(1, PM2_ERROR or f"pm2 has no process named {a[1]}")

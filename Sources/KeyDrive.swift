@@ -58,7 +58,7 @@ final class KeyDrive {
         window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: PT.width, height: 640),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = host
-        window.orderFrontRegardless()
+        Front.show(window)
         plan()
         if ProcessInfo.processInfo.environment["KEYDRIVE_TRACE"] != nil {
             trace = nav.$focus.sink { [weak self] f in
@@ -188,6 +188,7 @@ final class KeyDrive {
             self.key(kVK_Escape)
         }
         step("Escape closes the note; the list is back with the ring on it") {
+            self.check(!KeyRouter.keepsTab(space: self.space, tab: "notes"), "the list keeps Tab from the panel")
             if case .row = self.nav.focus { self.check(true) } else { self.check(false, "\(self.nav.focus)") }
             self.key(kVK_ANSI_Slash, chars: "/")
         }
@@ -228,6 +229,47 @@ final class KeyDrive {
                 self.nav.caret = nil
             }
         }
+
+        // The notes folder cannot be written while someone types: the note says so, and the words land once it can.
+        step("typing while the notes folder is locked") {
+            NotesStore.retryEvery = 0.3
+            self.lockFolder(true)
+            self.type("kept words")
+        }
+        step("a save is tried") {}
+        step("and again, still locked") {}
+        step("the save is held; the words stay in the field") {
+            self.check(self.store.unsaved.count == 1, "\(self.store.unsaved.count) unsaved")
+            self.check(self.editing?.string.hasSuffix("kept words") == true, self.editing?.string ?? "no field")
+            self.lockFolder(false)
+        }
+        step("the folder is open again") {}
+        step("the file has the words") {
+            self.check(self.store.unsaved.isEmpty, "still unsaved")
+            let n = self.store.live.first { $0.title == "Alpha more" }
+            let file = n.flatMap { try? String(contentsOfFile: $0.path, encoding: .utf8) } ?? ""
+            self.check(file.contains("kept words"), file)
+            self.editing?.selectAll(nil)
+            self.editing?.insertText("", replacementRange: self.editing?.selectedRange() ?? NSRange(location: 0, length: 0))
+        }
+        step("the body is empty; F2 goes to the title") {
+            self.key(kVK_F2)
+        }
+        step("the title takes typing; Tab from it goes to the body") {
+            if case .open(_, .title, typing: true) = self.nav.focus { self.check(true) } else { self.check(false, "\(self.nav.focus)") }
+            self.key(kVK_Tab)
+        }
+        step("an open note keeps Tab from the panel; in a list item it indents") {
+            self.check(KeyRouter.keepsTab(space: self.space, tab: "notes"), "the panel would take Tab")
+            self.type("- one")
+            self.key(kVK_Tab)
+            self.check(self.editing?.string == "  - one", self.editing?.string ?? "no field")
+            self.key(kVK_Tab, [.shift])
+            self.check(self.editing?.string == "- one", self.editing?.string ?? "no field")
+            self.editing?.selectAll(nil)
+            self.editing?.insertText("", replacementRange: self.editing?.selectedRange() ?? NSRange(location: 0, length: 0))
+        }
+        step("and saved") {}
 
         // The same note open in two windows, as the panel and a pinned Notes tab are.
         step("the same note is open for typing in both windows") {
@@ -356,11 +398,16 @@ final class KeyDrive {
             self.stack?.foldCard("page-limits", in: self.stack?.items.first?.key ?? "")
         }
         step("folding the second card leaves its title row") {
+            self.check(Front.seen.isEmpty, "on screen: \(Front.seen.map { $0.identifier?.rawValue ?? $0.className })")
             self.snapStack("stack-folded")
             self.check(self.stack?.items.first?.children?.last?.isCollapsed == true)
             self.stack?.closeAll()
             AppDefaults.store.removeObject(forKey: DeskPanels.saveKey)
         }
+    }
+
+    private func lockFolder(_ on: Bool) {
+        try? FileManager.default.setAttributes([.posixPermissions: on ? 0o555 : 0o755], ofItemAtPath: NotesStore.dir)
     }
 
     private var tab = "notes"
@@ -494,7 +541,7 @@ final class KeyDrive {
         window2 = NSWindow(contentRect: NSRect(x: -4000, y: -3300, width: PT.width, height: 540),
                            styleMask: [.titled], backing: .buffered, defer: false)
         window2.contentView = host
-        window2.orderFrontRegardless()
+        Front.show(window2)
     }
 
     private func type2(_ s: String) {

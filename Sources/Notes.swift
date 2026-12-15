@@ -136,6 +136,49 @@ func probeNotes() -> String {
     var f = s.add("Failing save")!
     f.remindAt = Date().addingTimeInterval(3600)
     s.update(f)
+    // A folder that cannot be written: the words stay, are tried again, and come back after a restart.
+    saveFails = false
+    NotesStore.retryEvery = 0.2
+    let lock = { (on: Bool) in try? FileManager.default.setAttributes([.posixPermissions: on ? 0o555 : 0o755], ofItemAtPath: NotesStore.dir) }
+    func wait(_ until: () -> Bool) { let end = Date().addingTimeInterval(4); while !until(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
+    func file(_ n: Note) -> String { (try? String(contentsOfFile: n.path, encoding: .utf8)) ?? "" }
+    var stuck = s.add(title: "Stuck", body: "first words")!
+    lock(true)
+    stuck.body = "typed while locked"
+    check("a save that cannot be written says it failed", s.update(stuck) == false && s.unsaved[stuck.id] != nil)
+    s.load()
+    check("the typed words stay in the list", s.notes.first { $0.id == stuck.id }?.body == "typed while locked")
+    let reopened = NotesStore(); reopened.load()
+    check("a restart brings the unsaved words back", reopened.unsaved[stuck.id]?.note.body == "typed while locked")
+    lock(false)
+    wait { s.unsaved.isEmpty && reopened.unsaved.isEmpty }
+    check("they are written as soon as the folder allows it", s.unsaved.isEmpty && file(stuck).contains("typed while locked"), file(stuck))
+    lock(true)
+    stuck.body = "mine, stuck again"
+    s.update(stuck)
+    lock(false)
+    try? file(stuck).replacingOccurrences(of: "typed while locked", with: "theirs").write(toFile: stuck.path, atomically: true, encoding: .utf8)
+    wait { s.unsaved.isEmpty }
+    check("words another app wrote meanwhile are never overwritten", file(stuck).contains("theirs")
+          && s.notes.contains { $0.body == "mine, stuck again" && $0.id != stuck.id }, file(stuck))
+    var swept = s.add(title: "Swept", body: "before")!
+    try? FileManager.default.removeItem(atPath: swept.path)
+    s.load()
+    swept.body = "typed as it vanished"
+    s.update(swept)
+    check("a note removed by another app comes back with the words typed in it", file(swept).contains("typed as it vanished")
+          && s.notes.contains { $0.id == swept.id })
+    s.delete(swept)
+    swept.body = "a late save"
+    s.update(swept)
+    check("a note deleted here stays deleted when its editor closes late", file(swept).isEmpty && !s.notes.contains { $0.id == swept.id })
+    check("the cursor stays on its words when the text around it changes",
+          CaretFollow.move(NSRange(location: 8, length: 0), from: "one two three", to: "zero one two three") == NSRange(location: 13, length: 0)
+          && CaretFollow.move(NSRange(location: 3, length: 0), from: "one two", to: "one two three") == NSRange(location: 3, length: 0)
+          && CaretFollow.move(NSRange(location: 3, length: 0), from: "one", to: "one two") == NSRange(location: 7, length: 0)
+          && CaretFollow.move(NSRange(location: 9, length: 2), from: "a long text", to: "a") == NSRange(location: 1, length: 0))
+    saveFails = true
+    s.update(f)
     check("a failed save says why", s.error?.contains("read-only") == true, s.error ?? "nil")
     // A reminder for the phone is rung there: Reminders gets no copy, and the file says so after remind_repeat.
     saveFails = false
@@ -611,7 +654,10 @@ final class NotesStore: ObservableObject {
     /// Take a finished read; a problem with the folder shows as the tab's error line.
     private func apply(_ r: (notes: [Note], problem: String?), waitForHistory: Bool = false) {
         notes = r.notes
+        let first = !loaded
         loaded = true
+        if first { takeRescued() }
+        showUnsaved()
         migrateOrderIfNeeded()
         loadTrash(waitForHistory: waitForHistory)
         if !Self.probing, r.problem == nil {
@@ -622,6 +668,74 @@ final class NotesStore: ObservableObject {
         if let p = r.problem { readProblem = p; error = p }
         else if let old = readProblem { readProblem = nil; if error == old { error = nil } }
     }
+
+    // ── Words that could not be written ─────────────────────────────────────
+
+    /// Notes whose last save failed, as they were typed. They stay on screen, are tried again every few seconds,
+    /// and have a copy outside the notes folder, so closing the note or quitting the app loses nothing.
+    @Published private(set) var unsaved: [String: Unsaved] = [:]
+    struct Unsaved { var note: Note; let base: Note? }
+    static var retryEvery: TimeInterval = 4
+    private var retryWaiting = false
+    private var deletedHere: Set<String> = []
+    private static var rescueDir: String { AppPaths.stateDir + "/unsaved-notes" }
+
+    private func hold(_ n: Note, base: Note?) {
+        unsaved[n.id] = Unsaved(note: n, base: unsaved[n.id]?.base ?? base)
+        showUnsaved()
+        try? FileManager.default.createDirectory(atPath: Self.rescueDir, withIntermediateDirectories: true)
+        try? Self.render(n).write(toFile: Self.rescueDir + "/" + n.id + ".md", atomically: true, encoding: .utf8)
+        retryLater()
+    }
+    private func release(_ id: String) {
+        guard unsaved[id] != nil else { return }
+        unsaved[id] = nil
+        try? FileManager.default.removeItem(atPath: Self.rescueDir + "/" + id + ".md")
+    }
+    /// The list shows what was typed, not the older words still in the file.
+    private func showUnsaved() {
+        guard !unsaved.isEmpty else { return }
+        for u in unsaved.values {
+            if let i = notes.firstIndex(where: { $0.id == u.note.id }) { notes[i] = u.note } else { notes.append(u.note) }
+        }
+        resort()
+    }
+    private func retryLater() {
+        guard !retryWaiting else { return }
+        retryWaiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryEvery) { [weak self] in
+            self?.retryWaiting = false
+            self?.retryUnsaved()
+        }
+    }
+    func retryUnsaved() {
+        for u in Array(unsaved.values) {
+            let disk = (try? String(contentsOfFile: u.note.path, encoding: .utf8)).flatMap { Self.parse(id: u.note.id, $0) }
+            if let d = disk, !Self.sameWords(d, u.note), u.base.map({ !Self.sameWords(d, $0) }) ?? true {
+                // someone else rewrote the file while these words waited: both are kept, theirs in the file
+                guard keepCopy(id: nil, title: u.note.title, body: u.note.body, label: "not saved in time") != nil else { continue }
+                release(u.note.id)
+                if let i = notes.firstIndex(where: { $0.id == d.id }) { notes[i] = d; resort() }
+            } else { _ = write(u.note) }
+        }
+        if !unsaved.isEmpty { retryLater() }
+    }
+    private static func sameWords(_ a: Note, _ b: Note) -> Bool { a.title == b.title && a.body == b.body }
+
+    /// Copies left by a run that ended before they could be saved go back to waiting for their note.
+    private func takeRescued() {
+        guard !Front.quiet || Self.probing else { return }
+        for f in ((try? FileManager.default.contentsOfDirectory(atPath: Self.rescueDir)) ?? []) where f.hasSuffix(".md") {
+            let path = Self.rescueDir + "/" + f, id = String(f.dropLast(3))
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8), let n = Self.parse(id: id, text) else { continue }
+            let file = notes.first { $0.id == id }
+            func time(_ p: String) -> Date { ((try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
+            // a file edited after the copy was made is someone's newer words, so it is never the base to write over
+            unsaved[id] = Unsaved(note: n, base: file.flatMap { time($0.path) <= time(path) ? $0 : nil })
+        }
+        if !unsaved.isEmpty { retryLater() }
+    }
+
     private var readProblem: String?
     private static let readProblemTag = "Notes could not be read: "
 
@@ -803,7 +917,11 @@ final class NotesStore: ObservableObject {
 
     /// Save a changed note; its reminder follows only a change to when, how
     /// often or what it says, so typing in the body does not touch Reminders.
-    func update(_ n: Note, keepingOtherVersion: Bool = false) {
+    /// False when it could not be written; the words are then held and tried again.
+    @discardableResult
+    func update(_ n: Note, keepingOtherVersion: Bool = false) -> Bool {
+        // an editor closing after its note was deleted here must not bring the note back
+        if deletedHere.contains(n.id), !notes.contains(where: { $0.id == n.id }) { return true }
         // the file as another program left it goes into the history first, so overwriting it loses nothing
         if keepingOtherVersion { NotesSync.shared.commitNow("other app's version") }
         var n = n
@@ -820,11 +938,14 @@ final class NotesStore: ObservableObject {
         if old?.remindAt != n.remindAt || old?.remindRepeat != n.remindRepeat || old?.title != n.title || old?.remindOn != n.remindOn { problem = syncReminder(&n) }
         // pinning or tagging is not editing: keep the file's time, which the hover card reads as "last edited"
         let keepTime = old.map { $0.title == n.title && $0.body == n.body && $0.tags == n.tags } == true ? old?.modified : nil
-        guard write(n) else { return }
+        guard write(n) else { hold(n, base: old); return false }
         if let t = keepTime { try? FileManager.default.setAttributes([.modificationDate: t], ofItemAtPath: n.path) }
-        if let i = notes.firstIndex(where: { $0.id == n.id }) { notes[i] = n; resort() }
+        // a note another app removed while words were being typed in it comes back with them
+        if let i = notes.firstIndex(where: { $0.id == n.id }) { notes[i] = n } else { notes.append(n) }
+        resort()
         // After write, which clears the error line on success.
         if let p = problem { error = p }
+        return true
     }
 
     // ── Changing a few keys of the file as it is now ────────────────────────
@@ -880,6 +1001,8 @@ final class NotesStore: ObservableObject {
             self.error = "\(n.title) could not be removed: \(error.localizedDescription)"; return
         }
         notes.removeAll { $0.id == n.id }
+        deletedHere.insert(n.id)
+        release(n.id)
         removeUnreferencedAttachments(of: n)
         loadTrash()
         NotesSync.shared.commit("delete")
@@ -1131,6 +1254,7 @@ final class NotesStore: ObservableObject {
             let text = Self.render(n)
             try NotesSync.shared.locked { try text.write(toFile: n.path, atomically: true, encoding: .utf8) }
             error = nil
+            release(n.id)
             NotesSync.shared.commit("save")
             return true
         } catch {

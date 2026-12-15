@@ -1137,7 +1137,17 @@ struct NoteRow: View {
     /// A format button: the text edits are made by the text view itself (the same code its keys run); the picture
     /// is fetched here because the note has to store it.
     private func format(_ k: NoteFormat.Kind) {
-        guard let tv = bodyView else { nav.focus = .open(note.id, .body, typing: true); hint("Click into the text, then again"); return }
+        guard let tv = bodyView else {
+            // the text takes the keyboard first, with the cursor at its end, then the edit is made there
+            nav.focus = .open(note.id, .body, typing: true)
+            func whenTyping(_ triesLeft: Int) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if bodyView != nil { format(k) } else if triesLeft > 0 { whenTyping(triesLeft - 1) }
+                }
+            }
+            whenTyping(10)
+            return
+        }
         if k != .image { tv.applyFormat(k); return }
         // the clipboard's picture when it holds one, else a picture chosen from disk
         let pb = NSPasteboard.general
@@ -1146,7 +1156,7 @@ struct NoteRow: View {
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
         panel.message = "Choose a picture for this note"
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         guard panel.runModal() == .OK, let url = panel.url, let d = try? Data(contentsOf: url) else { return }
         pasteImage(d, in: tv)
     }
@@ -1287,8 +1297,7 @@ struct NoteRow: View {
         }
         n.url = n.url.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }
         refused = false
-        notes.update(n, keepingOtherVersion: keepingOther)
-        savedAt = Date()
+        if notes.update(n, keepingOtherVersion: keepingOther) { savedAt = Date() }
     }
 
     /// The expiry and reminder: each reads as an action until it is set, then as its date.
@@ -1377,16 +1386,21 @@ struct NoteRow: View {
     }
 
     private var saveState: some View {
-        Text(hintText ?? (refused ? "Empty notes are not saved" : savedAt.map { "Saved " + age($0) } ?? "Saves as you type"))
-            .font(PT.caption).foregroundStyle(refused || hintText != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+        let stuck = notes.unsaved[note.id] != nil
+        let edited = draft.map { $0 != note } ?? false
+        return Text(hintText ?? (refused ? "Empty notes are not saved" : stuck ? "Not saved, trying again" : edited ? "Edited"
+                                 : savedAt.map { "Saved " + age($0) } ?? "Saves as you type"))
+            .font(PT.caption).foregroundStyle(refused || stuck || hintText != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
             .fixedSize(horizontal: false, vertical: true)
+            .help(stuck ? notes.error ?? "" : "")
+            .onChange(of: stuck) { was, now in if was, !now { savedAt = Date() } }
     }
 
     private func confirmDelete() {
         let a = NSAlert(); a.messageText = "Delete \u{201C}\(note.heading)\u{201D}?"
         a.informativeText = "The file and any reminder it set are removed."
         a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         if a.runModal() == .alertFirstButtonReturn { notes.delete(note) }
     }
 

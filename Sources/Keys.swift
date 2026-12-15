@@ -556,12 +556,30 @@ final class FocusScroll: ObservableObject {
 enum KeyRouter {
     /// Hands a key to the tab that has it. True when the key was used.
     static func handle(_ e: NSEvent, space: String, tab: String?) -> Bool {
+        if tab == "notes", Int(e.keyCode) == kVK_F2 { return renameNote(space: space) }
         guard let k = Key(e) else { return false }
+        // in a list, Tab belongs to the text: it indents the lines, and only elsewhere walks on to the note's next part
+        if k == .tab || k == .backTab, (e.window?.firstResponder as? EditorTextView)?.tabIndents == true { return false }
         switch tab {
         case "notes": return notes(k, space: space, window: e.window)
         case "home": return bulbs(k, space: space, window: e.window)
         case "timers": return timers(k, space: space, window: e.window)
         default: return rows(k, space: space, window: e.window)
+        }
+    }
+
+    /// Whether Tab belongs to what is open on the tab, not to the panel: an open note, until Escape closes it.
+    static func keepsTab(space: String, tab: String?) -> Bool {
+        guard tab == "notes", case .open = NotesNav.forSpace(space).focus else { return false }
+        return true
+    }
+
+    /// F2: the note that is open, or the one with the ring, has its title ready to type over.
+    private static func renameNote(space: String) -> Bool {
+        let nav = NotesNav.forSpace(space)
+        switch nav.focus {
+        case .open(let id, _, _), .row(let id): nav.focus = .open(id, .title, typing: true); return true
+        default: return false
         }
     }
 

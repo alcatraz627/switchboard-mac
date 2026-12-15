@@ -23,6 +23,12 @@ enum ListEdit {
         return r.location == NSNotFound ? nil : (s as NSString).substring(with: r)
     }
 
+    /// Whether a line is a list item: a dash, a number or a task box, at any depth.
+    static func isItem(_ line: String) -> Bool {
+        let l = line.trimmingCharacters(in: .newlines)
+        return item.firstMatch(in: l, range: whole(l)) != nil
+    }
+
     /// The lines a selection touches, without the newline that ends the last one.
     private static func lines(_ text: String, _ sel: NSRange) -> NSRange {
         let ns = text as NSString

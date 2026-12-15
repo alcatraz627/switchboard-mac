@@ -575,7 +575,7 @@ struct TimerRow: View {
         draft = timer.label; editing = true
         EditingState.shared.timer = timer.id
         nav.renaming = timer.id
-        NSApp.activate(ignoringOtherApps: true)
+        Front.activate()
         DispatchQueue.main.async { focused = true }
     }
 

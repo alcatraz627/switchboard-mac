@@ -50,6 +50,7 @@ if /usr/bin/swiftc -O "${SRCS[@]}" -o "$BIN" > "$WORK/compile.log" 2>&1; then
   check "the Ledger tab renders" "$BIN" --snapshot "$WORK/ledger.png" --tab ledger
   check "the Runtime tab renders" "$BIN" --snapshot "$WORK/runtime.png" --tab runtime
   check "the Claude MCP tab renders" "$BIN" --snapshot "$WORK/plugins.png" --tab plugins
+  check "the Tailscale tab renders" "$BIN" --snapshot "$WORK/tailscale.png" --tab tailscale
   check "phone --act: --confirmed is a flag only, keys are unique and enabled" "$BIN" --probe-act
   check "a transcript window says when the hub is down" "$BIN" --probe-transcript
   check "a section hidden in Settings is neither drawn nor read" "$BIN" --probe-visibility
@@ -189,6 +190,7 @@ check "drives.py list emits a JSON array" python3 -c "import json,subprocess;ass
 eq "drives.py refuses to eject the boot disk" 1 "$(rc python3 Resources/lib/drives.py eject disk0)"
 eq "jobs.py disable of an unknown label fails" 1 "$(rc python3 Resources/lib/jobs.py disable com.example.no-such-job)"
 eq "devservers.py kill of a quiet port fails" 1 "$(rc python3 Resources/lib/devservers.py kill 6499)"
+check "access.py: devices, ports, the csync list switch, Undo and the guards (scratch folder, fake tailscale)" python3 tests/access-test.py
 check "remote.py chat command is one ssh line" python3 -c "import json,subprocess;c=json.loads(subprocess.run(['python3','Resources/lib/remote.py','chatcmd','somehost'],capture_output=True,text=True).stdout)['command'];assert c.startswith('ssh -t -F ') and 'csync-somehost' in c and 'read -p' not in c,c"
 eq "wol.py refuses a malformed MAC"         2 "$(rc python3 Resources/lib/wol.py wake not-a-mac)"
 eq "wol.py sends to a well-formed MAC"      0 "$(rc python3 Resources/lib/wol.py wake 02:00:00:00:00:01)"

@@ -478,6 +478,8 @@ struct KitRow<Control: View, Slot: View>: View {
             }
             .padding(.leading, KitCol.lead + (shownIndent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: KitCol.height)
+            // a minimum alone lets a short parent squeeze the row, which runs its second line into the rule below
+            .fixedSize(horizontal: false, vertical: true)
             if let below {
                 below.padding(.leading, KitCol.lead + markInset)
                     .padding(.trailing, KitCol.trail + KitCol.slot + KitCol.gap).padding(.bottom, sc(8))
