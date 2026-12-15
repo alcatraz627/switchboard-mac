@@ -337,7 +337,8 @@ struct AppetiteTab: View {
                 VStack(spacing: 0) {
                     ForEach(Array(offers.enumerated()), id: \.element.about) { i, o in
                         if i > 0 { KitRule() }
-                        row(o.about, o.name, o.icon)
+                        // a three-way control is slow to draw, so each row takes its own turn
+                        InTurn(rows: 5) { row(o.about, o.name, o.icon) }
                     }
                     if defaults {
                         if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")) }
