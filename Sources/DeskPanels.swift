@@ -31,18 +31,33 @@ struct DeskItem: Codable, Equatable {
 /// is carried through untouched: read as a whole, one such entry emptied the list and the next save
 /// wrote that over every panel the owner had.
 enum DeskSave {
-    static func read(_ data: Data) -> (items: [DeskItem], unknown: [Any]) {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return ([], []) }
-        var items: [DeskItem] = [], unknown: [Any] = []
-        for row in rows {
-            if let d = try? JSONSerialization.data(withJSONObject: row, options: .fragmentsAllowed),
-               let item = try? JSONDecoder().decode(DeskItem.self, from: d) { items.append(item) } else { unknown.append(row) }
+    /// `strays` are the cards this build does not know inside a stack it does, by the stack's id.
+    static func read(_ data: Data) -> (items: [DeskItem], unknown: [Any], strays: [String: [Any]]) {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return ([], [], [:]) }
+        var items: [DeskItem] = [], unknown: [Any] = [], strays: [String: [Any]] = [:]
+        func item(_ row: Any) -> DeskItem? {
+            (try? JSONSerialization.data(withJSONObject: row, options: .fragmentsAllowed)).flatMap { try? JSONDecoder().decode(DeskItem.self, from: $0) }
         }
-        return (items, unknown)
+        for row in rows {
+            if let i = item(row) { items.append(i); continue }
+            // a stack with one card from a newer build still shows the others
+            if var stack = row as? [String: Any], let cards = stack["children"] as? [Any], let id = stack["id"] as? String {
+                let odd = cards.filter { item($0) == nil }
+                stack["children"] = cards.filter { item($0) != nil }
+                if odd.count < cards.count, let i = item(stack) { items.append(i); strays[id] = odd; continue }
+            }
+            unknown.append(row)
+        }
+        return (items, unknown, strays)
     }
-    static func write(_ items: [DeskItem], unknown: [Any]) -> Data? {
+    static func write(_ items: [DeskItem], unknown: [Any], strays: [String: [Any]] = [:]) -> Data? {
         guard let d = try? JSONEncoder().encode(items),
-              let rows = (try? JSONSerialization.jsonObject(with: d)) as? [Any] else { return nil }
+              var rows = (try? JSONSerialization.jsonObject(with: d)) as? [Any] else { return nil }
+        for (n, i) in items.enumerated() where i.kind == .stack {
+            guard let odd = strays[i.id], var stack = rows[n] as? [String: Any] else { continue }
+            stack["children"] = (stack["children"] as? [Any] ?? []) + odd
+            rows[n] = stack
+        }
         return try? JSONSerialization.data(withJSONObject: rows + unknown)
     }
 }
@@ -58,6 +73,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
     private(set) var items: [DeskItem] = []
     /// Saved panels from a newer build, kept for it and never shown.
     private var unknown: [Any] = []
+    private var strays: [String: [Any]] = [:]
     private var windows: [String: NSPanel] = [:]
     /// Each card's own view, by the card's key, so events in a stack find the card under them.
     private var cardHosts: [String: NSView] = [:]
@@ -75,10 +91,10 @@ final class DeskPanels: NSObject, NSWindowDelegate {
 
     private func load() {
         guard let d = AppDefaults.store.data(forKey: Self.saveKey) else { return }
-        (items, unknown) = DeskSave.read(d)
+        (items, unknown, strays) = DeskSave.read(d)
     }
     private func save() {
-        if let d = DeskSave.write(items, unknown: unknown) { AppDefaults.store.set(d, forKey: Self.saveKey) }
+        if let d = DeskSave.write(items, unknown: unknown, strays: strays) { AppDefaults.store.set(d, forKey: Self.saveKey) }
     }
 
     /// Whether a page or tab is pinned, on its own or inside a stack.
@@ -486,6 +502,11 @@ func probeDesk() -> [String] {
     check("a panel kind from a newer build loses none of the others", read.items.map(\.id) == ["limits", "notes"])
     check("and is still there after this build saves", again?.items.count == 3
           && ((again?.unknown.first as? [String: Any])?["size"] as? [String: Int]) == ["w": 3])
+    let mixed = #"[{"kind":"stack","id":"s1","onTop":false,"children":[{"kind":"tab","id":"notes","onTop":false},{"kind":"widget","id":"w2","onTop":false}]}]"#
+    let stack = DeskSave.read(Data(mixed.utf8))
+    let stackAgain = DeskSave.write(stack.items, unknown: stack.unknown, strays: stack.strays).map(DeskSave.read)
+    check("a stack with one card from a newer build shows the others and keeps that one",
+          stack.items.first?.children?.map(\.id) == ["notes"] && stack.unknown.isEmpty && (stackAgain?.strays["s1"]?.first as? [String: Any])?["id"] as? String == "w2")
     let real = DeskPanels.saveKey
     DeskPanels.saveKey = "switchboard.deskPanels.probe"
     AppDefaults.store.removeObject(forKey: DeskPanels.saveKey)

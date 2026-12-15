@@ -9,6 +9,12 @@
 - **A timed pace override cannot get stuck.** If its return time is refused, the usual value goes back at once and the row says why.
 - **A note that cannot be saved says so.** It reads "Not saved, trying again", keeps your words, saves them once it can, and brings them back after a restart. Before, it read "Saved" and the words were lost when the note closed.
 - In a note's list, Tab and Shift-Tab indent and outdent; anywhere else Tab still walks the note's parts. F2 renames the note, ⌘Y redoes, and a format button works without a click into the text first.
+- **Find in a note.** ⌘F in its text opens a line above it with the number of matches. Return or ⌘G goes to the next, Shift goes back, and Esc returns to the text with the match selected.
+- Several pictures can be pasted, dropped or picked at once. One over 20 MB is left out, and one over 5 MB is mentioned, because notes sync.
+- ⌘Z takes back a version you restored from a note's history, and undo leaves the cursor where the change was.
+- A narrow panel no longer cuts an open note off at both sides.
+- Undo in the Tailscale tab lets in only the devices it named. If the list changed after it asked, nothing is undone.
+- A timer or a pace override started right after a slider moves keeps the new number. Words that could not be saved wait for their own notes folder, even when you pick another one.
 - Reading a note shows quotes, rules, nested lists and all six heading sizes; the Quote button's own lines used to show as plain text. Misspelled words are underlined while you write.
 - A note shows "Edited" until its save lands, and the cursor stays on its words when another app changes the text around it.
 - **Done by, daytime.** The weekly pace can have a separate number for the hours outside overnight. None leaves the day alone.

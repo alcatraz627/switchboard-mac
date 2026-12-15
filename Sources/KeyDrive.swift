@@ -319,8 +319,38 @@ final class KeyDrive {
             let used = lm.usedRect(for: tc).height
             self.check(sv.frame.height >= min(460 * UIScale.text, used) - 1, "scroll view \(Int(sv.frame.height)) for \(Int(used)) of text")
             self.nav2.focus = .none
-            self.nav.focus = .none
             self.window2.orderOut(nil)
+            tv.setSelectedRange(NSRange(location: 0, length: 0))
+            self.key(kVK_ANSI_F, .command, chars: "f")
+        }
+        step("⌘F in the text opens the find line and gives it the keyboard") {
+            self.check(self.nav.find != nil && self.editing?.isFieldEditor == true, "\(String(describing: self.responder))")
+            self.type("LINE")
+        }
+        step("typing finds every match, and Return steps to the next") {
+            self.check(self.nav.find?.matches.count == 14 && self.nav.find?.at == 0, "\(self.nav.find?.matches.count ?? -1) at \(self.nav.find?.at ?? -1)")
+            self.key(kVK_Return)
+        }
+        step("Escape closes the find line and the text has the keyboard, on the second match") {
+            self.check(self.nav.find?.at == 1, "\(self.nav.find?.at ?? -1)")
+            self.key(kVK_Escape)
+        }
+        step("the note is still open for typing") {
+            let picked = self.editing.map { ($0.string as NSString).substring(with: $0.selectedRange()) }
+            self.check(self.nav.find == nil && picked == "line", picked ?? "no field")
+            self.beforeRestore = self.editing?.string ?? ""
+            guard var n = self.store.live.first(where: { $0.title == "Alpha more" }) else { self.check(false, "no note"); return }
+            n.body = "a version from before"
+            self.store.update(n)
+        }
+        step("text brought in from outside shows in the editor, and one ⌘Z takes it back") {
+            self.check(self.editing?.string == "a version from before", self.editing?.string ?? "no field")
+            self.check(self.editing?.font?.pointSize == 12 * UIScale.text, "\(self.editing?.font?.pointSize ?? 0) pt")
+            self.editing?.undoManager?.undo()
+        }
+        step("the words from before are back, whole") {
+            self.check(self.editing?.string == self.beforeRestore, self.editing?.string ?? "no field")
+            self.nav.focus = .none
             self.showTimers()
         }
 
@@ -528,6 +558,7 @@ final class KeyDrive {
     private var editing2: NSTextView? { (window2?.firstResponder as? NSTextView).flatMap { $0.isEditable ? $0 : nil } }
 
     private var window2: NSWindow!
+    private var beforeRestore = ""
     private var nav2: NotesNav { NotesNav.forSpace("drive2") }
 
     /// A second window on the same notes, as a pinned Notes tab is beside the panel.

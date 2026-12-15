@@ -128,10 +128,23 @@ enum NoteFormat {
         guard let rep = NSBitmapImageRep(data: data), let png = rep.representation(using: .png, properties: [:]) else { return nil }
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
-        let rel = "attachments/\(noteID)-\(f.string(from: now)).png"
+        // several pictures pasted at once share a second, and none may land on another
+        let stem = "attachments/\(noteID)-\(f.string(from: now))"
+        var rel = stem + ".png", n = 2
+        while FileManager.default.fileExists(atPath: dir + "/" + rel) { rel = "\(stem)-\(n).png"; n += 1 }
         try? FileManager.default.createDirectory(atPath: dir + "/attachments", withIntermediateDirectories: true)
         guard (try? png.write(to: URL(fileURLWithPath: dir + "/" + rel))) != nil else { return nil }
         return rel
+    }
+}
+
+/// How a picture's size is taken before it goes into a note. What counts is the file; a copied screenshot arrives
+/// uncompressed and is far smaller once saved, so it is never refused for that.
+enum PictureSize {
+    case fine, large, tooBig
+    static func of(_ d: Data) -> PictureSize {
+        if d.starts(with: [0x49, 0x49, 0x2A, 0]) || d.starts(with: [0x4D, 0x4D, 0, 0x2A]) { return .fine }
+        return d.count > 20_000_000 ? .tooBig : d.count > 5_000_000 ? .large : .fine
     }
 }
 
@@ -233,12 +246,21 @@ func probeFormat() -> [String] {
     let pb = NSPasteboard(name: NSPasteboard.Name("sb-probe-\(getpid())"))
     pb.clearContents()
     pb.writeObjects([URL(fileURLWithPath: shot) as NSURL, shot as NSString])
-    check("a copied picture file pastes as the picture, not its path", EditorTextView.pastedImageFile(pb).flatMap { NSBitmapImageRep(data: $0) } != nil)
+    check("a copied picture file pastes as the picture, not its path", EditorTextView.pastedImageFiles(pb).first.flatMap { NSBitmapImageRep(data: $0) } != nil)
+    pb.clearContents()
+    pb.writeObjects([URL(fileURLWithPath: shot) as NSURL, URL(fileURLWithPath: NSTemporaryDirectory() + "notes.txt") as NSURL, URL(fileURLWithPath: shot) as NSURL])
+    check("every picture file copied is taken, and only the pictures", EditorTextView.pastedImageFiles(pb).count == 2, "\(EditorTextView.pastedImageFiles(pb).count)")
     pb.clearContents()
     pb.writeObjects([URL(fileURLWithPath: NSTemporaryDirectory() + "notes.txt") as NSURL])
-    check("a copied text file is left to paste as text", EditorTextView.pastedImageFile(pb) == nil)
+    check("a copied text file is left to paste as text", EditorTextView.pastedImageFiles(pb).isEmpty)
     pb.releaseGlobally()
     try? FileManager.default.removeItem(atPath: shot)
+    check("a picture over 20 MB is refused, over 5 MB mentioned, and a copied screenshot is neither",
+          PictureSize.of(Data(count: 20_000_001)) == .tooBig && PictureSize.of(Data(count: 5_000_001)) == .large && PictureSize.of(Data(count: 10)) == .fine
+          && PictureSize.of(Data([0x4D, 0x4D, 0, 0x2A]) + Data(count: 60_000_000)) == .fine)
+    check("find counts every match, case and accents aside, and none of nothing",
+          NoteFind.ranges(of: "cafe", in: "Café, cafe 😀 CAFE").map(\.location) == [0, 6, 14] && NoteFind.ranges(of: "", in: "a").isEmpty,
+          "\(NoteFind.ranges(of: "cafe", in: "Café, cafe 😀 CAFE"))")
     let w = NoteFormat.wrap("buy milk", NSRange(location: 4, length: 4), "**")
     check("bold wraps the selection and keeps it selected", w == .init(text: "buy **milk**", selection: NSRange(location: 6, length: 4)), "\(w)")
     let u = NoteFormat.wrap("buy **milk**", NSRange(location: 4, length: 8), "**")
@@ -262,6 +284,8 @@ func probeFormat() -> [String] {
     let rel = NoteFormat.savePNG(tiff, noteID: "n1", dir: dir, now: Date(timeIntervalSince1970: 0))
     check("a pasted picture is saved as PNG under attachments, named for the note", rel?.hasPrefix("attachments/n1-") == true
           && rel.map { FileManager.default.fileExists(atPath: dir + "/" + $0) } == true, rel ?? "nil")
+    let twin = NoteFormat.savePNG(tiff, noteID: "n1", dir: dir, now: Date(timeIntervalSince1970: 0))
+    check("a second picture in the same second gets a name of its own", twin != nil && twin != rel, twin ?? "nil")
     try? FileManager.default.removeItem(atPath: dir)
 
     // Many shapes, the same promises: the selection stays inside the text, a wrap adds or

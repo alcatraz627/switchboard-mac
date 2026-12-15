@@ -68,14 +68,17 @@ final class KeepwarmStore: ObservableObject {
     private var queued: KeepwarmPreview.Trial?
 
     func want(_ t: KeepwarmPreview.Trial, now: Date) {
-        if trial == t && now.timeIntervalSince(at) < 300 { return }
+        // asked first: while another picture is being made, the one on screen is about to be replaced by it
         if busy { queued = t; return }
+        if trial == t && now.timeIntervalSince(at) < 300 { return }
         busy = true
         DispatchQueue.global(qos: .utility).async {
             let v = KeepwarmPreview.run(t)
             DispatchQueue.main.async {
                 self.value = v; self.trial = t; self.at = now; self.busy = false
-                if let next = self.queued, next != t { self.queued = nil; self.want(next, now: Date()) }
+                let next = self.queued
+                self.queued = nil
+                if let next, next != t { self.want(next, now: Date()) }
             }
         }
     }

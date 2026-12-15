@@ -319,6 +319,8 @@ final class NotesNav: ObservableObject {
     @Published var draftColor: String?
     /// The open note's expiry, reminder or colour picker, while it shows.
     @Published var picker: NoteBlock?
+    /// Find in the open note, while its line shows.
+    @Published var find: NoteFind?
     /// Which field of the new note was last typed in.
     var composeField: NoteBlock = .title
     /// Where the cursor lands when typing moves into a note from outside.
@@ -557,6 +559,7 @@ enum KeyRouter {
     /// Hands a key to the tab that has it. True when the key was used.
     static func handle(_ e: NSEvent, space: String, tab: String?) -> Bool {
         if tab == "notes", Int(e.keyCode) == kVK_F2 { return renameNote(space: space) }
+        if let used = find(e, space: space, tab: tab) { return used }
         guard let k = Key(e) else { return false }
         // in a list, Tab belongs to the text: it indents the lines, and only elsewhere walks on to the note's next part
         if k == .tab || k == .backTab, (e.window?.firstResponder as? EditorTextView)?.tabIndents == true { return false }
@@ -566,6 +569,29 @@ enum KeyRouter {
         case "timers": return timers(k, space: space, window: e.window)
         default: return rows(k, space: space, window: e.window)
         }
+    }
+
+    /// Find in the open note. ⌘F in its text opens the find line, ⌘G and ⇧⌘G step; on the line itself Return steps,
+    /// Escape closes it, and every other key is typed. Nil when the key has nothing to do with finding.
+    static func find(_ e: NSEvent, space: String, tab: String?) -> Bool? {
+        guard tab == "notes" else { return nil }
+        let nav = NotesNav.forSpace(space), code = Int(e.keyCode)
+        let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+        let field = e.window?.firstResponder as? NSTextView
+        let body = (field as? EditorTextView).flatMap { $0.isEditable && !$0.isFieldEditor ? $0 : nil }
+        if mods == .command, code == kVK_ANSI_F {
+            if let f = nav.find { f.focusTick += 1; return true }
+            guard let body, case .open(_, .body, typing: true) = nav.focus else { return nil }
+            nav.find = NoteFind(in: body)
+            return true
+        }
+        guard let f = nav.find else { return nil }
+        if code == kVK_ANSI_G, mods == .command || mods == [.command, .shift] { f.step(mods.contains(.shift) ? -1 : 1); return true }
+        guard body == nil, field?.isEditable == true else { return nil }
+        if code == kVK_Return, mods.isEmpty || mods == .shift { f.step(mods.contains(.shift) ? -1 : 1); return true }
+        if code == kVK_Escape { f.closeTick += 1; return true }
+        // Tab and ⌘↩ still walk the note and save it
+        return code == kVK_Tab || mods.contains(.command) ? nil : false
     }
 
     /// Whether Tab belongs to what is open on the tab, not to the panel: an open note, until Escape closes it.

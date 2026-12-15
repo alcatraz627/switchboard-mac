@@ -694,6 +694,13 @@ final class PolicyStore: ObservableObject {
         send(key, args, showing: value)
     }
 
+    /// A timer on a row builds on the value under it: a number still waiting is written first, and neither the
+    /// timer nor that number is skipped as out of date.
+    private func writeTimer(_ key: String, _ args: [String]) {
+        release(key)
+        send(key, args, showing: pending[key]?.target ?? nil, always: true)
+    }
+
     /// Writes made on a key, counting from one: the queue skips a write a newer one has already replaced,
     /// so a change made while an earlier one is still running is the one that ends up stored.
     private var generation: [String: Int] = [:]
@@ -701,19 +708,19 @@ final class PolicyStore: ObservableObject {
     /// Writes on a key that have been asked for and have not finished (a skipped one counts until it is passed).
     private var outstanding: [String: Int] = [:]
 
-    private func send(_ key: String, _ args: [String], showing value: PolicyValue?) {
+    private func send(_ key: String, _ args: [String], showing value: PolicyValue?, always: Bool = false) {
         busyKey = key
         pending[key] = PendingChange(target: value, since: pending[key]?.since ?? Date())
         lastArgs[key] = args
         outstanding[key, default: 0] += 1
         generationLock.lock()
-        let mine = (generation[key] ?? 0) + 1
+        let mine = (generation[key] ?? 0) + (always ? 0 : 1)
         generation[key] = mine
         generationLock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
             self.generationLock.lock()
-            let stillLatest = self.generation[key] == mine
+            let stillLatest = always || self.generation[key] == mine
             self.generationLock.unlock()
             // A write a newer one has replaced is not sent; the newer one is behind it in this queue.
             let r = stillLatest ? PolicyCLI.run(args) : nil
@@ -779,6 +786,12 @@ final class PolicyStore: ObservableObject {
         stages[item.key]?.value ?? (pending[item.key]?.target ?? nil) ?? item.value
     }
 
+    /// The number a timed override goes back to: the one the owner last chose, even when it is not stored yet.
+    func usual(_ key: String) -> Double? {
+        guard let i = items.first(where: { $0.key == key }), case .number(let v) = shown(i) else { return nil }
+        return v
+    }
+
     /// Whether this key has a number waiting out its pause.
     func isHeld(_ key: String) -> Bool { held[key] != nil }
 
@@ -833,18 +846,18 @@ final class PolicyStore: ObservableObject {
 
     func snooze(_ item: PolicyItem, seconds: Int, then: PolicyValue) {
         let dur = seconds % 86400 == 0 ? "\(seconds / 86400)d" : "\(seconds / 60)m"
-        write(item.key, ["snooze", item.key, "--for", dur, "--then", then.cli] + scope.cliArgs)
+        writeTimer(item.key, ["snooze", item.key, "--for", dur, "--then", then.cli] + scope.cliArgs)
     }
 
     func snoozeTonight(_ item: PolicyItem, then: PolicyValue) {
-        write(item.key, ["snooze", item.key, "--until", "today", "--then", then.cli] + scope.cliArgs)
+        writeTimer(item.key, ["snooze", item.key, "--until", "today", "--then", then.cli] + scope.cliArgs)
     }
 
     /// Cancels the snooze where it lives: a repo view can show one inherited
     /// from Everywhere, and cancelling at the repo would leave it running.
     func cancelSnooze(_ item: PolicyItem) {
         let args = item.snooze?.scope == "global" ? PolicyScope.global.cliArgs : scope.cliArgs
-        write(item.key, ["unsnooze", item.key] + args)
+        writeTimer(item.key, ["unsnooze", item.key] + args)
     }
 
     /// Uses other values everywhere until a set time, after which each goes back to its usual one.

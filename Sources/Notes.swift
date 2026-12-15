@@ -161,6 +161,25 @@ func probeNotes() -> String {
     wait { s.unsaved.isEmpty }
     check("words another app wrote meanwhile are never overwritten", file(stuck).contains("theirs")
           && s.notes.contains { $0.body == "mine, stuck again" && $0.id != stuck.id }, file(stuck))
+    // another folder is picked in Settings while words wait: they stay waiting for their own folder
+    let firstDir = NotesStore.dir, otherDir = AppPaths.stateDir + "/other-notes", pickedFolder = NotesStore.defaults.string(forKey: NotesStore.folderKey)
+    try? FileManager.default.createDirectory(atPath: otherDir, withIntermediateDirectories: true)
+    var away = s.add(title: "Away", body: "at home")!
+    let awayPath = away.path
+    lock(true)
+    away.body = "typed before the folder changed"
+    s.update(away)
+    NotesStore.defaults.set(otherDir, forKey: NotesStore.folderKey)
+    s.retryUnsaved()
+    let restarted = NotesStore(); restarted.load()
+    check("words waiting for one folder are never written into another, before or after a restart",
+          ((try? FileManager.default.contentsOfDirectory(atPath: otherDir)) ?? []).filter { $0.hasSuffix(".md") }.isEmpty
+          && s.unsaved[away.id]?.dir == firstDir && restarted.unsaved[away.id]?.dir == firstDir && !restarted.notes.contains { $0.id == away.id })
+    NotesStore.defaults.set(pickedFolder, forKey: NotesStore.folderKey)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: firstDir)
+    s.load()
+    wait { s.unsaved.isEmpty && restarted.unsaved.isEmpty }
+    check("and they are written once their folder is back", ((try? String(contentsOfFile: awayPath, encoding: .utf8)) ?? "").contains("typed before the folder changed"))
     var swept = s.add(title: "Swept", body: "before")!
     try? FileManager.default.removeItem(atPath: swept.path)
     s.load()
@@ -674,28 +693,31 @@ final class NotesStore: ObservableObject {
     /// Notes whose last save failed, as they were typed. They stay on screen, are tried again every few seconds,
     /// and have a copy outside the notes folder, so closing the note or quitting the app loses nothing.
     @Published private(set) var unsaved: [String: Unsaved] = [:]
-    struct Unsaved { var note: Note; let base: Note? }
+    /// `dir` is the folder the note belongs to: picking another folder in Settings must not send the words there.
+    struct Unsaved { var note: Note; let base: Note?; var dir = NotesStore.dir }
     static var retryEvery: TimeInterval = 4
     private var retryWaiting = false
     private var deletedHere: Set<String> = []
     private static var rescueDir: String { AppPaths.stateDir + "/unsaved-notes" }
 
     private func hold(_ n: Note, base: Note?) {
-        unsaved[n.id] = Unsaved(note: n, base: unsaved[n.id]?.base ?? base)
+        let dir = unsaved[n.id]?.dir ?? Self.dir
+        unsaved[n.id] = Unsaved(note: n, base: unsaved[n.id]?.base ?? base, dir: dir)
         showUnsaved()
         try? FileManager.default.createDirectory(atPath: Self.rescueDir, withIntermediateDirectories: true)
         try? Self.render(n).write(toFile: Self.rescueDir + "/" + n.id + ".md", atomically: true, encoding: .utf8)
+        try? dir.write(toFile: Self.rescueDir + "/" + n.id + ".folder", atomically: true, encoding: .utf8)
         retryLater()
     }
     private func release(_ id: String) {
         guard unsaved[id] != nil else { return }
         unsaved[id] = nil
-        try? FileManager.default.removeItem(atPath: Self.rescueDir + "/" + id + ".md")
+        for kind in [".md", ".folder"] { try? FileManager.default.removeItem(atPath: Self.rescueDir + "/" + id + kind) }
     }
     /// The list shows what was typed, not the older words still in the file.
     private func showUnsaved() {
         guard !unsaved.isEmpty else { return }
-        for u in unsaved.values {
+        for u in unsaved.values where u.dir == Self.dir {
             if let i = notes.firstIndex(where: { $0.id == u.note.id }) { notes[i] = u.note } else { notes.append(u.note) }
         }
         resort()
@@ -709,14 +731,21 @@ final class NotesStore: ObservableObject {
         }
     }
     func retryUnsaved() {
-        for u in Array(unsaved.values) {
-            let disk = (try? String(contentsOfFile: u.note.path, encoding: .utf8)).flatMap { Self.parse(id: u.note.id, $0) }
-            if let d = disk, !Self.sameWords(d, u.note), u.base.map({ !Self.sameWords(d, $0) }) ?? true {
+        // words for a folder that is not the chosen one wait until it is chosen again
+        for u in Array(unsaved.values) where u.dir == Self.dir {
+            // the look at the file and the write are one turn of the lock, so a sync cannot land between them and be written over
+            let rewritten: Note? = NotesSync.shared.locked {
+                let disk = (try? String(contentsOfFile: u.note.path, encoding: .utf8)).flatMap { Self.parse(id: u.note.id, $0) }
+                if let d = disk, !Self.sameWords(d, u.note), u.base.map({ !Self.sameWords(d, $0) }) ?? true { return d }
+                _ = write(u.note)
+                return nil
+            }
+            if let d = rewritten {
                 // someone else rewrote the file while these words waited: both are kept, theirs in the file
                 guard keepCopy(id: nil, title: u.note.title, body: u.note.body, label: "not saved in time") != nil else { continue }
                 release(u.note.id)
                 if let i = notes.firstIndex(where: { $0.id == d.id }) { notes[i] = d; resort() }
-            } else { _ = write(u.note) }
+            }
         }
         if !unsaved.isEmpty { retryLater() }
     }
@@ -728,10 +757,11 @@ final class NotesStore: ObservableObject {
         for f in ((try? FileManager.default.contentsOfDirectory(atPath: Self.rescueDir)) ?? []) where f.hasSuffix(".md") {
             let path = Self.rescueDir + "/" + f, id = String(f.dropLast(3))
             guard let text = try? String(contentsOfFile: path, encoding: .utf8), let n = Self.parse(id: id, text) else { continue }
-            let file = notes.first { $0.id == id }
+            let home = (try? String(contentsOfFile: Self.rescueDir + "/" + id + ".folder", encoding: .utf8)) ?? Self.dir
+            let file = home == Self.dir ? notes.first { $0.id == id } : nil
             func time(_ p: String) -> Date { ((try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
             // a file edited after the copy was made is someone's newer words, so it is never the base to write over
-            unsaved[id] = Unsaved(note: n, base: file.flatMap { time($0.path) <= time(path) ? $0 : nil })
+            unsaved[id] = Unsaved(note: n, base: file.flatMap { time($0.path) <= time(path) ? $0 : nil }, dir: home)
         }
         if !unsaved.isEmpty { retryLater() }
     }

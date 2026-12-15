@@ -2111,6 +2111,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             return true
         }
         if reg.handle(e) { return true }
+        // before the panel's own ⌘F, which would leave the note for the search box
+        if KeyRouter.find(e, space: ScrollTargets.space, tab: currentTab) == true { return true }
         if zoneKey(e) { return true }
         let o = tabOrder
         switch PanelNav.move(e, current: currentTab, tabs: o.tabs, spaces: o.spaces, jumping: PanelKeys.shared.jumping) {

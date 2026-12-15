@@ -251,6 +251,19 @@ t = Date(); store.reload(); settle(t)
 check("an override started while a number waits ends up as the override", item(aim)?.value == .number(60) && item(aim)?.snooze != nil, "\(String(describing: item(aim)?.value))")
 t = Date(); store.endTimed([item(aim)!], failure: "usage-pace-override"); settle(t)
 
+// a timer set on a row right after its number moved keeps both: the number now, the other value later
+PolicyStore.pause = 1
+let hold = item(gate)!
+PolicyCLI.forgetSent()
+store.set(hold, .number(lo + 2)); pumpFor(0.05)
+t = Date(); store.snooze(hold, seconds: 7200, then: .number(lo + 3)); settle(t)
+t = Date(); store.reload(); settle(t)
+check("a timer started while a number waits stores the number and the timer", item(gate)?.value == .number(lo + 2) && item(gate)?.snooze != nil, "\(String(describing: item(gate)?.value)), \(String(describing: item(gate)?.snooze))")
+t = Date(); store.cancelSnooze(item(gate)!); settle(t)
+store.set(item(aim)!, .number(81))
+check("an override goes back to the number just chosen, stored or not", store.usual(aim) == 81, "\(String(describing: store.usual(aim)))")
+t = Date(); store.flushHeld(); settle(t)
+
 // a refusal puts the old value back and says why on the row
 PolicyStore.pause = 0.2
 let kept = item(gate)!.value

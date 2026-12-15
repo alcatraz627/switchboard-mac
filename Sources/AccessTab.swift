@@ -169,10 +169,12 @@ enum AccessTab {
         let undo = dict(a["undo"])
         if flag(undo, "available") {
             let letsIn = list(undo["lets_in"]).map { str($0, "name") }
+            // the answer names the devices the question named, so a list that changed meanwhile is not undone
+            let ids = list(undo["lets_in"]).map { str($0, "node") }.joined(separator: ",")
             let at = (undo["at"] as? Double).map { Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened) } ?? ""
             var r = row("Last change", key: "tail-undo", word: "", tint: nil, note: at, tip: "Bring back the list before it")
             r.showsBadge = false
-            r.buttons = [RowButton(label: "Undo", kind: .run { run(letsIn.isEmpty ? ["undo"] : ["undo", "--confirmed"]) },
+            r.buttons = [RowButton(label: "Undo", kind: .run { run(letsIn.isEmpty ? ["undo"] : ["undo", ids, "--confirmed"]) },
                                    help: "Bring back the earlier list", icon: "arrow.uturn.backward", words: true, doing: "undo the change",
                                    confirm: letsIn.isEmpty ? nil : "Undo lets \(ListFormatter.localizedString(byJoining: letsIn)) back in. Go ahead?")]
             rows.append(r)

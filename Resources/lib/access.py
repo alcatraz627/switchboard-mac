@@ -8,7 +8,8 @@ come from the machine when it is asked, never from this file.
   access.py list                   JSON: devices, apps with who can open each and what checks
                                    that, what is published to the internet, each source's state
   access.py set <node-id> on|off   put a device on csync's list or take it off ("on" needs --confirmed)
-  access.py undo                   bring back the list as it was before the last change
+  access.py undo [ids]             bring back the list as it was before the last change; when that lets devices
+                                   back in, it needs their ids, comma separated, and --confirmed
 
 A change is written whole, the old file is kept for Undo, the csync agent is restarted, and
 the change counts only once the agent's log shows it loaded the list just written; if not, the
@@ -562,7 +563,7 @@ def set_device(cfg, node, action, confirmed):
             if node not in here:
                 return done(cfg, changed=False)
             entries = [e for e in entries if str(e.get("node") or "").strip() != node]
-            if not entries:
+            if not listed_nodes(entries):
                 return fail("The list cannot be left empty.")
         err = commit(cfg, render(entries, extra), lambda old: old, len(listed_nodes(entries)))
         return fail(err) if err else done(cfg, changed=True)
@@ -570,7 +571,9 @@ def set_device(cfg, node, action, confirmed):
         lock.close()
 
 
-def undo(cfg, confirmed):
+def undo(cfg, agreed):
+    """Bring the earlier list back. `agreed` is the devices the owner was told it lets in: the list can change
+    between the question and the answer, and a yes about one device is never a yes about another."""
     lock = locked(cfg)
     try:
         before = read_bytes(prev_path(cfg))
@@ -585,8 +588,11 @@ def undo(cfg, confirmed):
         entries, _, why = current(cfg)
         if why:
             return fail(why)
-        if listed_nodes(old_entries) - listed_nodes(entries) and not confirmed:
+        lets_in = listed_nodes(old_entries) - listed_nodes(entries)
+        if lets_in and not agreed:
             return fail("Undoing this lets a device back in, which needs a confirmation first.")
+        if lets_in - agreed:
+            return fail("The list changed since you were asked, so nothing was undone. Check it and try again.")
         if not listed_nodes(old_entries):
             return fail("The list cannot be left empty.")
         err = commit(cfg, before, lambda old: None, len(listed_nodes(old_entries)))
@@ -613,8 +619,8 @@ def main():
         return
     if cmd == "set" and len(a) == 3:
         out = set_device(cfg, a[1], a[2], confirmed)
-    elif cmd == "undo" and len(a) == 1:
-        out = undo(cfg, confirmed)
+    elif cmd == "undo" and len(a) <= 2:
+        out = undo(cfg, {n for n in a[1].split(",") if n} if confirmed and len(a) == 2 else set())
     else:
         print(__doc__)
         sys.exit(0 if cmd in ("help", "-h", "--help") else 64)

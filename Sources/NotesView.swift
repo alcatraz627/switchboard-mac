@@ -546,7 +546,12 @@ struct NoteRow: View {
                 if o { begin() } else { leave() }
                 if o { EditingState.shared.note = note.id } else if EditingState.shared.note == note.id { EditingState.shared.note = nil }
             }
-            .onChange(of: nav.focus) { _ in syncFields() }
+            .onChange(of: nav.focus) { _ in
+                // the find line belongs to a body being typed in
+                if open, nav.find != nil, nav.focus != .open(note.id, .body, typing: true) { nav.find?.clear(); nav.find = nil }
+                syncFields()
+            }
+            .onChange(of: draft?.body) { _ in if open { nav.find?.refresh() } }
             .onChange(of: focus) { f in
                 // a click into a field of this note: the keyboard is here, typing
                 guard let f, let s = openState else { return }
@@ -980,10 +985,10 @@ struct NoteRow: View {
                 if reading {
                     readView(d)
                 } else {
-                    formatRow
+                    if let find = nav.find { NoteFindBar(find: find) { closeFind() } } else { formatRow }
                     NoteSheet(title: d.title, text: d.body, focus: $focus, bodyMax: takeover ? 460 : 220, editable: openState?.typing ?? true, caret: nav.caret,
                               onClickReadOnly: { f in nav.focus = .open(note.id, f == .title ? .title : .body, typing: true) },
-                              onSave: { save(asked: true) }, onStep: { step($0) }, onDelete: { confirmDelete() }, onImage: { d, tv in pasteImage(d, in: tv) })
+                              onSave: { save(asked: true) }, onStep: { step($0) }, onDelete: { confirmDelete() }, onImage: { d, tv in pasteImages(d, in: tv) })
                         .frame(minHeight: takeover ? 220 : 0, alignment: .top)
                 }
                 // tags as chips; the box after them takes the next one (comma or Return), ⌫ on an empty box drops the last
@@ -1101,15 +1106,23 @@ struct NoteRow: View {
 
     /// Every edit is also a key; the line is where they are found. Icons with words when the width allows.
     private var formatRow: some View {
-        HStack(spacing: 4) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) { ForEach(Self.tools, id: \.text) { t in tool(t, words: Self.wordy.contains(t.kind)) } }
-                HStack(spacing: 4) { ForEach(Self.tools, id: \.text) { t in tool(t, words: false) } }
-            }
-            Spacer(minLength: 4)
-            HStack(spacing: 4) { KeyPill(text: "⌘↩"); Text("save").font(PT.caption).foregroundStyle(.tertiary) }
+        // the save key goes first when the panel is narrow: a line wider than the panel pushes the whole note past its edges
+        ViewThatFits(in: .horizontal) {
+            toolLine(words: true, save: true)
+            toolLine(words: false, save: true)
+            toolLine(words: false, save: false)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8).padding(.top, 7)
+    }
+    private func toolLine(words: Bool, save: Bool) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Self.tools, id: \.text) { t in tool(t, words: words && Self.wordy.contains(t.kind)) }
+            if save {
+                Spacer(minLength: 4)
+                HStack(spacing: 4) { KeyPill(text: "⌘↩"); Text("save").font(PT.caption).foregroundStyle(.tertiary).fixedSize() }
+            }
+        }
     }
     /// The tools that carry their word while there is room; the rest are glyphs.
     private static let wordy: Set<NoteFormat.Kind> = [.task, .link, .image]
@@ -1151,29 +1164,44 @@ struct NoteRow: View {
         if k != .image { tv.applyFormat(k); return }
         // the clipboard's picture when it holds one, else a picture chosen from disk
         let pb = NSPasteboard.general
-        if let d = EditorTextView.pastedImageFile(pb) ?? pb.data(forType: .png) ?? pb.data(forType: .tiff) { pasteImage(d, in: tv); return }
+        let files = EditorTextView.pastedImageFiles(pb)
+        if !files.isEmpty { pasteImages(files, in: tv); return }
+        if let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) { pasteImages([d], in: tv); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a picture for this note"
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose pictures for this note"
         Front.activate()
-        guard panel.runModal() == .OK, let url = panel.url, let d = try? Data(contentsOf: url) else { return }
-        pasteImage(d, in: tv)
+        guard panel.runModal() == .OK else { return }
+        pasteImages(panel.urls.compactMap { try? Data(contentsOf: $0) }, in: tv)
     }
 
-    /// One replacement of the whole text, so undo takes it back in one step.
-    private func apply(_ e: NoteFormat.Edit, to tv: NSTextView) {
-        let all = NSRange(location: 0, length: (tv.string as NSString).length)
-        guard tv.shouldChangeText(in: all, replacementString: e.text) else { return }
-        tv.replaceCharacters(in: all, with: e.text)
-        tv.didChangeText()
-        tv.setSelectedRange(e.selection)
+    /// Saves each picture beside the notes and links it, one undo step apiece. Notes sync to the phone and the Pi,
+    /// so a file over 20 MB is left out and one over 5 MB is mentioned.
+    private func pasteImages(_ all: [Data], in tv: EditorTextView) {
+        var added = 0, big = 0, refused = 0
+        for d in all {
+            switch PictureSize.of(d) {
+            case .tooBig: refused += 1; continue
+            case .large: big += 1
+            case .fine: break
+            }
+            guard let rel = NoteFormat.savePNG(d, noteID: note.id, dir: NotesStore.dir) else { refused += 1; continue }
+            let e = NoteFormat.image(tv.string, tv.selectedRange(), path: rel, name: "picture")
+            LineEdit.apply(LineEdit.change(from: tv.string, to: e.text, selection: e.selection), to: tv)
+            added += 1
+        }
+        if added > 0 { NotesSync.shared.commit("picture") }
+        if refused > 0 { hint(all.count == 1 ? "Picture not added: over 20 MB or unreadable" : "\(refused) of \(all.count) not added: over 20 MB or unreadable") }
+        else if big > 0 { hint("Added. Over 5 MB, so it syncs slowly") }
     }
 
-    private func pasteImage(_ d: Data, in tv: EditorTextView) {
-        guard let rel = NoteFormat.savePNG(d, noteID: note.id, dir: NotesStore.dir) else { hint("The picture could not be saved"); return }
-        apply(NoteFormat.image(tv.string, tv.selectedRange(), path: rel, name: "picture"), to: tv)
-        NotesSync.shared.commit("picture")
+    /// The find line goes and the keyboard returns to the text, at the match it was on.
+    private func closeFind() {
+        nav.find?.giveBack()
+        nav.find?.clear()
+        nav.find = nil
+        syncFields()
     }
 
     /// ⌥⌘↑ and ⌥⌘↓: the note before or after this one in the list, opened for typing.

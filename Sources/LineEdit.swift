@@ -59,10 +59,25 @@ enum LineEdit {
                     selection: NSRange(location: sel.location + b.length + 1, length: sel.length))
     }
 
+    /// The smallest edit that turns one text into another, so undo lands where the change was and not at the end of the note.
+    static func change(from old: String, to new: String, selection: NSRange) -> Edit {
+        let a = old as NSString, b = new as NSString
+        let most = min(a.length, b.length)
+        var head = 0, tail = 0
+        while head < most, a.character(at: head) == b.character(at: head) { head += 1 }
+        while tail < most - head, a.character(at: a.length - 1 - tail) == b.character(at: b.length - 1 - tail) { tail += 1 }
+        // an emoji is two units: never cut between them
+        if head > 0, UTF16.isLeadSurrogate(a.character(at: head - 1)) { head -= 1 }
+        if tail > 0, UTF16.isTrailSurrogate(a.character(at: a.length - tail)) { tail -= 1 }
+        return Edit(range: NSRange(location: head, length: a.length - tail - head),
+                    replacement: b.substring(with: NSRange(location: head, length: b.length - tail - head)), selection: selection)
+    }
+
     /// Applies an edit to a text view as one undoable change.
     static func apply(_ e: Edit, to tv: NSTextView) {
+        tv.breakUndoCoalescing()
         guard tv.shouldChangeText(in: e.range, replacementString: e.replacement) else { return }
-        tv.textStorage?.replaceCharacters(in: e.range, with: e.replacement)
+        tv.replaceCharacters(in: e.range, with: e.replacement)
         tv.didChangeText()
         tv.setSelectedRange(e.selection)
     }
@@ -99,5 +114,10 @@ func probeLineEdit() -> [String] {
     check("copy up puts a second line above", du?.0 == "a\nb\nb\n", "\(String(describing: du))")
     let dl = run("a\nb", NSRange(location: 2, length: 0)) { LineEdit.duplicate($0, $1, up: false) }
     check("copying the last line down adds the newline it needs", dl?.0 == "a\nb\nb", "\(String(describing: dl))")
+    for (a, b, want) in [("one two three", "one 2 three", NSRange(location: 4, length: 3)), ("aa", "aaa", NSRange(location: 2, length: 0)), ("", "x", NSRange(location: 0, length: 0)),
+                         ("x 😀 y", "x 😁 y", NSRange(location: 2, length: 2)), ("same", "same", NSRange(location: 4, length: 0))] {
+        let e = LineEdit.change(from: a, to: b, selection: NSRange(location: 0, length: 0))
+        check("only what differs is replaced: \(a) to \(b)", e.range == want && (a as NSString).replacingCharacters(in: e.range, with: e.replacement) == b, "\(e)")
+    }
     return lines
 }

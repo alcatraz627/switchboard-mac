@@ -118,8 +118,8 @@ final class EditorTextView: NSTextView {
     var onFocus: ((Bool) -> Void)?
     /// A click on text that is open only to read: the owner means to edit it.
     var onClickReadOnly: (() -> Void)?
-    /// A picture pasted into the text; the owner of the view saves it and links it.
-    var onImage: ((Data, EditorTextView) -> Void)?
+    /// Pictures pasted into the text; the owner of the view saves them and links them.
+    var onImage: (([Data], EditorTextView) -> Void)?
     /// ⌘S, ⌥⌘↑ ⌥⌘↓ (the note before or after this one) and ⌘⇧⌫: acted on by whoever owns the note.
     var onSave: (() -> Void)?
     var onStep: ((Int) -> Void)?
@@ -132,11 +132,7 @@ final class EditorTextView: NSTextView {
     @discardableResult
     func applyFormat(_ k: NoteFormat.Kind) -> Bool {
         guard isEditable, !isFieldEditor, let e = NoteFormat.edit(k, string, selectedRange(), clipboard: NSPasteboard.general.string(forType: .string)) else { return false }
-        let all = NSRange(location: 0, length: (string as NSString).length)
-        guard shouldChangeText(in: all, replacementString: e.text) else { return true }
-        replaceCharacters(in: all, with: e.text)
-        didChangeText()
-        setSelectedRange(e.selection)
+        LineEdit.apply(LineEdit.change(from: string, to: e.text, selection: e.selection), to: self)
         return true
     }
 
@@ -225,23 +221,28 @@ final class EditorTextView: NSTextView {
     }
     // A picture file dropped on the text is attached, like a pasted one; other drops insert as before.
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let onImage, isEditable, let d = Self.pastedImageFile(sender.draggingPasteboard) { onImage(d, self); return true }
+        if let onImage, isEditable {
+            let d = Self.pastedImageFiles(sender.draggingPasteboard)
+            if !d.isEmpty { onImage(d, self); return true }
+        }
         return super.performDragOperation(sender)
     }
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         // A copied picture file (a screenshot's thumbnail, a Finder copy) also carries its path as
         // text; it is the picture that is meant, so it goes in as one, not as the path.
-        if let onImage, let d = Self.pastedImageFile(pb) { onImage(d, self); return }
-        if let onImage, pb.string(forType: .string) == nil, let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) { onImage(d, self); return }
+        if let onImage {
+            let d = Self.pastedImageFiles(pb)
+            if !d.isEmpty { onImage(d, self); return }
+        }
+        if let onImage, pb.string(forType: .string) == nil, let d = pb.data(forType: .png) ?? pb.data(forType: .tiff) { onImage([d], self); return }
         super.paste(sender)
     }
-    /// The first picture file on the clipboard, read as data; nil when it holds no picture file.
-    static func pastedImageFile(_ pb: NSPasteboard) -> Data? {
+    /// Every picture file on the clipboard, read as data, in the order they were copied.
+    static func pastedImageFiles(_ pb: NSPasteboard) -> [Data] {
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         let pictures: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "tiff", "tif", "webp", "bmp"]
-        guard let url = urls.first(where: { pictures.contains($0.pathExtension.lowercased()) }) else { return nil }
-        return try? Data(contentsOf: url)
+        return urls.filter { pictures.contains($0.pathExtension.lowercased()) }.compactMap { try? Data(contentsOf: $0) }
     }
     override func mouseDown(with e: NSEvent) {
         if !isEditable { onClickReadOnly?() }
@@ -280,7 +281,7 @@ struct EditorText: NSViewRepresentable {
     var onSave: (() -> Void)? = nil
     var onStep: ((Int) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
-    var onImage: ((Data, EditorTextView) -> Void)? = nil
+    var onImage: (([Data], EditorTextView) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -322,9 +323,7 @@ struct EditorText: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = context.coordinator.textView else { return }
         if tv.string != text {
-            let at = CaretFollow.move(tv.selectedRange(), from: tv.string, to: text)
-            tv.string = text
-            tv.setSelectedRange(at)
+            context.coordinator.take(text, in: tv)
         }
         if tv.font != font { tv.font = font }
         if tv.isEditable != editable {
@@ -381,8 +380,25 @@ struct EditorText: NSViewRepresentable {
         weak var textView: EditorTextView?
         init(_ p: EditorText) { parent = p }
 
+        /// Text that came from outside the view (a saved version brought back, the other app's words) is
+        /// on screen while this is set, so it is not reported back as typing.
+        private var taking = false
+
+        /// Shows text from outside. In the body it is one undoable change, so ⌘Z takes a restored version back
+        /// and the steps typed before it still fit the text they were made on.
+        func take(_ text: String, in tv: EditorTextView) {
+            let at = CaretFollow.move(tv.selectedRange(), from: tv.string, to: text)
+            if tv.isEditable, !tv.isFieldEditor, tv.window != nil, !tv.hasMarkedText() {
+                taking = true
+                LineEdit.apply(LineEdit.change(from: tv.string, to: text, selection: at), to: tv)
+                taking = false
+            }
+            if tv.string != text { tv.string = text }
+            tv.setSelectedRange(at)
+        }
+
         func textDidChange(_ n: Notification) {
-            guard let tv = textView else { return }
+            guard let tv = textView, !taking else { return }
             parent.text = tv.string
         }
 
@@ -430,7 +446,7 @@ struct NoteSheet: View {
     var onSave: (() -> Void)? = nil
     var onStep: ((Int) -> Void)? = nil
     var onDelete: (() -> Void)? = nil
-    var onImage: ((Data, EditorTextView) -> Void)? = nil
+    var onImage: (([Data], EditorTextView) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

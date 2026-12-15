@@ -412,8 +412,10 @@ struct PaceBlock: View {
     private func start() {
         guard let d = draft else { return }
         draft = nil
+        // what each goes back to is read now: a slider moved a moment ago may not be stored yet
         let pairs = [("ops.weekpace_aim_pct", d.aim, live.aim), ("ops.weekpace_ramp_pct", d.ramp, live.ramp),
-                     ("ops.weekpace_daily_pct", d.daily, live.daily)].filter { $0.1 != $0.2 }
+                     ("ops.weekpace_daily_pct", d.daily, live.daily)]
+            .map { ($0.0, $0.1, policy.usual($0.0) ?? $0.2) }.filter { $0.1 != $0.2 }
         guard !pairs.isEmpty else { return }
         policy.startTimed(pairs.map { (key: $0.0, new: .number($0.1), usual: .number($0.2)) }, until: until, failure: Self.row)
     }

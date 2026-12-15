@@ -300,8 +300,22 @@ class ChangeTests(Scratch):
         self.assertEqual([x["node"] for x in self.read()["undo"]["lets_in"]], [PI])
         self.assertEqual(self.run_helper("undo").returncode, 1)
         self.assertEqual(self.listed(), [SELF])
-        self.assertEqual(self.run_helper("undo", "--confirmed").returncode, 0)
+        self.assertEqual(self.run_helper("undo", "--confirmed").returncode, 1)      # a yes that names no device
+        self.assertEqual(self.run_helper("undo", PI, "--confirmed").returncode, 0)
         self.assertEqual(self.listed(), [SELF, PI])
+
+    def test_a_yes_about_one_device_never_lets_another_in(self):
+        self.devices([SELF, PI, PHONE])
+        self.assertEqual(self.run_helper("set", PHONE, "off").returncode, 0)
+        # the owner is asked about the phone; the Pi is taken out before the answer arrives
+        self.assertEqual(self.run_helper("set", PI, "off").returncode, 0)
+        r = self.run_helper("undo", PHONE, "--confirmed")
+        self.assertEqual((r.returncode, self.listed()), (1, [SELF]), r.stdout)
+
+    def test_a_row_with_no_id_does_not_count_as_a_device_left_on_the_list(self):
+        self.devices([PI, ""])
+        r = self.run_helper("set", PI, "off")
+        self.assertEqual((r.returncode, self.restarts()), (1, 0), r.stdout)
 
     def test_this_mac_stays_on_the_list_and_the_list_is_never_emptied(self):
         r = self.run_helper("set", SELF, "off")

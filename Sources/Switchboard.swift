@@ -257,9 +257,12 @@ enum Settings {
     /// because this is the user's global config, not ours.
     /// Why the last write was refused, in words, for the row that asked. Nil after a good write.
     static var lastError: String?
+    /// One change of the file at a time: each reads the whole file and writes it back, so two at once would undo one.
+    static let turn = NSRecursiveLock()
 
     @discardableResult
     static func write(key: String, value: Any) -> Bool {
+        turn.lock(); defer { turn.unlock() }
         lastError = nil
         let path = SwitchboardPaths.settingsJSON
         // Never invent a config: refuse when the file is absent or unreadable.
@@ -356,6 +359,7 @@ enum ContextSwitches {
     /// entry is written back unchanged.
     @discardableResult
     static func setBrowserTools(on: Bool) -> Bool {
+        Settings.turn.lock(); defer { Settings.turn.unlock() }
         guard var plugins = Settings.read()["enabledPlugins"] as? [String: Any] else {
             Settings.lastError = "No browser plugins are listed in settings.json."
             return false
