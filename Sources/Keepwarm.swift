@@ -250,11 +250,15 @@ private struct KeepwarmTrack: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Canvas { ctx, size in
+        // the pings past the end sit on it, so a run that grows or shrinks slides its stations out or in
+        let most = max(12, lane.pings.count)
+        let pings = lane.pings + Array(repeating: lane.end_min, count: most - lane.pings.count)
+        Morph([before, after, lane.away_min, lane.end_min] + pings) { ctx, size, now in
+            let before = now[0], after = now[1], away = now[2], end_min = now[3]
             let rail = look.trackRail.flat(scheme), warm = look.tone(.clear).flat(scheme), end = look.tone(.caution).flat(scheme)
             let mid = size.height / 2
-            func x(_ m: Double) -> CGFloat { CGFloat((m - lane.away_min + before) / (before + after)) * size.width }
-            let start = max(0, x(0)), stop = min(size.width, x(lane.end_min)), now = x(lane.away_min)
+            func x(_ m: Double) -> CGFloat { CGFloat((m - away + before) / (before + after)) * size.width }
+            let start = max(0, x(0)), stop = min(size.width, x(end_min)), here = x(away)
             // the bed runs the whole width, faint where this session has no train
             for r in [-3.0, 3.0] {
                 ctx.fill(Path(CGRect(x: 0, y: mid + r, width: size.width, height: 1)), with: .color(rail.opacity(0.28)))
@@ -265,8 +269,8 @@ private struct KeepwarmTrack: View {
                 ctx.fill(Path(CGRect(x: s, y: mid - 4.5, width: 1.5, height: 10)), with: .color(look.trackSleeper.flat(scheme)))
                 s += 8
             }
-            ctx.fill(Path(CGRect(x: start, y: mid - 1.5, width: max(0, now - start), height: 4)), with: .color(Color.secondary.opacity(0.55)))
-            ctx.fill(Path(CGRect(x: now, y: mid - 1.5, width: max(0, stop - now), height: 4)), with: .color(warm.opacity(0.65)))
+            ctx.fill(Path(CGRect(x: start, y: mid - 1.5, width: max(0, here - start), height: 4)), with: .color(Color.secondary.opacity(0.55)))
+            ctx.fill(Path(CGRect(x: here, y: mid - 1.5, width: max(0, stop - here), height: 4)), with: .color(warm.opacity(0.65)))
             func station(_ m: Double, _ c: Color, _ filled: Bool) {
                 guard (0...size.width).contains(x(m)) else { return }
                 let dot = Path(ellipseIn: CGRect(x: x(m) - 4.5, y: mid - 4, width: 9, height: 9))
@@ -274,15 +278,16 @@ private struct KeepwarmTrack: View {
                 ctx.stroke(dot, with: .color(c), lineWidth: 2)
             }
             for k in 0..<lane.pinged { station((lane.pings.first ?? lane.end_min) - Double(lane.pinged - k) * due, .secondary, true) }
-            for p in lane.pings { station(p, warm, false) }
-            if x(lane.end_min) <= size.width {
+            for p in now.dropFirst(4) where p < end_min - 1 { station(p, warm, false) }
+            if x(end_min) <= size.width {
                 let c = lane.end == "cold" ? Color.secondary : end
-                ctx.fill(Path(CGRect(x: x(lane.end_min) - 1.5, y: mid - 7, width: 3, height: 15)), with: .color(c))
-                ctx.fill(Path(CGRect(x: x(lane.end_min) - 6, y: mid - 1.5, width: 6, height: 4)), with: .color(c))
+                ctx.fill(Path(CGRect(x: x(end_min) - 1.5, y: mid - 7, width: 3, height: 15)), with: .color(c))
+                ctx.fill(Path(CGRect(x: x(end_min) - 6, y: mid - 1.5, width: 6, height: 4)), with: .color(c))
             }
-            ctx.fill(Path(CGRect(x: now - 0.5, y: 0, width: 1, height: size.height)), with: .color(Color.primary.opacity(0.75)))
+            ctx.fill(Path(CGRect(x: here - 0.5, y: 0, width: 1, height: size.height)), with: .color(Color.primary.opacity(0.75)))
         }
         .frame(height: sc(20))
+        .animation(Motion.slow, value: [before, after, lane.end_min] + lane.pings)
     }
 }
 
@@ -458,10 +463,10 @@ struct KeepwarmTab: View {
     @ObservedObject private var drafts = Drafts.shared
     private var now: Date { policy.now }
 
-    private func item(_ k: String) -> PolicyItem? { policy.items.first { $0.key == k } }
+    private func item(_ k: String) -> PolicyItem? { policy.everywhere.first { $0.key == k } }
     private var knobs: [String: Double] {
         var out: [String: Double] = [:]
-        for i in policy.items where i.key.hasPrefix("keepwarm.") {
+        for i in policy.everywhere where i.key.hasPrefix("keepwarm.") {
             if case .number(let d) = drafts.values[i.key] ?? i.value { out[i.key] = d }
         }
         return out

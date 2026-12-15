@@ -199,8 +199,9 @@ final class TabHeights: ObservableObject {
 }
 
 /// The scrolling area under the tabs. Each tab is drawn once and then kept: leaving it takes it out of the
-/// window whole, where it does no work, and coming back puts it in again as it was left, scroll position
-/// included. Building a tab and taking one apart were most of what made changing tabs slow.
+/// window whole, and coming back puts it in again as it was left, scroll position included. Building a tab and
+/// taking one apart were most of what made changing tabs slow. Only the last few are kept, because a kept tab
+/// still follows its data: with all of them kept, every refresh cost three times as much.
 struct TabStage: NSViewRepresentable {
     let tab: String
     let content: AnyView
@@ -212,7 +213,7 @@ struct TabStage: NSViewRepresentable {
         private var kept: [String: NSHostingView<KeptTab>] = [:]
         private(set) var open: String?
         private var recent: [String] = []
-        private static let most = ProcessInfo.processInfo.environment["SB_KEEP"].flatMap { Int($0) } ?? 99
+        private static let most = 4
         override var isFlipped: Bool { true }
 
         func show(_ tab: String, _ content: AnyView) {
@@ -287,7 +288,8 @@ struct KeptTab: View {
                 let h = g.size.height, done = !arrival.busy
                 Color.clear
                     .onAppear { if done { report(h) } }
-                    .onChange(of: [h, CGFloat(arrival.settled)]) { _ in if !arrival.busy { report(h) } }
+                    // the height handed over, not `h`: this closure may still hold the one from before the change
+                    .onChange(of: [h, CGFloat(arrival.settled)]) { _, now in if !arrival.busy { report(now[0]) } }
             }
         }
 

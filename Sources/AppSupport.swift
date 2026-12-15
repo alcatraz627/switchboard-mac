@@ -537,6 +537,27 @@ enum Visibility {
         d.set(true, forKey: round2Key)
     }
 
+    /// Usage was one tab with a Claude and a Codex section. Hiding a section now hides its tab, and hiding the tab
+    /// hides what it held; Appetite is new and shows. Pure, as above.
+    static func splitUsage(sections: [String], tabs: [String]) -> (sections: [String], tabs: [String]) {
+        var out = tabs
+        func hide(_ t: String) { if !out.contains(t) { out.append(t) } }
+        if tabs.contains("usage") { ["codex", "pace", "keepwarm"].forEach(hide) }
+        if sections.contains("usage::Claude") { hide("usage") }
+        if sections.contains("usage::Codex") { hide("codex") }
+        return (sections.filter { !$0.hasPrefix("usage::") }, out)
+    }
+
+    static let round3Key = "switchboard.hideKeysRound3"
+    static func migrateRound3(_ d: UserDefaults = AppDefaults.store) {
+        guard !d.bool(forKey: round3Key) else { return }
+        let old = (sections: d.stringArray(forKey: sectionsKey) ?? [], tabs: d.stringArray(forKey: tabsKey) ?? [])
+        let m = splitUsage(sections: old.sections, tabs: old.tabs)
+        if m.sections != old.sections { d.set(m.sections, forKey: sectionsKey) }
+        if m.tabs != old.tabs { d.set(m.tabs, forKey: tabsKey) }
+        d.set(true, forKey: round3Key)
+    }
+
     static func groupHidden(_ title: String) -> Bool { sectionHidden(groupTab[title] ?? "system", title) }
 }
 

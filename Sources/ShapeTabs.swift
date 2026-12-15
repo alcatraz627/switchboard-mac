@@ -22,12 +22,23 @@ enum ShapeTabs {
 
     /// Reference: the three shelves, the open one ringed.
     static func shelf(_ tab: String, store: PolicyStore) -> TabShape {
-        let on = Visibility.shelf.filter { !store.hiddenTabs.contains($0) }
+        let on = store.tabOrder.filter { Visibility.shelf.contains($0) && !store.hiddenTabs.contains($0) }
         guard on.count > 1 else { return TabShape() }
-        return TabShape(focal: { AnyView(KitTiles(tiles: on.map { id in
-            KitTile(title: Names.tab(id), icon: Icons.tab[id] ?? "square", on: id == tab, help: "Open " + Names.tab(id),
-                    action: id == tab ? nil : { PolicyStatusController.current?.switchTab(id) })
-        })) })
+        return TabShape(focal: { AnyView(Shelf(tab: tab, tabs: on)) })
+    }
+
+    /// The shelf turns the panel to another tab, so a tab pinned to the desktop goes without it.
+    private struct Shelf: View {
+        let tab: String, tabs: [String]
+        @Environment(\.panelSpace) private var space
+        var body: some View {
+            if space == ScrollTargets.space {
+                KitTiles(tiles: tabs.map { id in
+                    KitTile(title: Names.tab(id), icon: Icons.tab[id] ?? "square", on: id == tab, help: "Open " + Names.tab(id),
+                            action: id == tab ? nil : { PolicyStatusController.current?.switchTab(id) })
+                })
+            }
+        }
     }
 
     /// A tile per section with its number of rows, for a tab whose sections are lists to look through.

@@ -920,6 +920,9 @@ func probeWhatRuns() -> [String] {
     check("Services splits, Local models renames, Runtime's Schedules hides the tab",
           m.sections.contains("runtime::Pages") && m.sections.contains("runtime::Background") && m.sections.contains("runtime::Models")
           && !m.sections.contains("runtime::Services") && m.tabs == ["schedules"])
+    let u = Visibility.splitUsage(sections: ["usage::Codex", "system::Repos"], tabs: ["home"])
+    check("a hidden Codex section hides its tab, and a hidden Usage hides what it held", u.tabs == ["home", "codex"] && u.sections == ["system::Repos"]
+          && Visibility.splitUsage(sections: [], tabs: ["usage"]).tabs == ["usage", "codex", "pace", "keepwarm"])
     check("Queue's Scheduled hides every cadence and Cron duties hides Session duties",
           m.sections.contains("schedules::Daily") && m.sections.contains("schedules::At login")
           && m.sections.contains("schedules::Session duties") && m.sections.contains("system::Repos") && !m.sections.contains("queue::Scheduled"))

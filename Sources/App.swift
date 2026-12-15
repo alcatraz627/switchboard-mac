@@ -38,6 +38,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         MainWatch.start()
         PreferenceMigration.run()
         Visibility.migrateRound2()
+        Visibility.migrateRound3()
         EditMenu.install()
         killOtherInstances()
         // The hover card's "next reminder" needs the notes before the panel is ever opened.

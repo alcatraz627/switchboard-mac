@@ -467,6 +467,8 @@ struct DeskTab: View {
                     }
             }
             .scrollContentFrame()
+            // a change tried here is applied here
+            if Visibility.space(of: concern.id) == "claude", let store = PolicyStatusController.current?.store { DraftBar(policy: store) }
         }
         // a resized panel grows the list with it
         .frame(minWidth: PT.width, idealWidth: PT.width, maxWidth: .infinity,

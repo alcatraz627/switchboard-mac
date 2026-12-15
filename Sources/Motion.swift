@@ -95,3 +95,37 @@ struct AlivePulse: View {
             .allowsHitTesting(false)
     }
 }
+
+// ── Drawings that move ──────────────────────────────────────────────────────
+
+/// A drawing made from a list of numbers. When the numbers change under an animation it draws the steps between,
+/// so a level slides to its new height instead of jumping there.
+struct Morph: View, Animatable {
+    /// Any number of values that move together; a list that grows or shrinks takes the new values as they come.
+    struct Values: VectorArithmetic {
+        var v: [Double]
+        static var zero: Values { Values(v: []) }
+        private static func join(_ a: Values, _ b: Values, _ f: (Double, Double) -> Double) -> Values {
+            let n = max(a.v.count, b.v.count)
+            return Values(v: (0..<n).map { f($0 < a.v.count ? a.v[$0] : 0, $0 < b.v.count ? b.v[$0] : 0) })
+        }
+        static func + (a: Values, b: Values) -> Values { join(a, b, +) }
+        static func - (a: Values, b: Values) -> Values { join(a, b, -) }
+        mutating func scale(by k: Double) { for i in v.indices { v[i] *= k } }
+        var magnitudeSquared: Double { v.reduce(0) { $0 + $1 * $1 } }
+    }
+
+    private var values: Values
+    private let draw: (inout GraphicsContext, CGSize, [Double]) -> Void
+
+    init(_ values: [Double], draw: @escaping (inout GraphicsContext, CGSize, [Double]) -> Void) {
+        self.values = Values(v: values); self.draw = draw
+    }
+
+    var animatableData: Values {
+        get { values }
+        set { values = newValue }
+    }
+
+    var body: some View { Canvas { ctx, size in draw(&ctx, size, values.v) } }
+}

@@ -599,6 +599,17 @@ final class PolicyStore: ObservableObject {
         return items
     }
 
+    /// Every policy as it stands everywhere, whatever repository Permissions is looking at.
+    var everywhere: [PolicyItem] {
+        guard case .project = scope else { return items }
+        return items.map { i in
+            guard i.source == "project" || i.snooze?.scope == "project" else { return i }
+            return PolicyItem(key: i.key, label: i.label, group: i.group, help: i.help, kind: i.kind, value: i.globalValue ?? i.defaultValue,
+                              defaultValue: i.defaultValue, source: i.globalValue == nil ? "default" : "global", globalValue: i.globalValue,
+                              projectValue: nil, projectScoped: i.projectScoped, snooze: i.snooze?.scope == "project" ? nil : i.snooze)
+        }
+    }
+
     var groups: [(name: String, items: [PolicyItem])] {
         var order: [String] = []
         var byGroup: [String: [PolicyItem]] = [:]
@@ -883,6 +894,7 @@ final class PolicyStore: ObservableObject {
             for c in changes {
                 var r = PolicyCLI.run(["set", c.key, c.new.cli, "--global"])
                 guard r.code == 0 else { return r.err }
+                if c.new == c.usual { continue }   // nothing to go back to
                 r = PolicyCLI.run(["snooze", c.key, "--until", end, "--then", c.usual.cli, "--global"])
                 guard r.code == 0 else {
                     _ = PolicyCLI.run(["set", c.key, c.usual.cli, "--global"])

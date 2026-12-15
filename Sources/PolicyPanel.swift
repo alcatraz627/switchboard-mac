@@ -144,15 +144,15 @@ enum SwitchboardConcerns {
             SwitchboardConcern(id: "usage", title: Names.tab("usage"), subtitle: "The week and the 5 hours", icon: Icons.tab["usage"]!,
                                footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
                                content: AnyView(UsageTabView(part: .claude, usage: usage, policy: policy)),
-                               refresh: { usage.reload() }),
+                               refresh: { usage.loadClaude() }),
             SwitchboardConcern(id: "codex", title: Names.tab("codex"), subtitle: "Its week, and who reviews", icon: Icons.tab["codex"]!,
                                footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
                                content: AnyView(UsageTabView(part: .codex, usage: usage, policy: policy)),
-                               refresh: { usage.reload() }),
+                               refresh: { usage.loadCodexCache() }),
             SwitchboardConcern(id: "pace", title: Names.tab("pace"), subtitle: "The week, hour by hour", icon: Icons.tab["pace"]!,
                                footer: "Agents slow down; nothing is blocked.", footerIcon: "tortoise",
                                content: AnyView(UsageTabView(part: .pace, usage: usage, policy: policy)),
-                               refresh: { usage.loadClaude() }),
+                               refresh: { PaceStore.shared.refresh(now: Date()) }),
             SwitchboardConcern(id: "keepwarm", title: Names.tab("keepwarm"), subtitle: "Idle sessions", icon: Icons.tab["keepwarm"]!,
                                footer: "A warm session answers without reading everything again.", footerIcon: "flame",
                                content: AnyView(UsageTabView(part: .keepwarm, usage: usage, policy: policy))),
@@ -1978,7 +1978,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             out.insert(out.remove(at: i), at: 0)
             return out
         }
-        return (Visibility.stations(tabs, current: currentTab), spaces)
+        // every visible tab, the shelf's three too, so a letter or the palette reaches each
+        return (tabs, spaces)
     }
 
     /// A held key walks the tabs the way a scroll does: the bars move at once, the content when it rests.

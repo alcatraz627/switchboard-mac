@@ -19,9 +19,13 @@ final class Drafts: ObservableObject {
 
     static func isPace(_ key: String) -> Bool { key.hasPrefix("ops.weekpace") }
 
-    /// Tries a value. Going back to the stored one forgets the draft.
+    /// Writes on their way, by key, and how many batches are still out.
+    private var sending: [String: PolicyValue] = [:]
+    @Published private(set) var batches = 0
+
+    /// Tries a value. Going back to the stored one forgets the draft, unless another value is on its way there.
     func set(_ key: String, _ value: PolicyValue, stored: PolicyValue?) {
-        if value == stored { values[key] = nil } else if values[key] != value { values[key] = value }
+        if value == (sending[key] ?? stored) { values[key] = nil } else if values[key] != value { values[key] = value }
         if !values.keys.contains(where: Self.isPace) { paceUntil = nil }
     }
 
@@ -36,25 +40,48 @@ final class Drafts: ObservableObject {
 
     func reset() { values = [:]; leans = nil; paceUntil = nil }
 
-    /// Writes everything being tried. What could not be written stays a draft, with the reason in the bar.
+    /// Writes everything being tried, everywhere. What could not be written stays a draft, with the reason in the bar.
     func apply(_ policy: PolicyStore) {
+        guard batches == 0 else { return }
+        policy.failures[Self.row] = nil
+        if let until = paceUntil, until <= Date() {
+            paceUntil = nil
+            policy.failures[Self.row] = "The time you picked has passed. Pick another, or apply for good."
+            return
+        }
         let pace = values.filter { Self.isPace($0.key) }
-        let usual = policy.items.reduce(into: [String: PolicyValue]()) { $0[$1.key] = $1.value }
-        if let until = paceUntil, until > Date() {
+        if let until = paceUntil {
+            // a value already running on a timer goes back to what it was going back to, not to the timed one
+            let usual = policy.everywhere.reduce(into: [String: PolicyValue]()) { out, i in
+                out[i.key] = i.snooze.flatMap { $0.expired ? nil : $0.then } ?? i.value
+            }
             let changes = pace.compactMap { k, v in usual[k].map { (key: k, new: v, usual: $0) } }
-            policy.startTimed(changes, until: until, failure: Self.row) { [weak self] ok in if ok { self?.forget(pace) } }
+            send(pace) { done in policy.startTimed(changes, until: until, failure: Self.row, done: done) }
         }
         let plain = paceUntil == nil ? values : values.filter { !Self.isPace($0.key) }
-        if !plain.isEmpty { policy.setAll(plain, failure: Self.row) { [weak self] ok in if ok { self?.forget(plain) } } }
-        if let l = leans { LeansStore.shared.save(l) { [weak self] complaint in
-            if let complaint { policy.failures[Self.row] = complaint } else if self?.leans == l { self?.leans = nil }
-        } }
+        if !plain.isEmpty { send(plain) { done in policy.setAll(plain, failure: Self.row, done: done) } }
+        if let l = leans {
+            batches += 1
+            LeansStore.shared.save(l) { [weak self] complaint in
+                self?.batches -= 1
+                if let complaint { policy.failures[Self.row] = complaint }
+            }
+        }
     }
 
-    /// Drops what was written, unless it has been changed again since.
-    private func forget(_ written: [String: PolicyValue]) {
-        for (k, v) in written where values[k] == v { values[k] = nil }
-        if !values.keys.contains(where: Self.isPace) { paceUntil = nil }
+    private func send(_ written: [String: PolicyValue], _ write: (@escaping (Bool) -> Void) -> Void) {
+        batches += 1
+        sending.merge(written) { _, new in new }
+        write { [weak self] ok in
+            guard let self else { return }
+            self.batches -= 1
+            for (k, v) in written {
+                self.sending[k] = nil
+                // dropped once stored, unless it has been changed again since
+                if ok, self.values[k] == v { self.values[k] = nil }
+            }
+            if !self.values.keys.contains(where: Self.isPace) { self.paceUntil = nil }
+        }
     }
 
     static let row = "usage-drafts"
@@ -84,7 +111,7 @@ struct DraftBar: View {
                             .buttonStyle(.borderedProminent).sbControlSize(.small)
                             .tint(look.aspect.changed.color)
                             .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(policy.busyKey == Drafts.row)
+                            .disabled(drafts.batches > 0)
                             .help("Save and use it (\u{2318}\u{21A9})")
                     }
                     .padding(.horizontal, PT.gap).frame(height: sc(38))
@@ -250,6 +277,7 @@ func probeDrafts() -> [String] {
     let before = PolicyCLI.extraEnv
     PolicyCLI.extraEnv = ["POL_ROOT": pol]
     defer { PolicyCLI.extraEnv = before }
+    let here = LeansStore.shared
     func wait(_ done: () -> Bool) {
         let end = Date().addingTimeInterval(20)
         while !done() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
@@ -285,6 +313,33 @@ func probeDrafts() -> [String] {
     let s = PaceSettings.read(store.items)
     check("an hour has its block's own number", s.blocks.first { $0.covers(23) }?.aim == 56 && s.blocks.first { $0.covers(10) }?.aim == 64)
 
+    // another hand adds a lean while one is being tried
+    d.leans = [Lean(about: "Fable", way: "more")]
+    _ = LeansStore.run(["add", "Gemini", "less"])
+    d.apply(store)
+    wait { store.failures[Drafts.row] != nil && d.batches == 0 }
+    let first = here.leans.map(\.about)
+    d.apply(store)
+    wait { d.changed.isEmpty }
+    check("a lean added elsewhere is kept, and shown before the second Apply", first == ["Fable", "Gemini"]
+          && here.leans.map { $0.about + " " + $0.way } == ["Fable more", "Gemini less"], here.leans.map { $0.about + " " + $0.way }.joined(separator: ","))
+
+    d.set(due, .number(45), stored: value(due))
+    d.apply(store)
+    d.set(due, .number(40), stored: value(due))
+    wait { d.batches == 0 }
+    check("a change made while one is being saved is not lost", d.values[due] == .number(40) && stored(due) == "45")
+    d.reset()
+
+    d.set(blocks, .text("22-8:20"), stored: value(blocks))
+    d.paceUntil = Date().addingTimeInterval(-60)
+    d.apply(store)
+    check("a time that has passed says so", store.failures[Drafts.row] != nil && d.changed == ["pace"] && stored(blocks) == "22-8:56,9-14:64")
+
+    d.set(blocks, .text("22-8:40"), stored: value(blocks))
+    d.paceUntil = Date().addingTimeInterval(3600)
+    d.apply(store)
+    wait { d.changed.isEmpty || store.failures[Drafts.row] != nil }
     d.set(blocks, .text("22-8:30"), stored: value(blocks))
     d.paceUntil = Date().addingTimeInterval(3600)
     d.apply(store)

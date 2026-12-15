@@ -11,16 +11,16 @@ import SwiftUI
 // is the copy the agents' hooks run, and the two must stay the same.
 
 /// A stretch of the day with a number of its own. It may run past midnight; equal ends are the whole day.
-struct PaceSpan: Hashable, Identifiable {
+struct PaceSpan: Hashable {
     var from: Int, to: Int, aim: Int
-    var id: Int { from }
 
     func covers(_ hour: Int) -> Bool { from == to ? true : from < to ? (from <= hour && hour < to) : (hour >= from || hour < to) }
     var hours: Int { from == to ? 24 : (to - from + 24) % 24 }
     var title: String { from == to ? "All day" : "\(Self.clock(from)) to \(Self.clock(to))" }
     static func clock(_ h: Int) -> String { String(format: "%02d:00", ((h % 24) + 24) % 24) }
 
-    /// Policy keeps the blocks as one line, "22-8:56,9-14:64", or the word none.
+    /// Policy keeps the blocks as one line, "22-8:56,9-14:64", or the word none. Their order is kept, so a block
+    /// stays the same one while its hours change under a drag.
     static func parse(_ s: String) -> [PaceSpan] {
         s.split(separator: ",").compactMap { part in
             let n = part.split(whereSeparator: { "-:".contains($0) }).compactMap { Int($0) }
@@ -29,7 +29,7 @@ struct PaceSpan: Hashable, Identifiable {
         }
     }
     static func format(_ spans: [PaceSpan]) -> String {
-        spans.isEmpty ? "none" : spans.sorted { $0.from < $1.from }.map { "\($0.from)-\($0.to):\($0.aim)" }.joined(separator: ",")
+        spans.isEmpty ? "none" : spans.map { "\($0.from)-\($0.to):\($0.aim)" }.joined(separator: ",")
     }
     /// Whether no hour belongs to two blocks.
     static func fit(_ spans: [PaceSpan]) -> Bool { (0..<24).allSatisfy { h in spans.filter { $0.covers(h) }.count < 2 } }
@@ -60,7 +60,7 @@ struct PaceSettings: Hashable {
         let top = own.map { Double($0.aim) } ?? aim
         let a = daily > 0 ? min(top, daily * Double(day)) : top
         let r = max(ramp, 1)
-        return Band(start: max(a - r, 0), aim: a, limit: a + max(2, r / 3), active: mode == "always" || (mode == "overnight" && own != nil))
+        return Band(start: max(a - r, 0), aim: a, limit: ((a + max(2, r / 3)) * 10).rounded(.toNearestOrEven) / 10, active: mode == "always" || (mode == "overnight" && own != nil))
     }
 
     /// The settings as policy holds them, with what is being tried laid over when asked. A pace set before blocks
@@ -180,18 +180,19 @@ struct PaceChart: View {
         GeometryReader { g in
             let w = g.size.width, col = w / CGFloat(columns)
             ZStack(alignment: .topLeading) {
-                Canvas { ctx, size in draw(&ctx, size) }
+                Morph(levels) { ctx, size, now in draw(&ctx, size, now) }
                     .contentShape(Rectangle())
                     .onContinuousHover { if case .active(let p) = $0 { pick(p.x / col) } }
                     .onTapGesture { p in
                         pick(p.x / col)
-                        withAnimation(Motion.fast) { selected = settings.blocks.first { $0.covers(hour(picked)) }?.from }
+                        withAnimation(Motion.fast) { selected = settings.blocks.firstIndex { $0.covers(hour(picked)) } }
                     }
                 ForEach(handles, id: \.key) { h in
-                    handle(h).position(x: CGFloat(h.column) * col, y: sc(height) - sc(22))
+                    // set inside its own block, so two blocks that meet keep a handle each
+                    handle(h).position(x: CGFloat(h.column) * col + sc(h.start ? 5 : -5), y: sc(height) - sc(22))
                         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("pace")).onChanged { d in
                             let c = min(columns, max(0, Int((d.location.x / col).rounded())))
-                            if hour(c) != (h.start ? h.block.from : h.block.to) { move(h.block.from, h.start, hour(c)) }
+                            if hour(c) != (h.start ? h.block.from : h.block.to) { move(h.index, h.start, hour(c)) }
                         })
                 }
                 ForEach(labels, id: \.key) { l in
@@ -235,13 +236,13 @@ struct PaceChart: View {
 
     // ── Blocks: their runs on the picture, the handles at their ends, the number on top ──
 
-    private struct Handle { let block: PaceSpan, start: Bool, column: Int; var key: String { "\(block.from)-\(start)-\(column)" } }
+    private struct Handle { let index: Int, block: PaceSpan, start: Bool, column: Int; var key: String { "\(index)-\(start)" } }
     private var handles: [Handle] {
         guard settings.mode != "off" else { return [] }
-        return settings.blocks.filter { $0.from != $0.to }.flatMap { b in
+        return settings.blocks.enumerated().filter { $0.element.from != $0.element.to }.flatMap { i, b in
             (0...columns).compactMap { c -> Handle? in
-                if c < columns, hour(c) == b.from { return Handle(block: b, start: true, column: c) }
-                if c > 0, hour(c) == b.to { return Handle(block: b, start: false, column: c) }
+                if c < columns, hour(c) == b.from { return Handle(index: i, block: b, start: true, column: c) }
+                if c > 0, hour(c) == b.to { return Handle(index: i, block: b, start: false, column: c) }
                 return nil
             }
         }
@@ -256,7 +257,7 @@ struct PaceChart: View {
             var end = start
             while end < columns, settings.blocks.first(where: { $0.covers(hour(end)) }) == b, band(end, settings) == aim { end += 1 }
             if aim.active, end - start > 1 {
-                out.append(Label(key: "\(start)", aim: aim.aim, middle: Double(start + end) / 2, on: b != nil && b?.from == selected))
+                out.append(Label(key: "\(start)", aim: aim.aim, middle: Double(start + end) / 2, on: b != nil && settings.blocks.firstIndex(of: b!) == selected))
             }
             start = end
         }
@@ -264,7 +265,7 @@ struct PaceChart: View {
     }
 
     private func handle(_ h: Handle) -> some View {
-        let on = h.block.from == selected
+        let on = h.index == selected
         return Capsule().fill(on ? look.line(lineSpace).color : look.inkFlapText.color)
             .overlay(Capsule().strokeBorder(Color.black.opacity(0.45), lineWidth: 1))
             .frame(width: sc(7), height: sc(24))
@@ -273,11 +274,17 @@ struct PaceChart: View {
             .accessibilityLabel("\(h.start ? "Start" : "End") of \(h.block.title)")
     }
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+    /// What slides when a block or a number changes: the top of the scale, then each hour's three marks and whether it counts.
+    private var levels: [Double] {
+        [top] + (0..<columns).flatMap { c -> [Double] in let b = band(c, settings); return [b.start, b.aim, b.limit, b.active ? 1 : 0] }
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, _ now: [Double]) {
+        let top = max(now[0], 1)
         let caution = look.tone(.caution).plain(scheme), stop = look.tone(.stop).plain(scheme)
         let ink = look.tone(.clear).plain(scheme), rail = look.trackRail.plain(scheme), line = look.line(lineSpace).plain(scheme)
         let col = size.width / CGFloat(columns)
-        func yy(_ v: Double) -> CGFloat { y(v, size.height) }
+        func yy(_ v: Double) -> CGFloat { size.height * (1 - CGFloat(min(max(v, 0), top) / top)) }
         let bed = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4)
         ctx.fill(bed, with: .color(look.trackFill.plain(scheme)))
         var inner = ctx
@@ -285,17 +292,18 @@ struct PaceChart: View {
 
         var aims = Path(), limits = Path(), idle = Path(), before = Path()
         for c in 0..<columns {
-            let left = CGFloat(c) * col, b = band(c, settings)
-            if b.active {
-                inner.fill(Path(CGRect(x: left, y: yy(b.start), width: col, height: size.height - yy(b.start))), with: .color(line.opacity(0.16)))
-                inner.fill(Path(CGRect(x: left, y: yy(b.aim), width: col, height: yy(b.start) - yy(b.aim))), with: .color(caution.opacity(0.42)))
-                inner.fill(Path(CGRect(x: left, y: yy(b.limit), width: col, height: yy(b.aim) - yy(b.limit))), with: .color(stop.opacity(0.20)))
+            let left = CGFloat(c) * col, on = now[4 + c * 4]
+            let b = (start: now[1 + c * 4], aim: now[2 + c * 4], limit: now[3 + c * 4])
+            if on > 0.01 {
+                inner.fill(Path(CGRect(x: left, y: yy(b.start), width: col, height: size.height - yy(b.start))), with: .color(line.opacity(0.16 * on)))
+                inner.fill(Path(CGRect(x: left, y: yy(b.aim), width: col, height: yy(b.start) - yy(b.aim))), with: .color(caution.opacity(0.42 * on)))
+                inner.fill(Path(CGRect(x: left, y: yy(b.limit), width: col, height: yy(b.aim) - yy(b.limit))), with: .color(stop.opacity(0.20 * on)))
                 aims.move(to: CGPoint(x: left, y: yy(b.aim))); aims.addLine(to: CGPoint(x: left + col, y: yy(b.aim)))
                 limits.move(to: CGPoint(x: left, y: yy(b.limit))); limits.addLine(to: CGPoint(x: left + col, y: yy(b.limit)))
             } else {
                 idle.move(to: CGPoint(x: left + 2, y: size.height - 3)); idle.addLine(to: CGPoint(x: left + col - 2, y: size.height - 3))
             }
-            if let s = saved.map({ band(c, $0) }), s.active, s != b {
+            if let s = saved.map({ band(c, $0) }), s.active, s != band(c, settings) {
                 before.move(to: CGPoint(x: left, y: yy(s.aim))); before.addLine(to: CGPoint(x: left + col, y: yy(s.aim)))
             }
             // a sleeper an hour
@@ -346,24 +354,25 @@ struct PaceTab: View {
 
     static let blocksKey = "ops.weekpace_blocks"
 
-    private var saved: PaceSettings { PaceSettings.read(policy.items) }
-    private var shown: PaceSettings { PaceSettings.read(policy.items, trying: drafts.values) }
+    private var saved: PaceSettings { PaceSettings.read(policy.everywhere) }
+    private var shown: PaceSettings { PaceSettings.read(policy.everywhere, trying: drafts.values) }
     private var changed: Bool { drafts.changed.contains("pace") }
-    private func item(_ k: String) -> PolicyItem? { policy.items.first { $0.key == "ops.weekpace" + k } }
+    private func item(_ k: String) -> PolicyItem? { policy.everywhere.first { $0.key == "ops.weekpace" + k } }
 
     private func put(_ blocks: [PaceSpan]) {
         let stored = item("_blocks")?.value
-        // the same blocks as saved are no change, however they were stored
-        drafts.set(Self.blocksKey, Set(blocks) == Set(saved.blocks) ? stored ?? .text("none") : .text(PaceSpan.format(blocks)), stored: stored)
+        // the same blocks as saved are no change, however they were stored. While the number for the other hours is
+        // being tried they are written out, since a pace from before blocks takes its one block from that number.
+        let same = Set(blocks) == Set(saved.blocks) && drafts.values["ops.weekpace_aim_pct"] == nil
+        drafts.set(Self.blocksKey, same ? stored ?? .text("none") : .text(PaceSpan.format(blocks)), stored: stored)
     }
 
-    /// Changes one block, unless that would put it on top of another.
-    private func edit(_ from: Int, _ change: (inout PaceSpan) -> Void) {
+    /// Changes one block, unless that would put it on top of another or leave it no hours.
+    private func edit(_ index: Int, _ change: (inout PaceSpan) -> Void) {
         var all = shown.blocks
-        guard let i = all.firstIndex(where: { $0.from == from }) else { return }
-        change(&all[i])
-        guard PaceSpan.fit(all) else { return }
-        if selected == from { selected = all[i].from }
+        guard all.indices.contains(index) else { return }
+        change(&all[index])
+        guard PaceSpan.fit(all), all[index].from != all[index].to || shown.blocks[index].from == shown.blocks[index].to else { return }
         put(all)
     }
 
@@ -376,24 +385,24 @@ struct PaceTab: View {
                         if let mode = item("") {
                             KitSegment(options: [("off", "Off"), ("overnight", "In blocks"), ("always", "Always")],
                                        selection: Binding(get: { s.mode }, set: { drafts.set(mode.key, .text($0), stored: mode.value) }), natural: true)
-                                .help("Always uses the last block's rules between blocks too")
+                                .help("Always covers the hours between blocks too")
                         }
                         Spacer(minLength: 0)
                         if let burn = store.current?.burn {
                             Text("\(Self.fmt(burn)) an hour").font(PT.caption).monospacedDigit().foregroundStyle(.secondary)
-                                .help("Weekly points all agents use hourly, averaged over two hours")
+                                .help("Weekly points all agents use, averaged over 2h")
                         }
                     }
                     .padding(.horizontal, sc(12)).padding(.top, sc(9))
                     if let m = store.current, !m.hours.isEmpty {
                         PaceChart(meter: m, at: store.at, settings: s, saved: changed ? saved : nil, picked: $picked, selected: $selected,
-                                  move: { from, start, hour in edit(from) { if start { $0.from = hour } else { $0.to = hour } } })
+                                  move: { index, start, hour in edit(index) { if start { $0.from = hour } else { $0.to = hour } } })
                     } else {
                         ReadingStatus(state: .loading).padding(sc(12))
                     }
                 }
             }
-            if let m = store.current { reading(m, s) }
+            if let m = store.current, !m.hours.isEmpty { reading(m, s) }
             running
             if s.mode != "off" { blocks(s) }
             KitFoldSection(title: "Slowing down", icon: "tortoise",
@@ -417,7 +426,7 @@ struct PaceTab: View {
         KitFoldSection(title: "Blocks", icon: "calendar.day.timeline.left", count: s.blocks.count, trailing: {
             Button {
                 guard let b = PaceSpan.free(in: s.blocks, aim: s.blocks.last?.aim ?? Int(s.aim)) else { return }
-                withAnimation(Motion.slow) { put(s.blocks + [b]); selected = b.from }
+                withAnimation(Motion.slow) { put(s.blocks + [b]); selected = s.blocks.count }
             } label: { Label("Add", systemImage: "plus").font(PT.caption) }
                 .buttonStyle(.borderless)
                 .disabled(PaceSpan.free(in: s.blocks, aim: 50) == nil)
@@ -427,22 +436,23 @@ struct PaceTab: View {
                 VStack(spacing: 0) {
                     ForEach(Array(s.blocks.enumerated()), id: \.offset) { i, b in
                         if i > 0 { KitRule() }
-                        blockRow(b, s)
+                        blockRow(i, b, s)
                     }
+                    if s.mode == "always", (0..<24).contains(where: { h in !s.blocks.contains { $0.covers(h) } }) { KitRule(); otherHours(s) }
                 }
-                .foldMotion([selected != nil] + s.blocks.map { $0.from == selected })
+                .foldMotion([selected != nil, s.mode == "always"] + s.blocks.indices.map { $0 == selected })
             }
         }
     }
 
-    private func blockRow(_ b: PaceSpan, _ s: PaceSettings) -> some View {
-        let open = selected == b.from || (selected == -1 && b == s.blocks.first)
+    private func blockRow(_ i: Int, _ b: PaceSpan, _ s: PaceSettings) -> some View {
+        let open = selected == i || (selected == -1 && i == 0)
         let today = s.daily > 0 ? store.current?.hours.first { $0.offset == 0 }.map { s.daily * Double($0.day) } : nil
         let capped = today.map { $0 < Double(b.aim) } ?? false
-        let toggle = { withAnimation(Motion.slow) { selected = open ? nil : b.from } }
+        let toggle = { withAnimation(Motion.slow) { selected = open ? nil : i } }
         return VStack(spacing: 0) {
             Button(action: toggle) {
-                KitRow(key: "pace-block-\(b.from)", keys: RowKeyActions(primary: toggle, isOpen: { open }, setOpen: { _ in toggle() }),
+                KitRow(key: "pace-block-\(i)", keys: RowKeyActions(primary: toggle, isOpen: { open }, setOpen: { _ in toggle() }),
                        mark: .symbol("clock"), name: b.title,
                        detail: capped ? "\(Self.fmt(today!))% today, as the week rises" : nil, detailLines: 2,
                        state: KitState("\(b.aim)%", figure: true))
@@ -453,21 +463,21 @@ struct PaceTab: View {
             .buttonStyle(KitPressStyle())
             KitFold(open) {
                 KitRule()
-                step("From", PaceSpan.clock(b.from), b) { by in edit(b.from) { $0.from = ($0.from + by + 24) % 24 } }
+                step("From", PaceSpan.clock(b.from), i) { by in edit(i) { $0.from = ($0.from + by + 24) % 24 } }
                 KitRule()
-                step("Until", PaceSpan.clock(b.to), b) { by in edit(b.from) { $0.to = ($0.to + by + 24) % 24 } }
+                step("Until", PaceSpan.clock(b.to), i) { by in edit(i) { $0.to = ($0.to + by + 24) % 24 } }
                 KitRule()
-                KitRow(key: "pace-aim-\(b.from)", keys: RowKeyActions(step: { by in edit(b.from) { $0.aim = min(100, max(2, $0.aim + by)) } }),
+                KitRow(key: "pace-aim-\(i)", keys: RowKeyActions(step: { by in edit(i) { $0.aim = min(100, max(2, $0.aim + by)) } }),
                        name: "Done by", state: KitState("\(b.aim)%"), indent: true, control: {
-                           Slider(value: Binding(get: { Double(b.aim) }, set: { v in edit(b.from) { $0.aim = Int(v.rounded()) } }), in: 2...100)
+                           Slider(value: Binding(get: { Double(b.aim) }, set: { v in edit(i) { $0.aim = Int(v.rounded()) } }), in: 2...100)
                                .sbControlSize(.mini).tint(look.line("claude").color)
-                               .scrollSteps("pace-aim-\(b.from)", inContent: true, stepper: .slider()) { by in edit(b.from) { $0.aim = min(100, max(2, $0.aim - by * 5)) } }
+                               .scrollSteps("pace-aim-\(i)", inContent: true, stepper: .slider()) { by in edit(i) { $0.aim = min(100, max(2, $0.aim - by * 5)) } }
                        })
                 if s.blocks.count > 1 {
                     KitRule()
                     HStack {
                         Spacer()
-                        Button("Remove block") { withAnimation(Motion.slow) { selected = nil; put(s.blocks.filter { $0 != b }) } }
+                        Button("Remove block") { withAnimation(Motion.slow) { selected = nil; put(s.blocks.enumerated().filter { $0.offset != i }.map(\.element)) } }
                             .buttonStyle(.borderless).font(PT.caption)
                     }
                     .padding(.horizontal, sc(12)).frame(height: sc(26))
@@ -476,17 +486,34 @@ struct PaceTab: View {
         }
     }
 
-    private func step(_ name: String, _ value: String, _ b: PaceSpan, _ move: @escaping (Int) -> Void) -> some View {
-        KitRow(key: "pace-\(name)-\(b.from)", keys: RowKeyActions(step: move), name: name, state: KitState(value), indent: true, control: {
+    private func step(_ name: String, _ value: String, _ i: Int, _ move: @escaping (Int) -> Void) -> some View {
+        KitRow(key: "pace-\(name)-\(i)", keys: RowKeyActions(step: move), name: name, state: KitState(value), indent: true, control: {
             Stepper(name, onIncrement: { move(1) }, onDecrement: { move(-1) }).labelsHidden().sbControlSize(.small)
-                .scrollSteps("pace-\(name)-\(b.from)", inContent: true, stepper: .slider()) { move(-$0) }
+                .scrollSteps("pace-\(name)-\(i)", inContent: true, stepper: .slider()) { move(-$0) }
         })
+    }
+
+    /// The number Always uses in the hours no block covers.
+    private func otherHours(_ s: PaceSettings) -> some View {
+        func to(_ v: Double) {
+            guard let i = item("_aim_pct") else { return }
+            let blocks = s.blocks
+            drafts.set(i.key, .number(min(100, max(2, v.rounded()))), stored: i.value)
+            put(blocks)
+        }
+        return KitRow(key: "pace-other", keys: RowKeyActions(step: { to(s.aim + Double($0)) }), mark: .symbol("ellipsis.circle"), name: "Other hours",
+                      state: KitState("\(Self.fmt(s.aim))%"), control: {
+                          Slider(value: Binding(get: { s.aim }, set: to), in: 2...100)
+                              .sbControlSize(.mini).tint(look.line("claude").color)
+                              .scrollSteps("pace-other", inContent: true, stepper: .slider()) { to(s.aim - Double($0) * 5) }
+                      })
+            .changedDot(drafts.values["ops.weekpace_aim_pct"] == nil ? nil : "Not applied yet")
     }
 
     // ── For good, or until a set time ──
 
     private var held: [PolicyItem] {
-        policy.items.filter { Drafts.isPace($0.key) && ($0.snooze.map { !$0.expired } ?? false) }
+        policy.everywhere.filter { Drafts.isPace($0.key) && ($0.snooze.map { !$0.expired } ?? false) }
     }
 
     @ViewBuilder private var running: some View {
@@ -553,11 +580,12 @@ func probePace() -> [String] {
     var lines: [String] = []
     func check(_ name: String, _ ok: Bool) { lines.append("\(ok ? "ok  " : "FAIL") \(name)") }
     let two = PaceSpan.parse("22-8:56,9-14:64")
-    check("blocks read back as they were stored", PaceSpan.format(two) == "9-14:64,22-8:56" && PaceSpan.parse("none").isEmpty && PaceSpan.format([]) == "none")
+    check("blocks read back as they were stored", PaceSpan.format(two) == "22-8:56,9-14:64" && PaceSpan.parse("none").isEmpty && PaceSpan.format([]) == "none")
     let s = PaceSettings(mode: "overnight", aim: 90, ramp: 5, daily: 0, blocks: two)
     check("a block runs past midnight and stops on its hour",
           [23, 3, 10].map { s.band(day: 7, hourOfDay: $0).aim } == [56, 56, 64] && !s.band(day: 7, hourOfDay: 8).active && !s.band(day: 7, hourOfDay: 14).active)
     check("two blocks never share an hour", PaceSpan.fit(two) && !PaceSpan.fit(two + [PaceSpan(from: 7, to: 10, aim: 5)]))
+    check("the hard line is the one agents are told", PaceSettings(mode: "always", aim: 70, ramp: 7, daily: 0, blocks: []).band(day: 1, hourOfDay: 0).limit == 72.3)
     let new = PaceSpan.free(in: two, aim: 50)
     check("a new block goes into the longest free stretch", new == PaceSpan(from: 14, to: 19, aim: 50) && PaceSpan.fit(two + [new!]))
     check("a full day takes no more", PaceSpan.free(in: [PaceSpan(from: 0, to: 0, aim: 50)], aim: 50) == nil)

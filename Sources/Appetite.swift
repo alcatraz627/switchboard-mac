@@ -55,6 +55,20 @@ struct Lean: Equatable, Identifiable {
         return out.isEmpty ? nil : out.joined(separator: "  ")
     }
 
+    /// A draft made against `base`, carried over to a list that has changed since: only what the draft touched is
+    /// laid over it, so a lean someone else added or took away stays that way.
+    static func rebase(_ draft: [Lean], from base: [Lean], onto now: [Lean]) -> [Lean] {
+        func at(_ l: [Lean], _ id: String) -> Lean? { l.first { $0.id == id } }
+        var out = now.compactMap { n -> Lean? in
+            guard var d = at(draft, n.id) else { return at(base, n.id) == nil ? n : nil }
+            if d == at(base, n.id) { return n }
+            d.stored = n.stored
+            return d
+        }
+        for var d in draft where at(now, d.id) == nil && d != at(base, d.id) { d.stored = nil; out.append(d) }
+        return out
+    }
+
     /// The commands that turn one saved list into another: what went, what changed, what is new.
     static func commands(from old: [Lean], to new: [Lean]) -> [[String]] {
         var out: [[String]] = []
@@ -84,7 +98,7 @@ final class LeansStore: ObservableObject {
     private let queue = DispatchQueue(label: "leans.store", qos: .userInitiated)
 
     /// The owner's own surface, so the child carries none of the marks of an agent's shell.
-    private static func run(_ args: [String]) -> ShellResult {
+    static func run(_ args: [String]) -> ShellResult {
         var env = Services.toolEnvironment
         for k in PolicyCLI.agentMarkers { env.removeValue(forKey: k) }
         for (k, v) in PolicyCLI.extraEnv { env[k] = v }
@@ -101,7 +115,12 @@ final class LeansStore: ObservableObject {
     private func take(_ rows: [Lean]?) {
         let why = rows == nil ? "The leans could not be read." : nil
         if failure != why { failure = why }
-        if let rows, rows != leans { leans = rows }
+        guard let rows, rows != leans else { return }
+        if let d = Drafts.shared.leans {
+            let moved = Lean.rebase(d, from: leans, onto: rows)
+            Drafts.shared.leans = moved == rows ? nil : moved
+        }
+        leans = rows
     }
 
     func reload() {
@@ -114,7 +133,7 @@ final class LeansStore: ObservableObject {
         let seen = leans
         queue.async {
             var complaint: String?
-            if Self.read() != seen { complaint = "The leans changed elsewhere. Look again, then apply." }
+            if Self.read() != seen { complaint = "Someone else changed the leans. They are shown now; apply again." }
             else {
                 for c in Lean.commands(from: seen, to: new) {
                     let r = Self.run(c)
@@ -321,8 +340,8 @@ struct AppetiteTab: View {
                         row(o.about, o.name, o.icon)
                     }
                     if defaults {
-                        if let m = policy.items.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")) }
-                        if let w = policy.items.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); DraftRow(item: w, name: "Biggest team", mark: .symbol("person.3")) }
+                        if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")) }
+                        if let w = policy.everywhere.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); DraftRow(item: w, name: "Biggest team", mark: .symbol("person.3")) }
                     }
                 }
                 .foldMotion(offers.map { open == $0.about })
@@ -471,6 +490,8 @@ func probeAppetite() -> [String] {
     check("one removed, one reworded and one new make three commands",
           Lean.commands(from: old, to: [reworded, Lean(about: "Gemini", way: "more")])
               == [["remove", "codex"], ["set", "fable", "--words", "only for hard calls"], ["add", "Gemini", "more"]])
+    let theirs = Lean(json: ["id": "gemini", "about": "Gemini", "way": "less", "words": "", "when": [String: Any]()])!
+    check("a draft keeps what changed elsewhere", Lean.rebase([reworded, old[1]], from: old, onto: [old[0], theirs]) == [reworded, theirs])
     var always = old[1]
     always.when = .always
     check("taking a condition off says always", Lean.commands(from: [old[1]], to: [always]) == [["set", "codex", "--always"]])
