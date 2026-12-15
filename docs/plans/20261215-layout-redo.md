@@ -1,6 +1,6 @@
 ---
 reader: the agent that draws the layout options, then the owner who picks one
-status: inventory done 2026-12-15, no option drawn yet
+status: layout picked 2026-12-15, being built
 ---
 
 # Switchboard layout redo: what is there now
@@ -105,3 +105,19 @@ Read from the counts and the names. None of it is ruled on by the owner yet.
    above, and each led by one idea.
 2. Put them on one decision page with a recommendation and a "none of these".
 3. Build the picked one, then check this table again row by row.
+
+## The pick, 15 Dec 2026
+
+Layout A, pace as blocks, Appetite as a list, and keep-warm as a line per session. Sections fold only when they hold
+sub-options, small detail becomes a subtitle, and helper text must not read as one block.
+
+| # | What is built | Done when |
+|---|---|---|
+| P1 | Usage [Claude, Codex, Pace, Keep-warm, Appetite], Agents [Permissions, Reference, Ledger, Queue], Desk, Mac, Devices. Two rows of tabs | Every row of the table above has one place, read off the app with `--json` |
+| P2 | Claude and Codex share one gauge | The same view draws both |
+| P3 | Pace is blocks of hours with handles, an override, Apply and Reset | An hour's own number reaches `weekpace.py`, and Reset restores the saved shape |
+| P4 | Keep-warm shows a line per idle session | The sessions are the real ones |
+| P5 | Appetite is a grouped list with icons and colour | A row saved there is in `leans.py say` |
+| P6 | A section folds only when it has sub-options, and says its state while closed | No section with one row folds |
+| P7 | Small detail is a subtitle, and a path copies on click | Schedules rows |
+| P8 | Helper text is one line that opens into separate lines, never a paragraph | Pace and Appetite |
