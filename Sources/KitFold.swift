@@ -183,6 +183,8 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
         return copy
     }
 
+    @Environment(\.plateStack) private var stack
+    @Environment(\.lineSpace) private var line
     private var key: String { FoldMemory.key(scope, title) }
     /// One row alone has nothing to fold away: it is as short as its own plate.
     private var foldable: Bool { count != 1 }
@@ -192,12 +194,58 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
         let open = open
         VStack(alignment: .leading, spacing: 0) {
             if only == nil {
-                plate(open).contextMenu {
-                    if DeskSection.source(scope) != nil {
-                        Button { DeskPanels.shared.pin(.section, DeskSection.id(scope, title)) } label: { Label("Keep on the desktop", systemImage: "macwindow.on.rectangle") }
+                let normal = plate(open)
+                    .keyRow("fold-" + key, RowKeyActions(isOpen: { !foldable || memory.isOpen(key, searching: searching) },
+                                                        setOpen: { want in
+                                                            if foldable, want != memory.isOpen(key, searching: searching) { tap() }
+                                                        }), name: title)
+                if let stack {
+                    normal.onGeometryChange(for: Stamp.self, of: {
+                        Stamp(rect: $0.frame(in: .named(BoardStack.space)), key: key, open: open, count: count,
+                              lamp: lamp, words: words, searching: searching)
+                    }) { stamp in
+                        let title = title, scope = scope, key = stamp.key, searching = searching
+                        let count = count, words = words, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
+                        let face: () -> BoardStack.Face = {
+                            let label = NSMutableAttributedString(string: title.uppercased(), attributes: [
+                                .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold),
+                                .kern: 1, .foregroundColor: NSColor.labelColor])
+                            let detail = [count.map(String.init), open ? nil : words].compactMap { $0 }.joined(separator: "  ")
+                            label.append(NSAttributedString(string: "  " + detail, attributes: [
+                                .font: NSFont.systemFont(ofSize: sw(11)), .foregroundColor: look.faint.ns]))
+                            return .init(label: label, symbol: icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
+                                         color: look.tone(lamp ?? .idle).ns,
+                                         trailing: Trailing.self == EmptyView.self ? nil :
+                                            AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)))
+                        }
+                        let fold: () -> Void = {
+                            guard !searching else { return }
+                            Self.toggle(scope, key)
+                        }
+                        stack.set(.init(key: key, title: title, start: stamp.rect.minY, lamp: lamp,
+                                        height: stamp.rect.height, scope: scope, fold: foldable ? fold : nil,
+                                        open: open, face: face))
                     }
-                }
+                    .onDisappear { stack.remove(key) }
+                } else { normal }
             }
+            rows(open)
+        }
+        .onAppear { memory.noteSeen(scope: scope, title: title) }
+    }
+
+    private struct Stamp: Equatable {
+        let rect: CGRect
+        let key: String
+        let open: Bool
+        let count: Int?
+        let lamp: Aspect?
+        let words: String?
+        let searching: Bool
+    }
+
+    private func rows(_ open: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             // clipped, so rows fade inside the section's edge instead of drawing over the one below
             VStack(alignment: .leading, spacing: 0) {
                 if open {
@@ -211,7 +259,6 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
         }
-        .onAppear { memory.noteSeen(scope: scope, title: title) }
     }
 
     private func plate(_ open: Bool) -> some View {
@@ -232,11 +279,13 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             }
         }
         .help(!foldable ? "" : searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
-        .keyRow("fold-" + key, RowKeyActions(isOpen: { !foldable || memory.isOpen(key, searching: searching) },
-                                             setOpen: { want in
-                                                 if foldable, want != memory.isOpen(key, searching: searching) { tap() }
-                                             }),
-                name: title)
+        .contextMenu {
+            if DeskSection.source(scope) != nil {
+                Button { DeskPanels.shared.pin(.section, DeskSection.id(scope, title)) } label: {
+                    Label("Keep on the desktop", systemImage: "macwindow.on.rectangle")
+                }
+            }
+        }
     }
 
     private func bits(_ open: Bool) -> some View {
@@ -252,6 +301,11 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     private func tap() {
         // a search already shows everything; a click would change what comes back after it, not what is seen
         guard !searching else { return }
+        Self.toggle(scope, key)
+    }
+
+    private static func toggle(_ scope: String, _ key: String) {
+        let memory = FoldMemory.shared
         let all = NSEvent.modifierFlags.contains(.option)
         withAnimation(Motion.slow) {
             if all { memory.setAll(scope: scope, folded: memory.anyOpen(scope: scope)) } else { memory.toggle(key) }
@@ -275,6 +329,7 @@ struct FoldScoped<Content: View>: View {
     var body: some View {
         content
             .environment(\.foldScope, tab)
+            .environment(\.boardQuery, store.queries[tab] ?? "")
             .environment(\.foldSearching, !(store.queries[tab] ?? "").isEmpty)
     }
 }
@@ -338,6 +393,33 @@ func probeFolds() -> [String] {
           && SectionState.lamp(for: [row(.count(2, .systemGray)), row(.ok), row(.on(menuGreen))]) == nil)
     check("a note that starts with a warning sign is stop, and the worst row wins",
           SectionState.lamp(for: [row(.count(1, menuYellow)), row(.off, note: "\u{26A0}\u{FE0E} missing")]) == .stop)
+    let plan = PlatePlan(starts: [10, 115, 225, 340, 460], height: 22, viewport: 220)
+    check("no plate before the first group and none on returning to the top",
+          [0, 12, 94, 181, 296, 450, 94, 0].map(plan.count) == [0, 1, 2, 3, 4, 5, 2, 0])
+    check("the last group returns below two slots", plan.stops.last == 416 && plan.earlier(5) == 3)
+    check("the earlier menu retains the worst signal", PlatePlan.worst([nil, .stop, .caution]) == .stop)
+    let latePlan = PlatePlan(starts: [10, 115, 225, 340, 460, 610], height: 22, viewport: 220)
+    check("a later group does not move the existing stack", latePlan.count(at: 450) == plan.count(at: 450))
+    let folded = PlatePlan(starts: [10, 35, 145, 260, 380], height: 22, viewport: 220)
+    check("folding above the last row preserves its offset", folded.count(at: 370) == plan.count(at: 450)
+          && folded.stops[4] + 80 == plan.stops[4])
+    let clock = ChangeClock(), first = UUID(), second = UUID()
+    let now = CACurrentMediaTime()
+    var faded = [String]()
+    clock.start(first, at: now) { faded.append("first") }
+    clock.start(second, at: now + 1) { faded.append("second") }
+    clock.fire(at: now + 2.9)
+    check("both rows hold for three seconds", faded.isEmpty && !clock.idle)
+    clock.fire(at: now + 3)
+    check("only the first fade starts", faded == ["first"] && !clock.idle)
+    if ChangeClock.active(now, at: now + 4.5) {
+        clock.start(first, at: now + 4.5) { faded.append("again") }
+    }
+    clock.fire(at: now + 7.4)
+    check("re-entry during the fade starts a fresh hold", faded == ["first", "second"] && !clock.idle)
+    clock.fire(at: now + 7.5)
+    check("the last fade leaves no timer and expires at six seconds", faded.last == "again" && clock.idle
+          && !ChangeClock.active(now + 4.5, at: now + 10.5))
     check("a section's key is its tab and its title", FoldMemory.key("rules", "Hook scripts") == "rules::Hook scripts")
     return lines
 }

@@ -193,7 +193,7 @@ struct SettingsTabView: View {
     static var keyGroups: [(title: String, keys: [(String, String)])] { [
         ("Anywhere", [("⌥Space  ⌘⌘", HotKeys.leaderNote(failed: HotKeys.shared.failed)),
                       ("⌥⇧N", "A new note, cursor in it; Esc goes back"), ("⌥⇧L", "The note you edited last"),
-                      ("⇧⌘P", "Find any action or place"), ("⌘J", "Go to a tab, note or timer")]),
+                      ("⌘K  ⇧⌘P", "Find any action or place"), ("⌘J", "Go to a tab, note or timer")]),
         ("Panel", [("⌘1 – ⌘5", "Pick a space"), ("⌘⌥←  ⌘⌥→", "Tab before or after"),
                    ("⌃Tab", "Next tab anywhere"), ("Tab", "Spaces, tabs, search, rows"),
                    ("⌘L  ⌘F", "Search"), ("⌘P", "Keep the panel open"), ("⌘D", "Pin the tab to the desktop"),

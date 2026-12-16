@@ -52,12 +52,14 @@ enum SavedInput {
 
 struct SavedTabView: View {
     @ObservedObject var saved: SavedStore
+    @Environment(\.arrival) private var arrival
+    @Environment(\.boardQuery) private var boardQuery
     @State private var query = ""
     @State private var tagFilter: Set<String> = []
     @State private var kind: SavedKind?
 
     private var shown: [Note] {
-        let words = query.lowercased().split(separator: " ").map(String.init)
+        let words = (arrival == nil ? query : boardQuery).lowercased().split(separator: " ").map(String.init)
         return saved.items.filter { n in
             (kind == nil || kind == SavedKind.of(n)) &&
             (tagFilter.isEmpty || tagFilter.isSubset(of: Set(n.tags))) &&
@@ -66,7 +68,9 @@ struct SavedTabView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
+            if !saved.items.isEmpty { LeadsTab { SavedTiles(items: saved.items, kind: $kind) } }
+        } rows: {
             if let e = saved.error { ReadingStatus(state: .failed(e)).padding(.horizontal, 4) }
             if !saved.loaded {
                 ReadingStatus(state: .loading).padding(.horizontal, 4)
@@ -74,7 +78,7 @@ struct SavedTabView: View {
                 Text("Nothing saved yet. Paste a link or a file path above, or save one from your phone.").font(PT.caption)
                     .foregroundStyle(.secondary).padding(.horizontal, 4)
             } else {
-                LeadsTab { SavedTiles(items: saved.items, kind: $kind) }
+                if arrival == nil {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").font(.sbIcon(10)).foregroundStyle(.secondary)
                     TextField("Search saved", text: $query).textFieldStyle(.plain).font(PT.caption)
@@ -84,6 +88,7 @@ struct SavedTabView: View {
                     }
                 }
                 .inputBox(focused: false)
+                }
                 tagRow
                 if shown.isEmpty {
                     Text("No saves match.").font(PT.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
@@ -101,7 +106,8 @@ struct SavedTabView: View {
                 }
             }
         }
-        .padding(PT.gap)
+        .onChange(of: tagFilter, initial: true) { if arrival != nil { saved.panelTags = tagFilter } }
+        .onChange(of: kind, initial: true) { if arrival != nil { saved.panelKind = kind } }
     }
 
     private var tagRow: some View {

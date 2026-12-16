@@ -379,11 +379,12 @@ private struct TimersList: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
+            LeadsTab { TimerTrack(timers: timers) }
+        } rows: {
             if let e = timers.loadError {
                 RowFailure(message: e, dismiss: { timers.loadError = nil })
             }
-            LeadsTab { TimerTrack(timers: timers) }
             InTurn(rows: Arrival.screenful) { composer }
             if timers.notificationsOff {
                 RowFailure(message: "macOS has Switchboard's notifications off, so a timer rings here with no banner.",
@@ -431,8 +432,12 @@ private struct TimersList: View {
             }
             PhoneRunsSection(runs: runs)
         }
-        .padding(PT.gap)
         .onAppear { runs.reload() }
+        .onReceive(Reveal.shared.$key) { key in
+            if let key, timers.timers.contains(where: { "timer-" + $0.id == key && ($0.firedAt ?? .distantFuture) <= Date().addingTimeInterval(-86_400) }) {
+                showOld = true
+            }
+        }
     }
 
     private var composer: some View {

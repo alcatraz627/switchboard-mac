@@ -32,7 +32,7 @@ struct NavSpace: Identifiable {
 
 struct LineNav: View {
     let spaces: [NavSpace]
-    /// The current space, or nil on a tab that sits outside the spaces (Settings, Approvals).
+    /// The current space, or nil on a tab that sits outside the spaces (Settings).
     let space: String?
     let tab: String
     /// The space button the keyboard is on, if any.
@@ -85,10 +85,11 @@ private struct SpaceButton: View {
         Button(action: pick) {
             VStack(spacing: 0) {
                 HStack(spacing: sc(5)) {
-                    roundel(c)
+                    if space.badge == 0 { roundel(c) }
                     Text(space.title).font(.sb(12.5, weight: on ? .semibold : .regular)).lineLimit(1)
+                    if space.badge > 0 { WaitingBadge(count: space.badge) }
                 }
-                .padding(.trailing, space.badge > 0 || space.problem != nil ? sc(6) : 0)
+                .fixedSize(horizontal: true, vertical: false)
                 .frame(maxWidth: .infinity).frame(height: sc(27))
                 ZStack(alignment: .bottom) {
                     Color.clear.frame(height: 3)
@@ -105,15 +106,13 @@ private struct SpaceButton: View {
         .help(space.help.isEmpty ? space.tabs.map(\.title).joined(separator: ", ") : space.help)
     }
 
-    /// A ring that fills when the space is the current one, with the space's waiting count or problem on its top right.
+    /// A ring that fills when the space is the current one, with the space's problem on its top right.
     private func roundel(_ c: Color) -> some View {
         Circle().strokeBorder(c.opacity(on ? 1 : 0.55), lineWidth: 2)
             .background(Circle().fill(on ? c : .clear))
             .frame(width: si(9), height: si(9))
             .overlay(alignment: .topTrailing) {
-                if space.badge > 0 {
-                    TabBadge(count: space.badge).scaleEffect(0.72).offset(x: sc(8), y: -sc(7))
-                } else if let l = space.problem {
+                if let l = space.problem {
                     ProblemMark(level: l).offset(x: sc(5), y: -sc(4))
                 }
             }
@@ -181,7 +180,7 @@ private struct StationLine: View {
                     if let word {
                         Text(word).font(.sb(12.5, weight: on ? .semibold : .regular)).lineLimit(1)
                     }
-                    if let n = tab.badge { TabBadge(count: n) }
+                    if let n = tab.badge { WaitingBadge(count: n) }
                     else if let l = tab.problem { ProblemMark(level: l) }
                 }
                 .fixedSize()
@@ -246,39 +245,16 @@ struct TileBars: View, Animatable {
     }
 }
 
-// ── The need-you chip ───────────────────────────────────────────────────────
-
-/// The header's count of what waits on you: a caution lamp and the number. It rings once, in two
-/// beats, each time the count goes up while the panel is open, and never when the panel opens.
-struct NeedChip: View {
+/// Draw attention to a new request without covering the station name.
+private struct WaitingBadge: View {
     let count: Int
-    let on: Bool
-    var ringed = false
-    let open: () -> Void
-    @Environment(\.look) private var look
-    @State private var seen = 0
     @State private var lit = false
-
+    @Environment(\.look) private var look
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: look.radius.control)
-        Button(action: open) {
-            HStack(spacing: sc(7)) {
-                KitLamp(aspect: .caution).modifier(AttentionRing(lit: lit, circle: true, tint: look.aspect.caution.color))
-                Text("\(count)").font(.sb(12, weight: .semibold).monospacedDigit()).foregroundStyle(.primary)
+        TabBadge(count: count)
+            .modifier(AttentionRing(lit: lit, circle: true, tint: look.aspect.caution.color))
+            .onChange(of: count) { old, new in
+                if new > old { Motion.pulse { lit = $0 } }
             }
-            .padding(.leading, sc(8)).padding(.trailing, sc(9))
-            .frame(height: sc(26))
-            .background(shape.fill(on ? look.cardHover.color : look.cardFill.color))
-            .overlay(shape.strokeBorder(on ? AnyShapeStyle(Color.primary.opacity(0.35)) : AnyShapeStyle(look.cardLine.color)))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .keyRing(ringed, radius: look.radius.control)
-        .onAppear { seen = count }
-        .onChange(of: count) { n in
-            if n > seen { Motion.pulse { lit = $0 } }
-            seen = n
-        }
-        .help("\(count) waiting on you")
     }
 }

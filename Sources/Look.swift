@@ -98,7 +98,7 @@ extension EnvironmentValues {
 enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
-        "approvals": "Approvals", "agents": "Permissions", "reference": "Reference", "system": "Machine",
+        "approvals": "Approvals", "agents": "Permissions", "house": "House rules", "localmodels": "Local models", "reference": "Reference", "system": "Machine",
         "usage": "Claude", "codex": "Codex", "pace": "Pace", "keepwarm": "Keep-warm", "appetite": "Appetite",
         "home": "Lights", "controls": "Controls", "remote": "Remote", "tailscale": "Tailscale", "runtime": "Services", "schedules": "Schedules",
         "plugins": "MCP", "timers": "Timers", "notes": "Notes", "saved": "Saved",

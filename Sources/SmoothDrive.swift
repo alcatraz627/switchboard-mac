@@ -37,8 +37,22 @@ final class SmoothDrive {
     private var resizeObserver: NSObjectProtocol?
     private let holdFloor: TimeInterval = 0.016
 
+    /// How much this thread has worked so far: instructions, and milliseconds on a processor. Unlike a
+    /// stopwatch, neither counts the time other programs took, so two builds compare fairly on a busy Mac.
+    private enum Work {
+        private typealias Read = @convention(c) (UInt32, UnsafeMutableRawPointer, Int) -> Int32
+        private static let read: Read? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts").map { unsafeBitCast($0, to: Read.self) }
+        static func now() -> (millions: Double, ms: Double) {
+            var counts: [UInt64] = [0, 0]
+            let known = counts.withUnsafeMutableBytes { read?(1, $0.baseAddress!, $0.count) } == 0
+            return (known ? Double(counts[0]) / 1e6 : 0, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6)
+        }
+    }
+
     private final class Action {
         let name: String
+        let before = Work.now()
+        var workShown: Double?
         var holds: [MainWatch.Hold] = []
         var bodyMs = 0.0
         var extra: [String: Any] = [:]
@@ -403,6 +417,7 @@ final class SmoothDrive {
         guard let a = current, let tab = a.tab else { return }
         if heights.visible == tab, a.shownAt == nil {
             a.shownAt = (ProcessInfo.processInfo.systemUptime - a.start) * 1000
+            a.workShown = Work.now().millions - a.before.millions
         }
         let height = host.preferredContentSize.height
         if a.sizes.last != height { a.sizes.append(height) }
@@ -421,6 +436,10 @@ final class SmoothDrive {
             "pol_writes": writes.map { $0.joined(separator: " ") },
             "detail": holds.sorted { $0.ms > $1.ms }.prefix(8).map { ["ms": $0.ms.rounded(), "what": $0.marks] as [String: Any] },
         ]
+        let work = Work.now()
+        row["work_m"] = (work.millions - a.before.millions).rounded()
+        row["cpu_ms"] = (work.ms - a.before.ms).rounded()
+        if let w = a.workShown { row["work_shown_m"] = w.rounded() }
         for (k, v) in a.extra { row[k] = v }
         if let shown = a.shownAt { row["shown_ms"] = shown }
         if !a.sizes.isEmpty { row["preferred_heights"] = a.sizes }

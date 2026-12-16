@@ -577,7 +577,7 @@ struct PaceTab: View {
 
     var body: some View {
         let s = shown
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
             KitCard(board: true) {
                 VStack(spacing: 0) {
                     HStack(spacing: sc(8)) {
@@ -605,6 +605,7 @@ struct PaceTab: View {
                 }
             }
             if let m = store.current, !m.hours.isEmpty { reading(m, s) }
+        } rows: {
             if s.mode != "off" { blocks(s) }
             KitFoldSection(title: "Slowing down", icon: "tortoise",
                            words: "over \(Self.fmt(s.ramp)) points" + (s.daily > 0 ? ", \(Self.fmt(s.daily)) a day" : "")) {
@@ -618,7 +619,6 @@ struct PaceTab: View {
             // A first edit must not push any of the sliders away from the pointer.
             running
         }
-        .padding(PT.gap)
         .onAppear { store.refresh(now: Date()) }
         .onChange(of: Int(now.timeIntervalSince1970) / 60) { _, _ in store.refresh(now: Date()) }
     }

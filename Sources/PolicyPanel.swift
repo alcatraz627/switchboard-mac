@@ -30,7 +30,7 @@ enum PT {
     /// As tall as the screen allows, so the whole list usually fits unscrolled.
     static var maxHeight: CGFloat {
         let h = NSScreen.main?.visibleFrame.height ?? 800
-        return max(360, min(h - 150, 980))
+        return max(120, min(h - sc(170), 980))
     }
     static var control: CGFloat { sw(160) }
     static var segment: CGFloat { sw(52) }
@@ -53,7 +53,8 @@ struct SwitchboardConcern: Identifiable {
     var refresh: () -> Void = {}
     /// Stays above the scrolling content, such as a search field.
     var pinned: AnyView? = nil
-    /// False hides the tab, as Approvals is hidden while nothing waits.
+    var searchHelp: String? = nil
+    /// False hides the tab.
     var isShown: () -> Bool = { true }
     /// A number on the tab label, or nil for none.
     var badge: () -> Int? = { nil }
@@ -68,7 +69,7 @@ struct SwitchboardConcern: Identifiable {
 enum FooterFacts {
     static let dependsOn: [String: (icon: String, text: String)] = [
         "approvals": ("hand.raised", "Claude sessions"),
-        "agents": ("bolt", "Claude hooks"),
+        "agents": ("bolt", "Claude hooks"), "house": ("bolt", "Claude hooks"), "localmodels": ("desktopcomputer", "this Mac"),
         "usage": ("chart.bar", "Claude"), "codex": ("terminal", "Codex"),
         "pace": ("chart.bar", "Claude"), "keepwarm": ("terminal", "Claude sessions"), "appetite": ("ear", "every session"),
         "plugins": ("folder", "~/.claude"), "rules": ("folder", "~/.claude"), "queue": ("folder", "~/.claude"),
@@ -87,7 +88,7 @@ enum FooterFacts {
         var c = c
         c.dependsOn = dependsOn[c.id]
         switch c.id {
-        case "agents": c.readAt = { policy.loadedAt }
+        case "agents", "house", "localmodels": c.readAt = { policy.loadedAt }
         case "plugins", "rules", "queue", "ledger", "library", "schedules": let id = c.id; c.readAt = { policy.catalogReadAt[id] }
         case "home": c.readAt = { lights.lastScan }
         case "notes": c.readAt = { NotesSync.shared.lastSync }
@@ -108,7 +109,7 @@ enum SwitchboardConcerns {
             DispatchQueue.main.async { if let read = catalogReaders[id] { policy.expireCatalog(id); policy.reloadCatalog(id, read) } }
         }
         let tabs = registry(policy: policy, usage: usage, lights: lights, controls: controls)
-            .filter { includeUninstalled || $0.id != "agents" || Integrations.policyStore }
+            .filter { includeUninstalled || PolicyPart(rawValue: $0.id) == nil || Integrations.policyStore }
             .filter { includeUninstalled || $0.id != "remote" || Integrations.csync }
             .filter { includeUninstalled || $0.id != "tailscale" || Integrations.csync }
         // Settings lists every other tab, so it is built from the rest. Approvals
@@ -136,12 +137,19 @@ enum SwitchboardConcerns {
                                footer: "Approve writes a one-time pass and wakes the session.", footerIcon: "checkmark.seal",
                                content: AnyView(SystemTabView(store: policy, source: .approvals)),
                                refresh: { policy.requestSystemRefresh() },
-                               isShown: { !policy.needGroups.isEmpty },
                                badge: { policy.needsWaiting > 0 ? policy.needsWaiting : nil }),
             SwitchboardConcern(id: "agents", title: Names.tab("agents"), subtitle: "Agent permissions", icon: Icons.tab["agents"]!,
                                footer: "Applies to every session at once. Only you can change it.", footerIcon: "bolt.fill",
                                content: AnyView(AgentsTabView(store: policy)),
                                refresh: { policy.reload() }),
+            SwitchboardConcern(id: "house", title: Names.tab("house"), subtitle: "How agents work", icon: Icons.tab["house"]!,
+                               footer: "Applies to every session at once. Only you can change it.", footerIcon: "bolt.fill",
+                               content: AnyView(AgentsTabView(store: policy, part: .house)),
+                               refresh: { policy.reload() }),
+            SwitchboardConcern(id: "localmodels", title: Names.tab("localmodels"), subtitle: "Models on this Mac", icon: Icons.tab["localmodels"]!,
+                               footer: "Heavy local models use this Mac's memory, not a subscription.", footerIcon: "memorychip",
+                               content: AnyView(AgentsTabView(store: policy, part: .models)),
+                               refresh: { policy.reload(); policy.requestSystemRefresh() }),
             SwitchboardConcern(id: "usage", title: Names.tab("usage"), subtitle: "The week and the 5 hours", icon: Icons.tab["usage"]!,
                                footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
                                content: AnyView(UsageTabView(part: .claude, usage: usage, policy: policy)),
@@ -186,7 +194,7 @@ enum SwitchboardConcerns {
                                refresh: { policy.requestSystemRefresh() },
                                pinned: AnyView(SearchField(text: Binding(get: { policy.queries["runtime"] ?? "" },
                                                                          set: { policy.queries["runtime"] = $0 }),
-                                                           prompt: "Search services, ports and models"))),
+                                                           prompt: "Search services, ports and models")), searchHelp: "Search services, ports and models"),
             catalogTab(policy, id: "schedules", title: Names.tab("schedules"), subtitle: "What runs on a clock", icon: Icons.tab["schedules"]!,
                        footer: "Turn off and Disable ask first; a command copies instead of opening a terminal.",
                        search: "Search jobs, times and duties", read: ScheduleCatalog.groups),
@@ -194,7 +202,7 @@ enum SwitchboardConcerns {
                                footer: "On and off apply to new sessions. MCP keys and tokens are never shown.", footerIcon: "lock",
                                content: AnyView(SystemTabView(store: policy, source: .catalog("plugins"))),
                                refresh: { policy.reloadCatalog("plugins", PluginsCatalog.groups) },
-                               pinned: AnyView(ScopedSearch(store: policy, id: "plugins", prompt: "Search plugins and MCP servers"))),
+                               pinned: AnyView(ScopedSearch(store: policy, id: "plugins", prompt: "Search plugins and MCP servers")), searchHelp: "Search plugins and MCP servers"),
             SwitchboardConcern(id: "timers", title: Names.tab("timers"), subtitle: "Countdowns", icon: Icons.tab["timers"]!,
                                footer: "A timer keeps running if the app restarts. + adds a minute.", footerIcon: "bell",
                                content: AnyView(TimersTabView(timers: TimerStore.shared))),
@@ -235,7 +243,7 @@ enum SwitchboardConcerns {
                            refresh: { policy.reloadCatalog(id, read) },
                            pinned: AnyView(SearchField(text: Binding(get: { policy.queries[id] ?? "" },
                                                                      set: { policy.queries[id] = $0 }),
-                                                       prompt: search)))
+                                                       prompt: search)), searchHelp: search)
     }
 }
 
@@ -254,12 +262,11 @@ struct PolicyPanel: View {
     /// Visible tabs in the owner's order, so a drag in Settings moves the bar at once.
     private var shown: [SwitchboardConcern] {
         let rank = Dictionary(store.tabOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        return concerns.filter { $0.isShown() && !store.hiddenTabs.contains($0.id) }
+        return concerns.filter { $0.id == "approvals" || ($0.isShown() && !store.hiddenTabs.contains($0.id)) }
             .sorted { (rank[$0.id] ?? 99) < (rank[$1.id] ?? 99) }
     }
 
-    /// The chosen tab, or the first other one when the chosen tab is hidden,
-    /// so Approvals emptying out never leaves the panel on a blank tab.
+    /// The chosen tab, with a fallback when Settings hides it.
     private var current: SwitchboardConcern {
         // The Skills tab became Library > Skills.
         let id = (forcedTab ?? storedTab) == "skills" ? "library" : (forcedTab ?? storedTab)
@@ -282,11 +289,17 @@ struct PolicyPanel: View {
         VStack(spacing: 0) {
             header
             KitRule()
-            if let pinned = page.pinned { pinned.disabled(page.id != current.id) }
+            if page.id == "plugins" {
+                ScopedSearch(store: store, id: page.id, prompt: "", scopeOnly: true)
+                    .disabled(page.id != current.id)
+            } else if page.searchHelp == nil, let pinned = page.pinned { pinned.disabled(page.id != current.id) }
             contentArea
                 // the palette floats over the content, so the panel never changes height for it
                 .overlay(alignment: .top) {
-                    if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
+                    if actions.palette == .keys { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
+                    else if actions.palette != nil, !actions.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        BoardResults(tab: current.id).padding(.horizontal, PT.gap).padding(.top, 4)
+                    }
                 }
             if Visibility.space(of: page.id) == "claude" { DraftBar(actions: false, policy: store) }
             KitRule()
@@ -308,6 +321,7 @@ struct PolicyPanel: View {
                 // does not leave the popover padded with space.
                 TabStage(tab: current.id, content: current.content, heights: heights)
                     .frame(width: PT.width, height: min(max(heights.height(for: current.id), 120), PT.maxHeight))
+                    .clipped()
                     .scrollContentFrame(local: true)
             }
     }
@@ -316,11 +330,14 @@ struct PolicyPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sc(9)) {
                 TileBars(index: tileIndex).animation(Motion.fast, value: tileIndex)
-                Text("Switchboard").font(PT.title)
-                Spacer(minLength: 8)
-                // the places outside the spaces: Approvals (the need-you chip) first, Settings last
-                let outside = shown.filter { Visibility.space(of: $0.id) == nil }
-                ForEach(outside.filter { $0.id == "approvals" }) { c in headerButton(c) }
+                if current.id == "settings" {
+                    Text("Switchboard").font(PT.title)
+                    Spacer(minLength: 8)
+                } else {
+                    BoardField(tab: current.id, help: current.searchHelp, store: store)
+                        .disabled(page.id != current.id)
+                    Spacer(minLength: sc(16)).frame(width: sc(16))
+                }
                 if !unbounded {
                     headerIcon("pin.square", ring: "hdr.pindesk",
                                help: "Pin \(current.title) to the desktop (⌘D)") {
@@ -337,7 +354,9 @@ struct PolicyPanel: View {
                            help: actions.hintsPinned ? "Hide the key hints (hold ⌘ to see them for a moment)" : "Keep the key hints up on every tab") {
                     actions.hintsPinned.toggle()
                 }
-                ForEach(outside.filter { $0.id != "approvals" }) { c in headerButton(c) }
+                ForEach(shown.filter { Visibility.space(of: $0.id) == nil }) { c in
+                    headerIcon(c.icon, on: c.id == current.id, ring: c.id, help: c.title + ": " + c.subtitle) { open(c) }
+                }
             }
             .frame(height: sc(42))
             let destinations = navSpaces
@@ -404,21 +423,11 @@ struct PolicyPanel: View {
         .help(help)
     }
 
-    /// Settings and Approvals sit outside the spaces: Approvals is the need-you chip (shown only while something waits),
-    /// Settings is the gear.
-    @ViewBuilder private func headerButton(_ c: SwitchboardConcern) -> some View {
-        let ringed = keys.zone == .spaces && keys.spacePick == c.id
-        if c.id == "approvals", let n = c.badge() {
-            NeedChip(count: n, on: c.id == current.id, ringed: ringed) { open(c) }
-        } else {
-            headerIcon(c.icon, on: c.id == current.id, ring: c.id, help: c.title + ": " + c.subtitle) { open(c) }
-        }
-    }
-
     /// Spaces that have at least one visible tab, with those tabs in the owner's order.
     private var spaces: [(id: String, title: String, icon: String, tabs: [SwitchboardConcern])] {
         Visibility.spaces.compactMap { s in
-            let tabs = shown.filter { s.tabs.contains($0.id) }
+            let tabs = shown.filter { s.tabs.contains($0.id) && $0.id != "approvals" }
+                + shown.filter { s.tabs.contains($0.id) && $0.id == "approvals" }
             return tabs.isEmpty ? nil : (s.id, s.title, s.icon, tabs)
         }
     }
@@ -465,7 +474,7 @@ struct PolicyPanel: View {
 
     private func scrollSpaces(_ by: Int) {
         let ids = spaces.map(\.id)
-        // from Settings or Approvals, which sit outside the spaces, forward enters the first and back the last
+        // from Settings, which sits outside the spaces, forward enters the first and back the last
         let at = Visibility.space(of: aimed.id)
         let next = at.flatMap { stepped(ids, from: $0, by: by) } ?? (at == nil ? (by > 0 ? ids.first : ids.last) : nil)
         guard let next else { return }
@@ -576,12 +585,33 @@ struct PolicyPanel: View {
 
 // ── The Agents concern: the policy store, with its scope picker ────────────
 
+/// The policy store across three tabs: what agents may do, how they work, and the models on this Mac.
+/// A setting is on exactly one of them, and a group nobody placed stays on Permissions.
+enum PolicyPart: String, CaseIterable {
+    case permissions = "agents", house, models = "localmodels"
+    static func of(_ i: PolicyItem) -> PolicyPart {
+        if i.key == "model.heavy_local" { return .models }
+        return ["Git and PRs", "Gates"].contains(i.group) ? .house : .permissions
+    }
+}
+
 struct AgentsTabView: View {
     @ObservedObject var store: PolicyStore
+    var part: PolicyPart = .permissions
+
+    /// The groups of this tab, without the rules its board holds.
+    private var groups: [(name: String, items: [PolicyItem])] {
+        guard store.loadedScope == store.scope else { return [] }
+        return store.groups.compactMap { g in
+            let items = g.items.filter { PolicyPart.of($0) == part && !PermissionBoard.holds($0) && (store.scopeIsProject || !PolicyItem.isUsageLimit($0)) }
+            return items.isEmpty ? nil : (g.name, items)
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PT.gap) {
-            TabShapeHeader(tab: "agents", store: store)
+        KitBoardPage {
+            TabShapeHeader(tab: part.rawValue, store: store)
+        } rows: {
             HStack(spacing: 6) {
                 Text("Applies to").font(PT.caption).foregroundStyle(.secondary)
                 scopeMenu
@@ -605,23 +635,19 @@ struct AgentsTabView: View {
             // Rows read for another scope are not shown as this one's while the read runs.
             if store.error == nil && (store.loadedScope != store.scope || (store.loading && store.items.isEmpty)) {
                 ReadingStatus(state: .loading).padding(.horizontal, 4)
-            } else if store.error == nil && store.scopeIsProject && store.visibleItems.isEmpty {
+            } else if store.error == nil && store.scopeIsProject && !store.visibleItems.contains(where: { PolicyPart.of($0) == part }) {
                 Text("Nothing here can be overridden per repository.")
                     .font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
             // What a Usage tab sets is left to that tab. One repository's override of it has no other place, so it shows here.
-            let board = store.loadedScope == store.scope ? PermissionBoard.rules(store) : []
+            let board = part == .permissions && store.loadedScope == store.scope ? PermissionBoard.rules(store) : []
             if !board.isEmpty { PermissionBoard(items: board, store: store) }
-            ForEach(store.loadedScope == store.scope ? store.groups : [], id: \.name) { g in
-                let items = g.items.filter { !PermissionBoard.holds($0) && (store.scopeIsProject || !PolicyItem.isUsageLimit($0)) }
-                if !items.isEmpty { PolicyGroupView(name: g.name, items: items, store: store) }
-            }
-            // Machine groups that moved here (Context). They are machine-wide, so
-            // they show under Everywhere only, never as a project override.
-            if !store.scopeIsProject {
-                ForEach(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "agents" }) { g in
-                    KitFoldSection(title: g.title, count: g.rows.count, lamp: SectionState.lamp(for: g.rows)) {
+            ForEach(groups, id: \.name) { g in PolicyGroupView(name: g.name, items: g.items, store: store) }
+            // What is loaded now, the same rows Services lists. One Mac has one set, whatever the scope.
+            if part == .models {
+                ForEach(store.systemGroups.filter { $0.title == "Models" }) { g in
+                    KitFoldSection(title: "On this Mac", count: g.rows.count, lamp: SectionState.lamp(for: g.rows)) {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {
                             let columns = SystemRowView.Columns(g.rows)
@@ -631,7 +657,6 @@ struct AgentsTabView: View {
                 }
             }
         }
-        .padding(PT.gap)
     }
 
     @State private var showScopes = false
@@ -758,11 +783,12 @@ struct SystemTabView: View {
     /// The sections the owner reads: the reader's groups, shaped by the tab, with a long list cut to a preview.
     private var all: [ShapedSection] {
         let shape = TabShapes.of(tabID, store: store)
+        let query = only == nil ? store.queries[tabID] ?? "" : ""
         switch source {
-        case .machine: return shape.plan(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil })
-        case .remote: return shape.plan(store.remoteGroups)
-        case .tailscale: return shape.plan(store.tailscaleGroups)
-        case .approvals: return shape.plan(store.needGroups)
+        case .machine: return shape.plan(Catalog.filter(store.systemGroups.filter { SystemTabView.groupHome[$0.title] == nil }, query))
+        case .remote: return shape.plan(Catalog.filter(store.remoteGroups, query))
+        case .tailscale: return shape.plan(Catalog.filter(store.tailscaleGroups, query))
+        case .approvals: return shape.plan(Catalog.filter(store.needGroups, query))
         case .catalog(let id):
             // a search or a scope chosen in the panel is the panel's own; a section's window shows all of it
             let q = only == nil ? store.queries[id] ?? "" : ""
@@ -795,6 +821,8 @@ struct SystemTabView: View {
     @ViewBuilder private var emptyLine: some View {
         switch source {
         case _ where only != nil: Text("Nothing here now").font(PT.caption).foregroundStyle(.secondary)
+        case _ where !(store.queries[tabID] ?? "").isEmpty:
+            Text("Nothing matches here.").font(PT.caption).foregroundStyle(.secondary)
         case .approvals:
             Text("Nothing is waiting on you.").font(PT.caption).foregroundStyle(.secondary)
         case .catalog(let id) where (store.queries[id] ?? "").isEmpty && !(store.catalogs[id] ?? []).isEmpty
@@ -811,8 +839,9 @@ struct SystemTabView: View {
         // A desk section follows the same list even though it has no tab header.
         let catalogVersion = version
         let sections = MainWatch.timed("sections: \(tabID)") { self.sections }
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
             if only == nil { TabShapeHeader(tab: tabID, store: store, version: catalogVersion) }
+        } rows: {
             if sections.isEmpty { emptyLine.padding(.horizontal, 4) }
             // the Session group shows at once, so the tab is never empty while the first read runs
             else if case .machine = source, !store.systemReadOnce { ReadingStatus(state: .loading).padding(.horizontal, 4) }
@@ -835,7 +864,6 @@ struct SystemTabView: View {
         }
         // a tab's first read lands as its sections arrive; later reads change values in place
         .animation(Motion.slow, value: sections.isEmpty)
-        .padding(PT.gap)
         .onReceive(store.catalogChanges) { tabs in
             if tabs.contains(tabID), arrival?.active != false { version = store.catalogVersions[tabID] ?? 0 }
         }
@@ -1903,21 +1931,15 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
                 self?.popover.behavior = PanelPin.shared.on ? .applicationDefined : .transient
                 Toast.shared.show(PanelPin.shared.on ? "Pinned open: a click outside leaves it; Escape or the icon closes it" : "Unpinned")
             },
-            "panel.search": { [weak self] in
-                // the tab's search box is the first editable field in the panel; a tab without one says so
-                guard let v = self?.popover.contentViewController?.view, let w = v.window else { return }
-                func field(in view: NSView) -> NSView? {
-                    if let t = view as? NSTextField, t.isEditable { return t }
-                    if let t = view as? NSTextView, t.isEditable { return t }
-                    for s in view.subviews { if let f = field(in: s) { return f } }
-                    return nil
-                }
-                if let f = field(in: v) { w.makeFirstResponder(f) } else { Toast.shared.show("No search box on this tab") }
-            },
+            "panel.search": { reg.open(.all) },
             "panel.close": { [weak self] in self?.popover.performClose(nil) },
             "panel.goto": { reg.open(.goTo) },
             "panel.keys": { reg.open(.keys) },
         ]
+        reg.local = { [weak self] word in
+            guard let self else { return [] }
+            return self.store.localMatches(self.currentTab, word)
+        }
         reg.places = { [weak self] in
             guard let self else { return [] }
             var out: [KeyAction] = self.tabOrder.tabs.compactMap { id -> KeyAction? in
@@ -2062,18 +2084,17 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
 
     private var currentTab: String { TabAim.shared.tab ?? AppDefaults.store.string(forKey: PolicyPanel.tabKey) ?? "agents" }
 
-    /// Visible tabs in the bar's order, and each space's tabs with its last-used one first.
+    /// Visible tabs in bar order, with each line rotated to its last-used station.
     private var tabOrder: (tabs: [String], spaces: [[String]]) {
         let rank = Dictionary(store.tabOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let tabs = concerns.filter { $0.isShown() && !store.hiddenTabs.contains($0.id) }
+        let tabs = concerns.filter { $0.id == "approvals" || ($0.isShown() && !store.hiddenTabs.contains($0.id)) }
             .sorted { (rank[$0.id] ?? 99) < (rank[$1.id] ?? 99) }.map(\.id)
         let spaces: [[String]] = Visibility.spaces.compactMap { s in
             let ts = Visibility.stations(tabs.filter(s.tabs.contains), current: currentTab)
             guard !ts.isEmpty else { return nil }
             guard let last = Visibility.lastTab(in: s.id), let i = ts.firstIndex(of: last) else { return ts }
-            var out = ts
-            out.insert(out.remove(at: i), at: 0)
-            return out
+            // Rotate rather than swapping stations so arrow keys still follow the line.
+            return Array(ts[i...] + ts[..<i])
         }
         // every visible tab, the shelf's three too, so a letter or the palette reaches each
         return (tabs, spaces)
@@ -2128,8 +2149,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         let w = popover.contentViewController?.view.window
         let typing = (w?.firstResponder as? NSTextView)?.isEditable == true
         let o = tabOrder
-        let headerTabs = o.tabs.filter { t in !o.spaces.contains { $0.contains(t) } }
-        // the bar's ring walks the spaces, then the header: Approvals, Settings, pin to desk, pin open, hints
+        let headerTabs = o.tabs.filter { Visibility.space(of: $0) == nil }
+        // the bar's ring walks the spaces, then the header: Settings, pin to desk, pin open, hints
         let headerActions = ["hdr.pindesk", "hdr.pinopen", "hdr.hints"]
         let picks = Visibility.spaces.filter { s in o.spaces.contains { $0.first.map(s.tabs.contains) ?? false } }.map(\.id) + headerTabs + headerActions
         let actionOf = ["hdr.pindesk": "panel.pin", "hdr.pinopen": "panel.pinopen", "hdr.hints": "panel.hints"]
@@ -2192,6 +2213,9 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             cameFrom = nil
             return true
         }
+        if reg.palette == .all, currentTab == "notes", Int(e.keyCode) == kVK_Escape, !reg.query.isEmpty {
+            NotesNav.forSpace(ScrollTargets.space).query = ""
+        }
         if reg.handle(e) { return true }
         if let tab = panelHeights.preparing, reg.palette == nil {
             // The bars still take navigation immediately. A page key must never
@@ -2218,7 +2242,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         case .tab(let t)?: switchTab(t); return true
         case .close?: popover.performClose(nil); return true
         case .none?: return true
-        case .palette(let m)?: if reg.palette == m { reg.close() } else { reg.open(m) }; return true
+        case .palette(let m)?: reg.open(m); return true
         case .action(let id)?: reg.runners[id]?(); return true
         case nil: break
         }
@@ -2253,6 +2277,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             show(tab: tab)
         }
         // a row inside a folded section opens that section for this visit, without changing what the owner folded
+        if tab == "approvals" { store.queries[tab] = "" }
         let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.tailscaleGroups + store.needGroups
         if let title = FoldMemory.section(holding: key, in: sections) ?? store.items.first(where: { $0.key == key })?.group {
             FoldMemory.shared.reveal(FoldMemory.key(tab, ShapeMac.home(tab, title)))
@@ -2271,9 +2296,11 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // A tab asked for by name (a quick page's Open button) wins; otherwise
         // open on whatever turned the dot red or yellow, once per new cause.
         if let tab = chosen {
+            if tab == "approvals" { store.queries[tab] = "" }
             AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
             Visibility.rememberTab(tab)
         } else if let tab = attentionTab() {
+            if tab == "approvals" { store.queries[tab] = "" }
             AppDefaults.store.set(tab, forKey: PolicyPanel.tabKey)
             Visibility.rememberTab(tab)
         }
@@ -2349,6 +2376,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        ActionRegistry.shared.close()
         panelHeights.presented = false
         // Ordering the window out can leave the slider mounted without a mouse-up.
         Drafts.shared.finishSlide(in: ScrollTargets.space)
@@ -2524,11 +2552,12 @@ struct ScopedSearch: View {
     @ObservedObject var store: PolicyStore
     let id: String
     let prompt: String
+    var scopeOnly = false
 
     var body: some View {
         // SearchField brings its own outer padding; the picker matches its edges.
         VStack(spacing: 4) {
-            SearchField(text: Binding(get: { store.queries[id] ?? "" }, set: { store.queries[id] = $0 }), prompt: prompt)
+            if !scopeOnly { SearchField(text: Binding(get: { store.queries[id] ?? "" }, set: { store.queries[id] = $0 }), prompt: prompt) }
             Picker("", selection: Binding(get: { store.queries[id + "::scope"] ?? "all" },
                                           set: { store.queries[id + "::scope"] = $0 })) {
                 Text("All").tag("all")

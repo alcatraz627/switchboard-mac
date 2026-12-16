@@ -2042,10 +2042,10 @@ extension SwitchboardApp {
         let bare = sectionTitles.filter { Icons.section[$0] == nil }.sorted()
         check("every section has an icon" + (bare.isEmpty ? "" : " (missing: \(bare.joined(separator: ", ")))"), bare.isEmpty)
 
-        // Spaces: every tab but Settings and Approvals sits in exactly one, in the default order.
+        // Spaces: every tab but Settings sits in exactly one, in the default order.
         let spaced = Visibility.spaces.flatMap(\.tabs)
         check("every tab sits in exactly one space", Set(spaced).count == spaced.count
-              && Set(spaced) == Set(Visibility.defaultTabOrder).subtracting(["settings", "approvals"]))
+              && Set(spaced) == Set(Visibility.defaultTabOrder).subtracting(["settings"]))
         check("the default order walks the spaces in turn", spaced == Visibility.defaultTabOrder.filter(spaced.contains))
         let spaceTabs = d.dictionary(forKey: Visibility.spaceTabKey)
         defer { d.set(spaceTabs, forKey: Visibility.spaceTabKey) }

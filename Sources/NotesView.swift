@@ -189,11 +189,10 @@ private struct NotesList: View {
 
     var body: some View {
         if let n = openNote {
-            VStack(alignment: .leading, spacing: 6) {
+            KitBoardPage(gap: 6) { EmptyView() } rows: {
                 NoticeLine(notes: notes)
                 Card { NoteRow(note: n, notes: notes, nav: nav, grip: AnyView(EmptyView()), takeover: true).id("note-" + n.id) }
             }
-            .padding(PT.gap)
             .transition(.identity)
         } else {
             list.transition(.identity)
@@ -209,7 +208,13 @@ private struct NotesList: View {
         let lane = inbox.agentLaneIDs
         let mine = lane.isEmpty ? notes.live : notes.live.filter { !lane.contains($0.id) }
         let shown = nav.visible(mine)
-        return VStack(alignment: .leading, spacing: PT.gap) {
+        return KitBoardPage {
+                if !mine.isEmpty {
+                    LeadsTab {
+                        NoteStrip(notes: nav.sort.apply(mine), shown: Set(shown.map(\.id))) { nav.focus = .open($0.id, nil, typing: false) }
+                    }
+                }
+        } rows: {
             if let e = notes.error {
                 ReadingStatus(state: .failed(e)).padding(.horizontal, 4)
             }
@@ -223,11 +228,6 @@ private struct NotesList: View {
                     .padding(.horizontal, 4)
             }
             if !notes.live.isEmpty {
-                if !mine.isEmpty {
-                    LeadsTab {
-                        NoteStrip(notes: nav.sort.apply(mine), shown: Set(shown.map(\.id))) { nav.focus = .open($0.id, nil, typing: false) }
-                    }
-                }
                 NoteFilterBar(nav: nav, hidden: mine.count - shown.count, tags: notes.live.tagCounts)
             }
             if !shown.isEmpty {
@@ -270,7 +270,6 @@ private struct NotesList: View {
                 }
             }
         }
-        .padding(PT.gap)
     }
 }
 
@@ -306,10 +305,12 @@ struct NoteFilterBar: View {
     let hidden: Int
     /// Every tag the live notes carry, for the tag row.
     var tags: [(tag: String, count: Int)] = []
+    @Environment(\.arrival) private var arrival
     @FocusState private var searching: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if arrival == nil {
             // search: "/" from anywhere on the list; Escape empties it, then leaves
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").font(.sbIcon(10)).foregroundStyle(.secondary)
@@ -330,6 +331,7 @@ struct NoteFilterBar: View {
             .onChange(of: nav.focus) { f in if (f == .search) != searching { searching = f == .search } }
             // the list can come back (a note closed) with the keyboard already sent to the search
             .onAppear { if nav.focus == .search, !searching { DispatchQueue.main.async { searching = true } } }
+            }
             dots
             if !tags.isEmpty { tagRow }
         }

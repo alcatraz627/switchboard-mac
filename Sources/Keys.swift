@@ -511,6 +511,7 @@ private struct KeyRowModifier: ViewModifier {
     @Environment(\.panelSpace) private var space
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
+    @Environment(\.plateStack) private var stack
     @ObservedObject private var registry: KeyRows
 
     init(key: String, actions: RowKeyActions, name: String, space: String) {
@@ -523,7 +524,7 @@ private struct KeyRowModifier: ViewModifier {
             .keyRing(registry.focused == key, radius: 5, tint: look.line(lineSpace).color)
             .id("kr-" + key)
             .background(GeometryReader { g in
-                let f = g.frame(in: .named(space))
+                let f = g.frame(in: .named(stack == nil ? space : BoardStack.space))
                 Color.clear
                     .onAppear { KeyRows.forSpace(space).set(key, frame: f, actions: actions, name: name) }
                     .onChange(of: f) { nf in KeyRows.forSpace(space).set(key, frame: nf, actions: actions, name: name) }
@@ -978,12 +979,19 @@ enum PanelNav {
         case action(String)
     }
 
+    /// The keyboard is in the body of a note, where ⌘K makes a link.
+    static func writing(_ r: NSResponder?) -> Bool {
+        guard let v = r as? EditorTextView else { return false }
+        return v.isEditable && !v.isFieldEditor
+    }
+
     /// `tabs` is the visible tabs in bar order; `spaces` each space's tabs.
     static func move(_ e: NSEvent, current: String, tabs: [String], spaces: [[String]], jumping: Bool) -> Move? {
         let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
         let code = Int(e.keyCode)
         // the palette and the panel actions, before anything else, so they work mid-jump and mid-typing
         if mods == [.command, .shift], code == kVK_ANSI_P { return .palette(.all) }
+        if mods == .command, code == kVK_ANSI_K, !writing(e.window?.firstResponder) { return .palette(.all) }
         if mods == .command {
             switch code {
             // ⌘J, not ⇧⌘A: 1Piece holds ⇧⌘A system-wide for its window menu
@@ -998,7 +1006,7 @@ enum PanelNav {
             }
         }
         // ⌘⌥← and ⌘⌥→: the tabs of the space the current tab is in, wrapping;
-        // Approvals and Settings, which sit in the header, form a group of their own
+        // Settings sits outside the spaces.
         if mods == [.command, .option], code == kVK_LeftArrow || code == kVK_RightArrow {
             let header = tabs.filter { t in !spaces.contains { $0.contains(t) } }
             let groups = spaces + (header.isEmpty ? [] : [header])
@@ -1012,8 +1020,8 @@ enum PanelNav {
             if Int(e.keyCode) == kVK_Escape { return Move.none }
             if mods.isEmpty, let c = e.charactersIgnoringModifiers?.lowercased().first, let t = JumpLetters.tab(for: c) {
                 if tabs.contains(t) { return .tab(t) }
-                // a tab that is hidden right now (Approvals with nothing waiting) says so instead of doing nothing
-                Toast.shared.show(t == "approvals" ? "Nothing waits on you" : "That tab is hidden in Settings")
+                // A hidden tab still answers its shortcut.
+                Toast.shared.show("That tab is hidden in Settings")
                 return Move.none
             }
             return nil
@@ -1036,7 +1044,7 @@ enum JumpLetters {
         ("n", "notes"), ("t", "timers"), ("u", "usage"), ("b", "home"), ("a", "agents"), ("m", "plugins"),
         ("k", "rules"), ("y", "library"), ("l", "ledger"), ("q", "queue"), ("s", "system"), ("r", "runtime"),
         ("j", "schedules"), ("c", "controls"), ("o", "remote"), ("p", "approvals"), (",", "settings"),
-        ("x", "codex"), ("e", "pace"), ("w", "keepwarm"), ("i", "appetite"), ("g", "tailscale"),
+        ("x", "codex"), ("e", "pace"), ("w", "keepwarm"), ("i", "appetite"), ("g", "tailscale"), ("h", "house"), ("v", "localmodels"),
     ]
     static func tab(for c: Character) -> String? { table.first { $0.0 == c }?.1 }
     static func letter(for tab: String) -> Character? { table.first { $0.1 == tab }?.0 }
@@ -1154,13 +1162,26 @@ func probeKeys() -> [String] {
     check("without ⌘⌘, letters are left to the tab", mv(ev(kVK_ANSI_B, [], "b")) == nil)
     check("⌘⌥→ and ⌘⌥← walk the tabs of this space and wrap", mv(ev(kVK_RightArrow, [.command, .option]), "timers") == .tab("notes")
           && mv(ev(kVK_RightArrow, [.command, .option]), "notes") == .tab("timers") && mv(ev(kVK_LeftArrow, [.command, .option]), "timers") == .tab("notes"))
-    check("⇧⌘P opens the palette, ⌘J the places, ⌘/ the keys here",
-          mv(ev(kVK_ANSI_P, [.command, .shift], "p")) == .palette(.all) && mv(ev(kVK_ANSI_J, .command, "j")) == .palette(.goTo)
+    check("⌘K and ⇧⌘P open the search, ⌘J the places, ⌘/ the keys here",
+          mv(ev(kVK_ANSI_K, .command, "k")) == .palette(.all) && mv(ev(kVK_ANSI_P, [.command, .shift], "p")) == .palette(.all) && mv(ev(kVK_ANSI_J, .command, "j")) == .palette(.goTo)
           && mv(ev(kVK_ANSI_Slash, .command, "/")) == .palette(.keys))
+    let body = EditorTextView(), reading = EditorTextView()
+    reading.isEditable = false
+    check("⌘K stays with a note being written, and searches from one open to read",
+          PanelNav.writing(body) && !PanelNav.writing(reading) && !PanelNav.writing(nil))
     check("⌘D pins, ⌘R reloads, ⌘, opens Settings, ⌘L and ⌘F find the search box", mv(ev(kVK_ANSI_D, .command, "d")) == .action("panel.pin")
           && mv(ev(kVK_ANSI_R, .command, "r")) == .action("panel.reload") && mv(ev(kVK_ANSI_Comma, .command, ",")) == .action("panel.settings")
           && mv(ev(kVK_ANSI_L, .command, "l")) == .action("panel.search") && mv(ev(kVK_ANSI_F, .command, "f")) == .action("panel.search"))
     PanelKeys.shared.jumping = false
+
+    let stations = Visibility.spaces.first { $0.id == "records" }?.tabs ?? []
+    let jump = PanelNav.move(ev(kVK_ANSI_P, [], "p"), current: "notes", tabs: Visibility.defaultTabOrder,
+                             spaces: [stations], jumping: true)
+    check("P reaches the final Agents station even at zero", stations.last == "approvals" && jump == .tab("approvals"))
+    check("the hover card opens the same station", QuickPage.approvals.tab == "approvals")
+    let waiting = PolicyStatusController.attention(problems: [], hidden: [], waiting: 2, waitingKeys: ["a", "b"], last: "")
+    let more = PolicyStatusController.attention(problems: [], hidden: [], waiting: 3, waitingKeys: ["a", "b", "c"], last: waiting.signature)
+    check("the yellow dot routes waiting and newly added requests", waiting.tab == "approvals" && more.tab == waiting.tab)
 
     // any other tab: rows in reading order, each acted on by what it offers
     let kr = KeyRows()

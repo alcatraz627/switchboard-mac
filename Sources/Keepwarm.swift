@@ -650,8 +650,9 @@ struct KeepwarmTab: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
             KeepwarmBoard(knobs: knobs, now: now)
+        } rows: {
             KitFoldSection(title: "Pings", icon: "dot.radiowaves.left.and.right", words: "every \(said("keepwarm.due_min")), at most \(said("keepwarm.max_pings"))") {
                 rows([("keepwarm.due_min", "Every", .symbol("clock")), ("keepwarm.max_pings", "At most", .symbol("number")),
                       ("keepwarm.friction_m", "Cold start costs", .symbol("snowflake")),
@@ -671,7 +672,6 @@ struct KeepwarmTab: View {
                 rows([("away.finish", "Own work", .symbol("hammer")), ("away.halt_wakes", "Wakes afterwards", .symbol("bell.slash"))])
             }
         }
-        .padding(PT.gap)
     }
 
     private func rows(_ keys: [(key: String, name: String, mark: KitMark)]) -> some View {

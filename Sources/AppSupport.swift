@@ -279,6 +279,8 @@ enum Icons {
     /// Tabs, by id. The space bar, the row of tabs under it and Settings all read this.
     static let tab: [String: String] = [
         "agents": "person.badge.shield.checkmark",
+        "house": "ruler",
+        "localmodels": "memorychip",
         "usage": "sparkles",
         "codex": "terminal",
         "pace": "chart.line.uptrend.xyaxis",
@@ -318,7 +320,7 @@ enum Icons {
         "Acting as you": "person.wave.2",
         "Code": "chevron.left.forwardslash.chevron.right",
         "Deploy": "icloud.and.arrow.up",
-        "Models": "cpu",
+        "Models": "cpu", "On this Mac": "memorychip",
         "Machine": "desktopcomputer",
         "Limits": "gauge.with.dots.needle.33percent",
         "Context": "text.badge.minus",
@@ -398,19 +400,19 @@ enum Visibility {
     static let orderKey = "switchboard.tabOrder"
 
     /// Related tabs sit together: what is being used up and how it is paced, what agents may do and
-    /// what they keep, your desk, this Mac, your other devices, then Settings and Approvals.
+    /// what they keep, your desk, this Mac, your other devices, then Settings.
     static let defaultTabOrder = ["usage", "codex", "pace", "keepwarm", "appetite",
-                                  "agents", "plugins", "rules", "library", "ledger", "queue",
+                                  "agents", "plugins", "rules", "library", "house", "localmodels", "ledger", "queue", "approvals",
                                   "notes", "saved", "timers",
                                   "system", "runtime", "schedules", "controls",
                                   "home", "remote", "tailscale",
-                                  "settings", "approvals"]
+                                  "settings"]
 
     /// The spaces along the top of the panel, each holding related tabs.
-    /// Settings and Approvals belong to none: they live in the header.
+    /// Settings opens from the header.
     static let spaces: [(id: String, title: String, icon: String, tabs: [String])] = [
         ("claude", "Usage", ["usage", "codex", "pace", "keepwarm", "appetite"]),
-        ("records", "Agents", ["agents", "plugins", "rules", "library", "ledger", "queue"]),
+        ("records", "Agents", ["agents", "plugins", "rules", "library", "house", "localmodels", "ledger", "queue", "approvals"]),
         ("desk", "Desk", ["notes", "saved", "timers"]),
         ("mac", "Mac", ["system", "runtime", "schedules", "controls"]),
         ("around", "Devices", ["home", "remote", "tailscale"]),
@@ -455,11 +457,18 @@ enum Visibility {
             let after = defaultTabOrder[..<i].last { order.contains($0) }
             order.insert(id, at: after.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
         }
+        // Older saved orders put Approvals outside the stations.
+        order.removeAll { $0 == "approvals" }
+        let end = order.lastIndex { space(of: $0) == "records" }
+        order.insert("approvals", at: end.map { $0 + 1 } ?? order.count)
         return order
     }
 
     static var hiddenTabs: Set<String> { Set(AppDefaults.store.stringArray(forKey: tabsKey) ?? []) }
-    static var hiddenSections: Set<String> { Set(AppDefaults.store.stringArray(forKey: sectionsKey) ?? []) }
+    /// Context moved from Permissions to Reference, and stays hidden there if it was hidden.
+    static var hiddenSections: Set<String> {
+        Set((AppDefaults.store.stringArray(forKey: sectionsKey) ?? []).map { $0 == "agents::Context" ? "plugins::Context" : $0 })
+    }
 
     static func tabHidden(_ tab: String) -> Bool { hiddenTabs.contains(tab) }
     /// A section of a hidden tab counts as hidden too.
@@ -481,16 +490,15 @@ enum Visibility {
         "library": ["Skills", "Parked skills", "Knowledge", "Personas", "Scripts"],
         "runtime": ["Projects", "Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"],
         "schedules": ["Failing", "Every few minutes", "Hourly", "Daily", "Weekly", "Monthly", "Once", "At login", "Session duties"],
-        "plugins": ["Plugins", "MCP servers", "Project plugins", "Project MCP servers"],
+        "plugins": ["Plugins", "MCP servers", "Project plugins", "Project MCP servers", "Context"],
         "system": ["Session", "Drives", "Repos"],
         "controls": ["Sound", "Display", "Wi-Fi", "Bluetooth"],
-        "agents": ["Context"],
     ]
 
     /// Where each Machine group lives, so a probe can ask whether its section is shown. "Schedules" is
     /// not a section: it is the name a failed read of the launchd list is filed under.
     static let fixedGroupTab: [String: String] = [
-        "Guards": "rules", "Context": "agents",
+        "Guards": "rules", "Context": "plugins",
         "Pages": "runtime", "Background": "runtime", "Databases": "runtime", "Dev servers": "runtime",
         "One-offs": "runtime", "Models": "runtime", "Projects": "runtime",
         "Schedules": "schedules",

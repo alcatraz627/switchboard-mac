@@ -8,6 +8,8 @@ import SwiftUI
 
 final class SavedStore: ObservableObject {
     static let shared = SavedStore()
+    var panelTags = Set<String>()
+    var panelKind: SavedKind?
 
     @Published private(set) var items: [Note] = []
     @Published private(set) var loaded = false

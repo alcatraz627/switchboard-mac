@@ -306,8 +306,9 @@ struct AppetiteTab: View {
     private func put(_ all: [Lean]) { drafts.leans = all == store.leans ? nil : all }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PT.gap) {
+        KitBoardPage {
             if let w = week.value { HandedOverBoard(week: w, way: { lean($0).way }) }
+        } rows: {
             if let f = store.failure { ReadingStatus(state: .failed(f), retry: { store.reload() }).padding(.horizontal, 4) }
             heard
             group("How they work", "person.2", Self.work, defaults: true)
@@ -315,7 +316,6 @@ struct AppetiteTab: View {
             group("Other models", "cpu", Self.others)
             yours
         }
-        .padding(PT.gap)
         .onAppear { store.reload(); week.reload() }
     }
 

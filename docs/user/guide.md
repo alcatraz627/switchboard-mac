@@ -21,7 +21,7 @@ The tabs are grouped into five spaces along the top: Usage, Agents, Desk, Mac an
 | Space | Tabs |
 |---|---|
 | Usage | Claude, Codex, Pace, Keep-warm, Appetite |
-| Agents | Permissions, Reference (MCP, Hooks and Library), Ledger, Queue |
+| Agents | Permissions, Reference (MCP, Hooks and Library), House rules, Local models, Ledger, Queue, Approvals |
 | Desk | Notes, Saved, Timers |
 | Mac | Machine, Services, Schedules, Controls |
 | Devices | Lights, Remote, Tailscale |
@@ -43,6 +43,8 @@ The default order is below. You can change it in Settings (see [Settings in dept
 | Keep-warm | Which idle sessions are being held, and for how long? | Always there |
 | Appetite | What would I like agents to use more or less of? | Always there |
 | Permissions | What may my agents do as me? | Hidden when the policy tool `~/.claude/scripts/pol/pol.sh` is not installed |
+| House rules | How should my agents work? | Hidden with Permissions |
+| Local models | Which models run on this Mac, and may agents start heavy ones? | Hidden with Permissions |
 | MCP | What extends Claude Code: plugins and MCP servers? | Always there |
 | Hooks | Which rules and hooks are live, and which guards are off? | Always there |
 | Library | What skills, docs, personas and scripts exist? | Always there |
@@ -117,11 +119,11 @@ Every button on a row is a small icon; hover it for its name. A copy button puts
 
 ### Search and Show all
 
-The list tabs (Hooks, Ledger, Queue, Library, MCP, Schedules) and Services have a search field pinned above the list, and so does Settings. Type a few words; the list narrows once you pause for a quarter of a second. A row matches when every word appears somewhere in its name, its summary line or its opened details, in any order and in any case. Sections with no match disappear while you search. The field says only "Search" (hover it to see what it covers). The X in the field clears it. Escape lets go of the keyboard and keeps your search.
+The search field sits in the panel's title row, on every tab. Command-K puts the cursor in it (Shift-Command-P and Command-L do too); while you are writing in a note, Command-K makes a link instead. Type a few words. What matches on this tab comes first, then a "Go to" list with tabs, notes, timers and actions from anywhere. Return or a click opens the row. An action shows what it does first and runs on the second Return. A row matches when every word appears somewhere in its name, its summary line or its opened details, in any order and in any case. The X in the field clears it, and Escape lets go of the keyboard.
 
 To keep long lists short, a section with more than seven rows shows its first six and a row reading "Show all 23", with the note "17 more; or search above". Click it and every row shows, ending with "Show fewer". Searching always shows every match.
 
-The other tabs (Notes, Timers, Controls, Home, Machine, Remote, the Usage tabs, Permissions, Approvals) have no search.
+Settings keeps a search field of its own (Command-comma opens Settings).
 
 ### Buttons that run something
 
@@ -150,7 +152,7 @@ Every value that comes from outside the app carries its age: "as of 3m ago". The
 
 ### Timed flips, "for a while"
 
-Most plain on/off switches (Keep Awake, Keep Screen On and Board sync on Machine, the service switches on Services, and the two Context switches on Permissions) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
+Most plain on/off switches (Keep Awake, Keep Screen On and Board sync on Machine, the service switches on Services, and the two Context switches on MCP) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
 
 The label says which way it goes: on a switch that is on it reads "Off until…", on one that is off it reads "On until…". Picking a time flips the switch now and saves the time it should come back. While a timer runs, the row shows "→ On in 1h 20m" in place of its note, with an X that cancels the timer and keeps the current state. Clicking the icon again offers "Change when it turns back on" plus two links, "End now" (flip it back at once) and "Cancel the timer". Re-timing a running flip keeps the original state it will return to.
 
@@ -195,7 +197,7 @@ While you type, a line under the field previews the result ("Thu 2 Oct, 5:00 PM 
 
 Answers: what may my agents do as me?
 
-Permissions lists the policies in your agent policy store: rows such as whether agents may act on GitHub, Slack or Linear, commit, push, deploy, or use heavy local models. The bar at the top shows how many are allowed, ask first and are blocked. Which rows appear, and how they are grouped, comes from the policy registry, so the list is whatever your registry defines. The footer says "Applies to every session at once. Only you can change it."
+Permissions lists the policies in your agent policy store: rows such as whether agents may act on GitHub, Slack or Linear, commit, push or deploy. The bar at the top shows how many are allowed, ask first and are blocked. Which rows appear, and how they are grouped, comes from the policy registry, so the list is whatever your registry defines. Rules about Git, pull requests and writing are on House rules, and heavy local models are on Local models; both save to the same store. The footer says "Applies to every session at once. Only you can change it."
 
 At the top, "Applies to" opens a scope list: Everywhere, or one repository. The list holds every repository that has its own override and every repository where a Claude session is running right now (each has a small button that opens its folder in Finder). In a repository scope you only see the policies that can be overridden per repository, with the line "Overrides for ~/Code/x. A row with no override follows the Everywhere value."
 
@@ -209,14 +211,14 @@ The clock icon on a row is "Switch later, keeping Allow until then". Pick the va
 
 Changes take effect immediately and do not ask first. They go through the policy tool, run as you (Switchboard removes the markers that make the tool treat a caller as an agent, because this panel is your own surface). If the tool refuses, the row grows the tool's message in red with Retry. If the whole store cannot be read, the top of the tab says so, with Retry, and shows the old values as stale if there are any.
 
-One section can be hidden, "Context". It holds two switches that shrink what every new Claude session loads at start:
+Reference, on its MCP page, has a "Context" section. It holds two switches that shrink what every new Claude session loads at start:
 
 | Switch | What it does |
 |---|---|
 | claude.ai connectors | Off keeps the connectors' tool names and instructions (Vercel, Linear, Figma, Slack and the like) out of new sessions. It sets `disableClaudeAiConnectors` in `~/.claude/settings.json` |
 | Browser tools | Turns the Playwright and Chrome DevTools plugins off or on. Off also hides their skills. It appears only when one of those plugins is installed |
 
-Both apply from the next new session, since a running session keeps what it started with. Context appears under Everywhere only, never in a repository scope. Both can take a timer. Every write to `settings.json` is read back to confirm, and keeps a timestamped backup next to it (the five newest are kept).
+Both apply from the next new session, since a running session keeps what it started with. Both can take a timer. Every write to `settings.json` is read back to confirm, and keeps a timestamped backup next to it (the five newest are kept).
 
 Data comes from the policy tool and from `~/.claude/settings.json`. Everything about usage, pace, keep-warm and model choice is set on the Usage tabs instead, beside the picture it acts on. One repository's own value for such a setting still shows here, in that repository's scope. Nothing on this tab needs a macOS permission.
 
@@ -355,7 +357,7 @@ Everything here is read-only apart from the copy buttons.
 
 Answers: what did I want to keep at hand?
 
-A compose bar is pinned above the list. A note has a title over a body. Either can be left empty, but not both. Press Enter in the title and the rest of the line moves to the top of the body, with the cursor there. Save with the check mark or with Command and Return. The other icons beside the field open the larger title-and-body editor, save what is on the clipboard as a note, and save and copy the note's path. You can pick one of eight tag colours as you write. A short message confirms ("Saved", "Saved from the clipboard", "Saved; path copied"). Saving the same text twice does not make a second note ("Already saved"). Opening the tab puts the cursor in the compose bar, unless you are editing a note below. Notes are not searchable.
+A compose bar is pinned above the list. A note has a title over a body. Either can be left empty, but not both. Press Enter in the title and the rest of the line moves to the top of the body, with the cursor there. Save with the check mark or with Command and Return. The other icons beside the field open the larger title-and-body editor, save what is on the clipboard as a note, and save and copy the note's path. You can pick one of eight tag colours as you write. A short message confirms ("Saved", "Saved from the clipboard", "Saved; path copied"). Saving the same text twice does not make a second note ("Already saved"). Opening the tab puts the cursor in the compose bar, unless you are editing a note below.
 
 Each note is one markdown file, so its path can be handed to an agent. The default folder is `~/Library/Application Support/Switchboard/notes`, and you can choose another in Settings. The file has a small header (title, created time, tags, expiry, reminder) and then the body. If you drop your own markdown file into the folder, Switchboard reads it: a file with no header takes its first line as the title (a leading `#` is dropped). Editing such a file keeps its body.
 
@@ -603,7 +605,7 @@ The Tabs group lists every tab except Settings and Approvals, under the name and
 
 | Tab | Sections you can hide |
 |---|---|
-| Permissions | Context |
+| MCP | Plugins, MCP servers, Project plugins, Project MCP servers, Context |
 | Hooks | Guards, Rules, Hook scripts |
 | Ledger | Mistakes, Open proposals, Closed proposals, Checkpoints |
 | Queue | Scheduled, Cron duties, Deploy queue, Open proposals |

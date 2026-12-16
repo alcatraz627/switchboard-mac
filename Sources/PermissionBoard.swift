@@ -201,6 +201,10 @@ func probePermissions() -> [String] {
     let three = rule("x.push", "Code", ["allow", "ask", "block"], "ask"), two = rule("x.commit", "Code", ["allow", "block"])
     return [
         line("the board takes the rules its columns can answer", PermissionBoard.holds(three) && PermissionBoard.holds(two)),
+        line("Git rules and the writing check are House rules, heavy local models have their own tab, the rest stays",
+             PolicyPart.of(rule("gh.x", "Git and PRs", ["off", "nudge", "block"])) == .house && PolicyPart.of(rule("gates.x", "Gates", ["off", "warn"])) == .house
+                 && PolicyPart.of(rule("model.heavy_local", "Models", ["allow", "warn"])) == .models
+                 && PolicyPart.of(rule("review.x", "Models", ["sol"])) == .permissions && PolicyPart.of(rule("new.x", "A group to come", ["on"])) == .permissions),
         line("and leaves the rest as rows", !PermissionBoard.holds(rule("x.heavy", "Models", ["allow", "warn"])) && !PermissionBoard.holds(rule("x.pr", "Git and PRs", ["allow", "ask", "block"]))),
         line("a card lands in the column under it", ["allow", "ask", "block", "block"] == [10, 150, 290, 900].map { PermissionBoard.column(at: $0, width: 300, for: three) }),
         line("a column a rule does not offer takes no drop", PermissionBoard.column(at: 150, width: 300, for: two) == nil),

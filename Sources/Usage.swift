@@ -315,20 +315,20 @@ struct UsageTabView: View {
         case .keepwarm: KeepwarmTab(policy: policy)
         case .appetite: AppetiteTab(policy: policy)
         case .claude:
-            VStack(alignment: .leading, spacing: PT.gap) {
+            KitBoardPage {
                 gauge(usage.claude, models: usage.claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, link: "https://claude.ai/settings/usage",
                       refresh: { usage.reload() }, refreshLabel: "Read the numbers again")
+            } rows: {
                 claudeSections
             }
-            .padding(PT.gap)
         case .codex:
-            VStack(alignment: .leading, spacing: PT.gap) {
+            KitBoardPage {
                 gauge(usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
                       link: "https://chatgpt.com/settings/usage?tab=overview",
                       refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers")
+            } rows: {
                 codexSections
             }
-            .padding(PT.gap)
         }
     }
 

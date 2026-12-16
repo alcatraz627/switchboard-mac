@@ -14,11 +14,11 @@ enum ShapeMac {
     }
 
     static func schedules(store: PolicyStore) -> TabShape {
-        let groups = store.catalogs["schedules"] ?? []
+        let groups = (store.catalogs["schedules"] ?? []).filter { !store.hiddenSections.contains("schedules::" + $0.title) }
         let services = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "runtime" }
         return TabShape(
             focal: nextRuns(groups, now: store.now).map { f in
-                { AnyView(VStack(spacing: sc(8)) { SchedulesFocal(facts: f); KitDayClock(jobs: clockJobs(groups), now: store.now) }) }
+                { AnyView(VStack(spacing: 0) { KitDayClock(jobs: clockJobs(groups, store: store), now: store.now); SchedulesFocal(facts: f) }) }
             },
             summary: { scheduleSummary(groups, services: services) },
             plan: { join($0, tab: "schedules").map(scheduleSection) })
@@ -72,14 +72,23 @@ enum ShapeMac {
     }
 
     /// Every job with a time of its own, for the clock. A click on one opens its section and lands on its row.
-    static func clockJobs(_ groups: [SystemGroup]) -> [KitDayClock.Job] {
+    static func clockJobs(_ groups: [SystemGroup], store: PolicyStore? = nil) -> [KitDayClock.Job] {
         groups.flatMap { g in g.rows.compactMap { r -> KitDayClock.Job? in
             guard let t = r.phone["next_run"] as? Int else { return nil }
             // a failing job sits in a section of its own, so its words say how often it runs
             let cadence = r.note.components(separatedBy: " · ").first ?? ""
             return KitDayClock.Job(name: r.label, cadence: cadence, at: Date(timeIntervalSince1970: TimeInterval(t)),
                                    outer: cadence.hasPrefix("daily") || cadence.hasPrefix("hourly"), hourly: cadence.hasPrefix("hourly"), failing: r.broken,
-                                   open: go("schedules", home("schedules", g.title), [r]))
+                                   open: {
+                                       let title = home("schedules", g.title)
+                                       if let store {
+                                           if !Catalog.filter([g], store.queries["schedules"] ?? "").flatMap(\.rows).contains(where: { $0.id == r.id }) {
+                                               store.queries["schedules"] = ""
+                                           }
+                                           store.shownInFull.insert(FoldMemory.key("schedules", title))
+                                       }
+                                       go("schedules", title, [r])()
+                                   })
         } }
     }
 
@@ -201,7 +210,7 @@ struct SchedulesFocal: View {
 
     var body: some View {
         let now = Date()
-        KitFocal(mark: .head(facts.failing > 0 ? .stop : .clear), figure: .flap(facts.within24h), word: "DUE IN 24H", caption: {
+        KitFocal(mark: PT.maxHeight < sc(477) ? .lamp(facts.failing > 0 ? .stop : .clear) : .head(facts.failing > 0 ? .stop : .clear), figure: .flap(facts.within24h), word: "DUE IN 24H", caption: {
             Text("\(facts.name) \u{00B7} \(ShapeMac.clock(facts.at, now: now)), in \(countdownText(to: facts.at, now: now))")
                 .font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
         })

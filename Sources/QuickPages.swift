@@ -492,7 +492,7 @@ struct QuickCard: View {
             content.id(state.page)
         } else {
             // the wheel steps a slider only where the slider shows, so the scrolling area marks its frame
-            ScrollView(.vertical) { content }
+            ScrollView(.vertical) { GroupDocument { content } }
                 .scrollContentFrame().environment(\.panelSpace, state.space)
                 .id(state.page).transition(Motion.turn(forward: state.forward))
                 .frame(maxHeight: .infinity)

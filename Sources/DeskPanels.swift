@@ -472,7 +472,7 @@ struct DeskTab: View {
         VStack(spacing: 0) {
             if let top = concern.pinned { top }
             ScrollViewReader { proxy in
-                ScrollView(.vertical) { concern.content.padding(.bottom, sc(8)) }
+                ScrollView(.vertical) { GroupDocument { concern.content.padding(.bottom, sc(8)) } }
                     .onReceive(FocusScroll.shared.$key) { k in
                         guard let k else { return }
                         DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }

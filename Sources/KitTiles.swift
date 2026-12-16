@@ -210,7 +210,7 @@ struct KitDayClock: View {
     @Environment(\.lineSpace) private var lineSpace
     @Environment(\.colorScheme) private var scheme
 
-    private static let outer = 90.0, inner = 51.0, step = 11.0, side = 272.0
+    private static let outer = 112.0, inner = 70.0, step = 11.0, side = 304.0
 
     /// The time of day as a share of the way round, 0 at midnight.
     static func turn(_ d: Date) -> Double {
@@ -243,8 +243,10 @@ struct KitDayClock: View {
     private var next: Job? { jobs.filter { $0.at > now }.min { $0.at < $1.at } }
 
     var body: some View {
-        let places = Self.places(jobs), k = sc(100) / 100
-        KitCard(board: true) {
+        let side = min(sc(Self.side), max(90, PT.maxHeight - sc(272) - (sw(128) - 128)))
+        let places = Self.places(jobs), k = side / Self.side
+        let compact = side < sc(205)
+        Group {
             VStack(spacing: 0) {
                 GeometryReader { g in
                     let mid = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
@@ -259,20 +261,25 @@ struct KitDayClock: View {
                             .onTapGesture { l in if let i = nearest(l, mid, k, places) { jobs[i].open() } }
                         ForEach(0..<8, id: \.self) { h in
                             Text(String(format: "%02d", h * 3)).font(.sb(9)).monospacedDigit().foregroundStyle(look.faint.color)
-                                .position(Self.point(Double(h) / 8, 127, mid, k))
+                                .position(Self.point(Double(h) / 8, 144, mid, k))
                         }
                         .allowsHitTesting(false)
-                        middle.position(mid).allowsHitTesting(false)
+                        if compact {
+                            if let j = over.flatMap({ jobs.indices.contains($0) ? jobs[$0] : nil }) ?? next {
+                                Text(ShapeMac.clock(j.at, now: now)).font(PT.caption).lineLimit(1)
+                                    .position(mid).allowsHitTesting(false)
+                            }
+                        } else { middle.position(mid).allowsHitTesting(false) }
                     }
                 }
-                .frame(height: sc(Self.side))
+                .frame(height: side)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(jobs.filter { soon($0) && !$0.hourly }.count) jobs in the next 24 hours")
-                KitRule()
-                HStack(spacing: sc(12)) {
+                .help("Daily outside, weekly inside, faint after 24h")
+                if !compact { HStack(spacing: sc(12)) {
                     Text("Outer: daily"); Text("Inner: weekly or less"); Text("Faint: after 24h")
                 }
-                .font(PT.caption).foregroundStyle(.secondary).frame(height: sc(28))
+                .font(PT.caption).foregroundStyle(.secondary).frame(height: sc(20)) }
             }
         }
     }

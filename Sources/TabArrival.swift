@@ -99,6 +99,15 @@ final class Arrival: ObservableObject {
     var busy: Bool { queued }
     /// Announces when the last waiting rows have been drawn.
     let settled = PassthroughSubject<Void, Never>()
+    weak var heights: TabHeights?
+    let plates = BoardStack()
+    var pictureHeight: CGFloat = 0 { didSet { reportSize() } }
+    var listHeight: CGFloat? { didSet { reportSize() } }
+    private func reportSize() {
+        guard let listHeight else { return }
+        measuredHeight = listHeight + pictureHeight
+        heights?.report(tab, listHeight + pictureHeight, busy: busy)
+    }
     fileprivate var measuredHeight: CGFloat?
     private var queued = false
     private var waiting: [(turn: Turn, inside: ObjectIdentifier?, rows: Int)] = []
@@ -141,7 +150,9 @@ final class Arrival: ObservableObject {
                 return
             }
             MainWatch.mark("draw rows: \(self.tab)")
-            var room = self.preparing ? 2 * Self.group : Self.group
+            // A fixed picture already fills part of this viewport. Keep the
+            // remaining batch small when the new list and the picture meet.
+            var room = self.preparing && self.pictureHeight == 0 ? 2 * Self.group : Self.group
             repeat {
                 let next = self.waiting.removeFirst()
                 next.turn.here = true
@@ -297,11 +308,12 @@ final class TabHeights: ObservableObject {
         visible == nil || known[tab] != nil || (preparing == tab && showWithoutHeight)
     }
 
-    // A long desk list can fill in below the fold once the viewport has its final height.
+    // A long list can fill in below the fold once the viewport has its final height.
     // Smaller groups wait for the complete page, including the last controls on Appetite.
     func report(_ tab: String, _ height: CGFloat, busy: Bool) {
         if busy {
-            guard preparing == tab, tab == "notes" || tab == "saved", height >= PT.maxHeight else { return }
+            guard preparing == tab, ["notes", "saved", "runtime", "system", "schedules", "ledger"].contains(tab),
+                  height >= PT.maxHeight else { return }
         }
         set(tab, height)
     }
@@ -353,6 +365,7 @@ struct TabStage: NSViewRepresentable {
         func show(_ tab: String, _ content: AnyView, _ heights: TabHeights) {
             self.heights = heights
             if let preparing = heights.preparing, preparing != tab {
+                kept[preparing]?.rootView.arrival.plates.attach(nil)
                 kept[preparing]?.removeFromSuperview()
                 kept[preparing] = nil
                 heights.discard(preparing)
@@ -362,6 +375,7 @@ struct TabStage: NSViewRepresentable {
             let ready = heights.canShow(tab)
             if kept[tab] == nil, kept.count >= Self.most, let old = recent.first {
                 recent.removeFirst()
+                kept[old]?.rootView.arrival.plates.attach(nil)
                 MainWatch.timed("release page: \(old)") { kept[old] = nil }
                 heights.discard(old)
             }
@@ -369,6 +383,8 @@ struct TabStage: NSViewRepresentable {
                 MainWatch.mark("build page: \(tab)")
                 let arrival = Arrival()
                 arrival.tab = tab
+                arrival.heights = heights
+                arrival.plates.arrival = arrival
                 arrival.preparing = !ready
                 let h = PageHost(rootView: KeptTab(tab: tab, content: content, heights: heights, arrival: arrival))
                 h.sizingOptions = []   // the panel sizes the stage; the tab only fills it
@@ -385,21 +401,24 @@ struct TabStage: NSViewRepresentable {
                 host.rootView.arrival.active = true
                 afterPanelCommit { [weak self, weak host, weak heights] in
                     guard let self, let host, heights?.preparing == tab, host.superview == nil else { return }
-                    host.frame = self.bounds
+                    // Let the incoming list measure even when the outgoing tab
+                    // is shorter than the new picture.
+                    var frame = self.bounds
+                    frame.size.height = PT.maxHeight
+                    host.frame = frame
                     self.addSubview(host)
                 }
                 return
             }
-            if host.superview == nil {
-                host.frame = bounds
-                addSubview(host)
-            }
+            if host.frame != bounds { host.frame = bounds }
+            if host.superview == nil { addSubview(host) }
             MainWatch.mark("show page: \(tab)")
             if let open {
                 kept[open]?.rootView.arrival.active = false
                 kept[open]?.removeFromSuperview()
             }
             host.rootView.arrival.preparing = false
+            host.rootView.arrival.plates.resume()
             heights.currentQueue = host.rootView.arrival
             host.rootView.arrival.active = heights.presented
             let first = open == nil
@@ -428,17 +447,77 @@ struct KeptTab: View {
     let arrival: Arrival
 
     var body: some View {
+        Group {
+            if Visibility.space(of: tab) != nil {
+                content
+            } else {
+                BoardList(arrival: arrival) { content }
+            }
+        }
+        .environment(\.arrival, arrival)
+        .environment(\.lineSpace, Visibility.space(of: tab) ?? "")
+        .coordinateSpace(name: ScrollTargets.space)
+    }
+}
+
+/// The picture and its caption share the tab's height allowance with a single list.
+/// Standalone sections and unbounded snapshots already have a container.
+struct KitBoardPage<Picture: View, Rows: View>: View {
+    var gap = PT.gap
+    @State private var oversized: CGFloat?
+    @ViewBuilder let picture: () -> Picture
+    @ViewBuilder let rows: () -> Rows
+    @Environment(\.arrival) private var arrival
+
+    var body: some View {
+        if let arrival {
+            let limit = max(sc(80), PT.maxHeight - sw(158))
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: gap, content: picture)
+                    .padding(.horizontal, PT.gap)
+                    .padding(.top, gap)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        let large = height > limit ? height : nil
+                        if oversized != large { oversized = large }
+                        arrival.pictureHeight = min(limit, height)
+                    }
+                    .scaleEffect(oversized.map { limit / $0 } ?? 1, anchor: .top)
+                    .frame(height: oversized == nil ? nil : limit, alignment: .top)
+                BoardList(arrival: arrival) {
+                    VStack(alignment: .leading, spacing: gap, content: rows)
+                        .padding(.horizontal, PT.gap).padding(.bottom, PT.gap)
+                        .padding(.top, gap)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: gap) { picture(); rows() }.padding(PT.gap)
+        }
+    }
+}
+
+private struct BoardList<Rows: View>: View {
+    let arrival: Arrival
+    @ViewBuilder let rows: () -> Rows
+    private var tab: String { arrival.tab }
+    @Environment(\.boardQuery) private var query
+
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
-                content
+                rows()
+                    .coordinateSpace(name: BoardStack.space)
+                    .background(BoardAttachment(stack: arrival.plates))
+                    .environment(\.plateStack, arrival.plates)
             }
-            // Read the size the scroll view already computed for its content.
+            .frame(minHeight: 1)
+            .onChange(of: query) { arrival.plates.top() }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, height in
-                arrival.measuredHeight = height
-                heights.report(tab, height, busy: arrival.busy)
+                arrival.listHeight = height
             }
             .onReceive(arrival.settled) {
-                if let height = arrival.measuredHeight { heights.report(tab, height, busy: false) }
+                arrival.plates.resume()
+                if let height = arrival.measuredHeight { arrival.heights?.report(tab, height, busy: false) }
             }
             // a link that lands on a row brings it into view, then the row flashes
             .onReceive(Reveal.shared.$key) { k in
@@ -452,13 +531,9 @@ struct KeptTab: View {
             .onReceive(FocusScroll.shared.$key) { k in
                 guard let k, isOpen else { return }
                 if tab == "notes", k.hasPrefix("note-") { arrival.finish() }
-                DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }
+                DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k, anchor: .center) } }
             }
         }
-        .environment(\.arrival, arrival)
-        // every row, switch, section icon and key ring wears its space's line colour
-        .environment(\.lineSpace, Visibility.space(of: tab) ?? "")
-        .coordinateSpace(name: ScrollTargets.space)
     }
 
     private var isOpen: Bool { AppDefaults.store.string(forKey: PolicyPanel.tabKey) ?? "agents" == tab }
@@ -618,5 +693,45 @@ func probeArrival() -> [String] {
     } else {
         check("the kept page mounts a native scroll view", false)
     }
+    // Exercise the same clip notifications and buttons used by a mounted list.
+    final class TestDocument: NSView { override var isFlipped: Bool { true } }
+    let plates = BoardStack()
+    let surface = NSScrollView(frame: NSRect(x: 0, y: 0, width: PT.width, height: sc(260)))
+    surface.documentView = TestDocument(frame: NSRect(x: 0, y: 0, width: PT.width, height: 1400))
+    plates.attach(surface)
+    defer { plates.attach(nil) }
+    var folded = ""
+    func place(_ i: Int, _ y: CGFloat) {
+        let title = "Group \(i)"
+        plates.set(.init(key: "test::" + title, title: title, start: y, lamp: i == 0 ? .stop : nil,
+                         height: sc(22), scope: "test", fold: i == 0 ? nil : { folded = title }, open: true,
+                         face: { .init(label: NSAttributedString(string: title), symbol: nil, color: .red, trailing: nil) }))
+    }
+    func buttons() -> [NSButton] {
+        surface.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+    }
+    func plate(_ i: Int) -> NSButton? { buttons().first { $0.toolTip == "Back to Group \(i)" } }
+    for i in 0...4 { place(i, CGFloat(160 * i)) }
+    wait(0.05)
+    check("the first return plate has no single-row chevron", buttons().count == 1 && plate(0)?.subviews.isEmpty == true)
+    let clip = surface.contentView
+    clip.scroll(to: NSPoint(x: 0, y: 730))
+    wait(0.05)
+    check("the native stack ends with two groups and an earlier menu",
+          buttons().count == 3 && plate(3) != nil && plate(4) != nil && buttons().contains { $0.toolTip == "Go back to a group" })
+    place(5, 900)
+    place(4, 700)
+    wait(0.05)
+    check("late content above the last plate preserves the reading offset", abs(clip.bounds.minY - 790) < 1 && plate(4) != nil)
+    (plate(3)?.subviews.first as? NSButton)?.performClick(nil)
+    place(4, 580)
+    place(5, 780)
+    wait(0.05)
+    check("a native fold receives its group and keeps the anchor after collapse", folded == "Group 3" && abs(clip.bounds.minY - 670) < 1)
+    plate(3)?.performClick(nil)
+    wait(0.05)
+    check("the earlier of two visible plates goes back to its stop", abs(clip.bounds.minY - (480 - sc(44))) < 1)
+    plates.jump("test::Group 0")
+    check("returning to the beginning clears the earlier menu", clip.bounds.minY == 0 && buttons().count == 1 && plate(0) != nil)
     return lines
 }

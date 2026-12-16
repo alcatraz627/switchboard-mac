@@ -115,6 +115,11 @@ if args.contains("--probe-visibility") {
     print(report)
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
+if args.contains("--probe-board") {
+    let lines = probeActions() + probeKeys() + probeFolds() + probeDayClock() + probeLook()
+    print(lines.joined(separator: "\n"))
+    exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
+}
 if args.contains("--probe-arrival") {
     let lines = probeArrival()
     print(lines.joined(separator: "\n"))
@@ -373,7 +378,7 @@ if let out = argAfter("--snapshot") {
     if args.contains("--palette") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.open(.all) }
     if args.contains("--hints") { ActionRegistry.shared.currentTab = { tab }; ActionRegistry.shared.hints = true }
     // Tabs that draw Machine groups, their own or ones moved to them, need the probe.
-    let usesSystem = tab == "system" || tab == "remote" || tab == "tailscale" || SystemTabView.groupHome.values.contains(tab)
+    let usesSystem = tab == "system" || tab == "remote" || tab == "tailscale" || tab == "localmodels" || SystemTabView.groupHome.values.contains(tab)
     let fresh = usesSystem ? delegate.panelSystemGroupsFresh() : []
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,
                                  system: tab == "remote" || tab == "tailscale" ? [] : fresh,

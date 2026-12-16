@@ -284,13 +284,13 @@ struct ControlsTabView: View {
     @State private var brightDraft: Float?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sc(7)) {
+        KitBoardPage(gap: sc(7)) {
             LeadsTab { ControlsTiles(controls: controls) }
+        } rows: {
             soundGroup
             displayGroup
             radiosGroup
         }
-        .padding(SBStyle.gap)
         .environment(\.lineSpace, Visibility.space(of: "controls") ?? "")
     }
 

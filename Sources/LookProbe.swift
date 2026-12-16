@@ -22,7 +22,7 @@ func probeLook() -> [String] {
           String(format: "%.2f, %.2f", faintDark, faintLight))
     let amber = contrastRatio(look.cautionText.light, lightBoard)
     check("amber words on a light board clear 4.5:1", amber >= 4.5, String(format: "%.2f", amber))
-    let tabIds = Visibility.spaces.flatMap(\.tabs) + ["approvals"]
+    let tabIds = Visibility.spaces.flatMap(\.tabs)
     check("every tab has a name", tabIds.allSatisfy { Names.tabs[$0] != nil }, tabIds.filter { Names.tabs[$0] == nil }.joined(separator: ","))
     check("every card page has a name", QuickPage.allCases.allSatisfy { Names.pages[$0.rawValue] != nil })
     check("Lights is called Lights in the panel and on the card", Names.tab("home") == "Lights" && Names.page("bulbs") == "Lights")

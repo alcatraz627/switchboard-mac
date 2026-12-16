@@ -347,7 +347,7 @@ struct LightsTabView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SBStyle.gap) {
+        KitBoardPage(gap: 5) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     SBGroupHeader(name: "Lights")
@@ -368,6 +368,9 @@ struct LightsTabView: View {
                               retry: lights.error != nil ? { lights.discover() } : nil)
                     .padding(.horizontal, 4)
                 if !lights.bulbs.isEmpty { LeadsTab { BulbLine(lights: lights) } }
+            }
+        } rows: {
+            VStack(alignment: .leading, spacing: 5) {
                 SBCard {
                     if lights.bulbs.isEmpty && !lights.discovering && lights.error == nil {
                         Text("No bulbs answered. " + LocalNetwork.silentNote())
@@ -404,7 +407,6 @@ struct LightsTabView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
         }
-        .padding(SBStyle.gap)
     }
 }
 

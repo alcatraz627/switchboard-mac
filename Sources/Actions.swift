@@ -1,5 +1,5 @@
 // Actions.swift
-// Every key the panel answers, written down once. The palette (⇧⌘P), the hint
+// Every key the panel answers, written down once. The palette (⌘K), the hint
 // strip (hold ⌘, or the ⓘ in the header) and the probe all read this one table,
 // so a key can never be bound without being findable, and the hints can never
 // disagree with the palette. Rules: docs/plans/20261010-keyboard-convention.md
@@ -34,7 +34,7 @@ enum KeyTable {
     /// Works on every tab, at every depth.
     static let panel: [KeyAction] = [
         a("panel.leader", "Open Switchboard, then show the jump letters, then close", "Open · jump", "⌥Space or ⌘⌘"),
-        a("panel.palette", "Find any action or place", "Find anything", "⇧⌘P"),
+        a("panel.palette", "Find any action or place (⇧⌘P too)", "Find anything", "⌘K"),
         a("panel.goto", "Go to a tab, a note or a timer", "Go to…", "⌘J"),
         a("panel.keys", "The keys that work right here", "Keys here", "⌘/ · hold ⌘"),
         a("panel.space", "Pick a space", "Space", "⌘1–5"),
@@ -133,7 +133,7 @@ enum KeyTable {
 enum PaletteMode: Equatable {
     /// Every action and every place.
     case all
-    /// Places only: tabs, notes, timers.
+    /// The Go to shortcut enters the same search as Find anything.
     case goTo
     /// The keys on this tab, at the depth the keyboard is at.
     case keys
@@ -146,8 +146,12 @@ final class ActionRegistry: ObservableObject {
     static let pinnedKey = "switchboard.hintsPinned"
 
     @Published var palette: PaletteMode?
-    @Published var query = ""
-    @Published var chosen = 0
+    @Published var query = "" {
+        didSet { if query != oldValue { chosen = 0; preview = nil } }
+    }
+    @Published private(set) var preview: String?
+    var local: (String) -> [KeyAction] = { _ in [] }
+    @Published var chosen = 0 { didSet { if chosen != oldValue { preview = nil } } }
     /// ⌘ has been held long enough to ask for the hints.
     @Published var hints = false
     /// The ⓘ in the header: hints stay up on every tab until it is clicked again.
@@ -165,26 +169,24 @@ final class ActionRegistry: ObservableObject {
     var currentDepth: () -> String = { "tab" }
 
     func open(_ mode: PaletteMode) {
-        query = ""
+        let target: PaletteMode = mode == .goTo ? .all : mode
+        if palette != target { query = "" }
         chosen = 0
-        palette = mode
+        preview = nil
+        palette = target
     }
-    func close() { palette = nil; query = "" }
+    func close() { palette = nil; preview = nil; query = "" }
 
-    /// The rows the palette shows for its mode and the typed query, in order.
+    /// Results start on this tab. The key reference also works with no query.
     func rows() -> [KeyAction] {
         guard let mode = palette else { return [] }
         let tab = currentTab()
-        var all: [KeyAction]
-        switch mode {
-        case .goTo: all = places()
-        case .keys: all = hintRows()
-        case .all: all = places() + KeyTable.actions(for: tab).map(bound)
-        }
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return all }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if mode != .keys && q.isEmpty { return [] }
+        let all = mode == .keys ? hintRows() : places() + KeyTable.actions(for: tab).map(bound)
         let words = q.split(separator: " ").map(String.init)
-        return all.filter { r in
+        let here = mode == .keys ? [] : local(q)
+        return here + all.filter { r in
             let hay = (r.title + " " + r.key + " " + r.surface).lowercased()
             return words.allSatisfy { hay.contains($0) }
         }
@@ -198,7 +200,7 @@ final class ActionRegistry: ObservableObject {
         let own = KeyTable.actions(for: tab).filter { $0.surface != "panel" }
         let depths: Set<String> = depth == "field" ? ["field"] : depth == "open" ? ["open"] : ["tab", "row"]
         let here = own.filter { depths.contains($0.depth) }
-        let panelKeys = KeyTable.panel.filter { ["panel.palette", "panel.goto", "panel.tab.next", "panel.space", "panel.zone", "panel.close"].contains($0.id) }
+        let panelKeys = KeyTable.panel.filter { ["panel.palette", "panel.goto", "panel.tab.next", "panel.space", "panel.zone", "panel.settings", "panel.close"].contains($0.id) }
         return (here.isEmpty ? own : here) + panelKeys
     }
 
@@ -212,8 +214,12 @@ final class ActionRegistry: ObservableObject {
     /// Return on the chosen row: run it, or say which key does it.
     func runChosen() {
         let list = rows()
-        guard list.indices.contains(chosen) else { close(); return }
+        guard list.indices.contains(chosen) else { return }
         let r = list[chosen]
+        if r.surface != "place", r.surface != "local", r.run != nil, preview != r.id {
+            preview = r.id
+            return
+        }
         close()
         if let run = r.run { run() } else { Toast.shared.show("\(r.key): \(r.title)") }
     }
@@ -221,13 +227,23 @@ final class ActionRegistry: ObservableObject {
     /// The palette's own keys. True when the key was used.
     func handle(_ e: NSEvent) -> Bool {
         guard palette != nil else { return false }
+        if palette == .all, query.isEmpty,
+           [kVK_DownArrow, kVK_UpArrow].contains(Int(e.keyCode)) { close(); return false }
         let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
         switch Int(e.keyCode) {
-        case kVK_Escape: close(); return true
+        case kVK_Escape:
+            if preview != nil { preview = nil; return true }
+            if currentTab() == "notes", palette == .all {
+                if !query.isEmpty { query = ""; return true }
+                close()
+                return false
+            }
+            close()
+            return true
         case kVK_Return, kVK_ANSI_KeypadEnter: runChosen(); return true
         case kVK_DownArrow where mods.isEmpty: chosen = min(max(0, rows().count - 1), chosen + 1); return true
         case kVK_UpArrow where mods.isEmpty: chosen = max(0, chosen - 1); return true
-        case kVK_Tab: return true
+        case kVK_Tab: close(); return false
         default: return false   // typing goes to the search box
         }
     }
@@ -294,7 +310,7 @@ struct HintStrip: View {
     }
 }
 
-/// ⇧⌘P: a search box over every action and place; ↑/↓ choose, Return runs.
+/// ⌘K: a search box over every action and place; ↑/↓ choose, Return runs.
 /// Drawn over the content, so the panel keeps its height while it is open.
 struct PaletteView: View {
     @ObservedObject private var reg = ActionRegistry.shared
@@ -368,20 +384,82 @@ struct PaletteView: View {
 
 // ── Probe ───────────────────────────────────────────────────────────────────
 
+/// Search never runs a local row's switch. Its destination is the row itself.
+struct BoardResults: View {
+    @ObservedObject var reg = ActionRegistry.shared
+    let tab: String
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var line
+
+    var body: some View {
+        let rows = reg.rows()
+        let firstAway = rows.firstIndex { $0.surface != "local" }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    KitSection(title: Names.tab(tab), icon: Icons.tab[tab])
+                    if rows.first?.surface != "local" {
+                        Text("No matches here").font(PT.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, action in
+                        if i == firstAway { KitSection(title: "Go to", icon: "arrow.turn.down.right") }
+                        let local = action.surface == "local"
+                        let kind = action.id.hasPrefix("place.tab.") ? "Tab" :
+                            action.id.hasPrefix("place.note.") ? "Note" :
+                            action.id.hasPrefix("place.timer.") ? "Timer" : action.run == nil ? "Key" : "Action"
+                        Button {
+                            reg.chosen = i
+                            reg.runChosen()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(action.surface == "place" ? action.short : action.title)
+                                    .font(PT.label).lineLimit(reg.preview == action.id ? nil : 1)
+                                Spacer(minLength: 5)
+                                if reg.preview == action.id {
+                                    Text("Run ↵").font(PT.section)
+                                } else if !local {
+                                    Text(kind).font(PT.caption).foregroundStyle(.secondary)
+                                    if action.surface != "place" { KeyPill(text: action.key) }
+                                }
+                                Image(systemName: local ? "chevron.right" : "arrow.up.right").font(.sbIcon(10))
+                            }
+                            .padding(.vertical, sc(4)).padding(.horizontal, sc(6))
+                            .background(RoundedRectangle(cornerRadius: 5).fill(i == reg.chosen ? look.line(line).color.opacity(0.16) : .clear))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help(action.title).id(action.id)
+                    }
+                    if firstAway == nil {
+                        KitSection(title: "Go to", icon: "arrow.turn.down.right")
+                        Text("No matches elsewhere").font(PT.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(8)
+            }
+            .frame(maxHeight: min(sc(280), sc(100 + 30 * CGFloat(rows.count))))
+            .onChange(of: reg.chosen) {
+                if rows.indices.contains(reg.chosen) { proxy.scrollTo(rows[reg.chosen].id) }
+            }
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .windowBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(look.cardLine.color))
+        }
+    }
+}
+
 /// The table and the palette, with no window.
 func probeActions() -> [String] {
     var lines: [String] = []
     func check(_ name: String, _ ok: Bool, _ got: String = "") {
         lines.append("\(ok ? "ok  " : "FAIL") \(name)\(ok || got.isEmpty ? "" : " (got: \(got))")")
     }
-    let allTabs = Visibility.spaces.flatMap(\.tabs) + ["approvals", "settings"]
+    let allTabs = Visibility.spaces.flatMap(\.tabs) + ["settings"]
     check("every tab has keys listed", allTabs.allSatisfy { t in KeyTable.actions(for: t).contains { $0.surface == t } })
     let ids = KeyTable.panel.map(\.id) + allTabs.flatMap { t in KeyTable.actions(for: t).filter { $0.surface == t }.map(\.id) }
     check("no two actions share an id", Set(ids).count == ids.count)
     check("every notes key in the rules is in the table",
           ["P", "C", "⌫", "/", "⇧⌘C", "⌘Return"].allSatisfy { k in KeyTable.notes.contains { $0.key.contains(k) } })
     check("every panel-wide key the router answers is in the table",
-          ["⌘⌘", "⌃Tab", "⌘1–5", "⌘⌥→", "⇧⌘P", "⌘J", "⌘P", "Tab"].allSatisfy { k in KeyTable.panel.contains { $0.key.contains(k) } })
+          ["⌘⌘", "⌃Tab", "⌘1–5", "⌘⌥→", "⌘K", "⌘J", "⌘P", "Tab"].allSatisfy { k in KeyTable.panel.contains { $0.key.contains(k) } })
     check("every short label fits a half-width column", KeyTable.actions(for: "notes").allSatisfy { $0.short.count <= 18 })
 
     let reg = ActionRegistry.shared
@@ -390,17 +468,27 @@ func probeActions() -> [String] {
     reg.places = { [KeyAction(id: "place.notes", title: "Go to Notes", short: "Notes", key: "N", surface: "place", depth: "anywhere", run: { ran.append("notes") })] }
     reg.currentTab = { "usage" }
     reg.open(.all)
-    check("the palette lists places and the tab's keys", reg.rows().contains { $0.id == "place.notes" } && reg.rows().contains { $0.id == "usage.row.move" })
+    reg.local = { q in
+        ["notes", "quartz"].contains(q) ? [KeyAction(id: "local.1", title: "Here", short: "Here", key: "", surface: "local", depth: "row", run: { ran.append("local") })] : []
+    }
+    check("an empty field adds no rows", reg.rows().isEmpty)
     reg.query = "reload"
     check("typing narrows it by any word in the title or key", reg.rows().map(\.id) == ["panel.reload"])
-    reg.chosen = 0
     reg.runChosen()
-    check("Return runs the chosen action and closes the palette", ran == ["reload"] && reg.palette == nil)
-    reg.open(.goTo)
-    check("⌘J shows places only", reg.rows().map(\.id) == ["place.notes"])
-    reg.query = "zzz"
-    check("no match is an empty list, not a crash", reg.rows().isEmpty)
+    check("Return previews the action without running it", ran.isEmpty && reg.preview == "panel.reload")
+    reg.runChosen()
+    check("confirmation runs the chosen action once", ran == ["reload"] && reg.palette == nil)
+    for (word, expected, result) in [("quartz", ["local.1"], "local"), ("go to notes", ["place.notes"], "notes"),
+                                     ("notes", ["local.1", "place.notes"], "local"), ("zzzzz", [], "")] {
+        reg.open(.goTo)
+        reg.query = word
+        ran = []
+        check("same search, ordered results for " + word, reg.palette == .all && reg.rows().map(\.id) == expected)
+        reg.runChosen()
+        check("Return for " + word, ran == (result.isEmpty ? [] : [result]) && (reg.palette != nil) == result.isEmpty)
+    }
     reg.close()
+    reg.local = { _ in [] }
     reg.currentTab = { "notes" }; reg.currentDepth = { "row" }
     let h = reg.hintRows()
     check("hints on a focused note show its row keys and the list keys, not the typing keys",

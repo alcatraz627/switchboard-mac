@@ -125,28 +125,93 @@ struct KitPressStyle: ButtonStyle {
     }
 }
 
-/// Lights the background with the hover fill when `value` changes while the view is on screen, then
-/// fades it over the slow speed. It never fires when the view first appears, and not at all under Reduce Motion.
+/// One wake-up for the next fade, however many rows just changed.
+final class ChangeClock {
+    static let shared = ChangeClock()
+    private var pending: [UUID: (at: TimeInterval, fade: () -> Void)] = [:]
+    private var timer: Timer?
+    private var due: TimeInterval?
+    var idle: Bool { timer == nil && pending.isEmpty }
+
+    static func active(_ start: TimeInterval?, at now: TimeInterval) -> Bool {
+        guard let start else { return false }
+        return now - start < 6
+    }
+
+    func start(_ id: UUID, at now: TimeInterval, fade: @escaping () -> Void) {
+        pending[id] = (now + 3, fade)
+        schedule()
+    }
+
+    func cancel(_ id: UUID) {
+        pending[id] = nil
+        schedule()
+    }
+
+    private func schedule() {
+        let first = pending.values.map(\.at).min()
+        guard first != due else { return }
+        timer?.invalidate()
+        timer = nil
+        due = first
+        guard let first else { return }
+        let t = Timer(timeInterval: max(0, first - CACurrentMediaTime()), repeats: false) { [weak self] _ in
+            self?.fire(at: CACurrentMediaTime())
+        }
+        timer = t
+        RunLoop.main.add(t, forMode: .common)
+    }
+
+    func fire(at now: TimeInterval) {
+        timer?.invalidate()
+        timer = nil
+        due = nil
+        for (id, entry) in pending where entry.at <= now {
+            pending[id] = nil
+            entry.fade()
+        }
+        schedule()
+    }
+}
+
 private struct ChangeFlash<V: Equatable>: ViewModifier {
     let value: V
+    let hover: Bool
     @State private var lit = false
+    @State private var start: TimeInterval?
+    @State private var id: UUID?
     @Environment(\.look) private var look
+
+    private func light() {
+        let now = CACurrentMediaTime()
+        let key = id ?? UUID()
+        id = key
+        start = now
+        var jump = Transaction()
+        jump.disablesAnimations = true
+        withTransaction(jump) { lit = true }
+        ChangeClock.shared.start(key, at: now) {
+            withAnimation(Motion.reduced ? nil : .linear(duration: 3)) { lit = false }
+        }
+    }
 
     func body(content: Content) -> some View {
         content
             .background(look.cardHover.color.opacity(lit ? 1 : 0).allowsHitTesting(false))
-            .onChange(of: value) { _ in
-                guard !Motion.reduced else { return }
-                var jump = Transaction(); jump.disablesAnimations = true
-                withTransaction(jump) { lit = true }
-                DispatchQueue.main.async { withAnimation(Motion.slow) { lit = false } }
+            .onChange(of: value) { light() }
+            .onChange(of: hover) {
+                if hover, ChangeClock.active(start, at: CACurrentMediaTime()) { light() }
+            }
+            .onDisappear {
+                if let id { ChangeClock.shared.cancel(id); lit = false; start = nil }
             }
     }
 }
 
 extension View {
-    /// A one-time flash when `value` changes while this is on screen.
-    func changeFlash<V: Equatable>(value: V) -> some View { modifier(ChangeFlash(value: value)) }
+    func changeFlash<V: Equatable>(value: V, hover: Bool) -> some View {
+        modifier(ChangeFlash(value: value, hover: hover))
+    }
 }
 
 // ── Section plate ───────────────────────────────────────────────────────────
@@ -492,7 +557,7 @@ struct KitRow<Control: View, Slot: View>: View {
             }
         }
         .background(hover && !focused ? look.cardHover.color.opacity(0.55) : .clear)
-        .changeFlash(value: state?.text)
+        .changeFlash(value: state?.text, hover: hover)
         .overlay(alignment: .leading) {
             if shownIndent {
                 Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
@@ -854,7 +919,7 @@ struct KitBoardRow<Slot: View>: View {
         .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
         .frame(minHeight: KitCol.height)
         .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
-        .changeFlash(value: state)
+        .changeFlash(value: state, hover: hover)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         if let helpText { core.help(helpText) } else { core }
