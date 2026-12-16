@@ -1667,6 +1667,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
 
     /// Fill the Now page's badges.
     func refreshQuick() {
+        SessionsStore.shared.refreshIfOlder(than: 30)
         quick.badges = statusBadges()
     }
 
@@ -1764,7 +1765,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
                     self?.quick.pages = (shown.isEmpty ? Array(order.prefix(1)) : shown).compactMap(QuickPage.init(rawValue:))
                 }
             // Only the count and the size show in the menu bar, so a session changing state redraws nothing.
-            countWatch = SessionsStore.shared.$sessions.map(\.count).removeDuplicates()
+            countWatch = SessionsStore.shared.$openCount.removeDuplicates()
                 .combineLatest(UIScale.shared.$size.removeDuplicates())
                 .sink { count, _ in
                     // runs after the size is stored, so the glyph and count are drawn at the new size

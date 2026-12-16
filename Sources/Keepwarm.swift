@@ -345,9 +345,9 @@ struct KeepwarmBoard: View {
             .opacity(v?.on == false && !lanes.isEmpty ? 0.6 : 1)
             .foldMotion(shown.map { $0.id == open })
         }
-        .onAppear { store.want(knobs, now: Date()) }
+        .onAppear { store.want(knobs, now: Date()); sessions.refreshIfOlder(than: 30) }
         .onChange(of: knobs) { _, k in store.want(k, now: Date()) }
-        .onChange(of: Int(now.timeIntervalSince1970) / 60) { _, _ in store.want(knobs, now: Date()) }
+        .onChange(of: Int(now.timeIntervalSince1970) / 60) { _, _ in store.want(knobs, now: Date()); sessions.refreshIfOlder(than: 60) }
     }
 
     private func lane(_ l: KeepwarmLane, _ due: Double, _ before: Double, _ after: Double) -> some View {

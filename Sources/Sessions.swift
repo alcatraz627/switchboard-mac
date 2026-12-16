@@ -135,12 +135,54 @@ enum SessionScan {
     }
 }
 
-/// Keeps the session list fresh: every 3 s while the card shows it, every 15 s while a
-/// pinned desk panel shows it, and every 30 s otherwise, when only the menu bar count reads
-/// it. A scan costs about two thirds of a second of CPU, so the closed pace matters.
+/// How many Claude sessions are open, for the number in the menu bar.
+///
+/// Claude Code keeps one small file per running session, so this reads those and asks the
+/// system whether each process is still the one that wrote it. No scanner runs.
+enum SessionCount {
+    static var folder: String { AppPaths.home + "/.claude/sessions" }
+
+    static func live(in dir: String = folder, startOf: (Int32) -> Date? = processStart) -> Int {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        return names.filter { name in
+            guard name.hasSuffix(".json"), let pid = Int32(name.dropLast(5)),
+                  let d = FileManager.default.contents(atPath: dir + "/" + name),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  o["kind"] as? String == "interactive", let began = startOf(pid) else { return false }
+            return matches(o["procStart"] as? String, began)
+        }.count
+    }
+
+    /// A process id is reused after its owner exits, so the start time has to agree as well.
+    /// The file's clock has been UTC while the system's is local, so either reading counts.
+    static func matches(_ text: String?, _ began: Date) -> Bool {
+        guard let text else { return false }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        let one = text.split(separator: " ").joined(separator: " ")
+        return [TimeZone(identifier: "UTC"), .current].contains { zone in
+            f.timeZone = zone
+            return f.date(from: one).map { abs($0.timeIntervalSince(began)) <= 2 } ?? false
+        }
+    }
+
+    static func processStart(_ pid: Int32) -> Date? {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
+    }
+}
+
+/// Keeps the session list fresh: every 3 s while the card shows it and every 15 s while a
+/// pinned desk panel does. A scan costs about 0.8 s of CPU, so with neither open none runs;
+/// the menu bar's number comes from `SessionCount`, read every 30 s.
 final class SessionsStore: ObservableObject {
     static let shared = SessionsStore()
     @Published private(set) var sessions: [LiveSession] = []
+    /// Open sessions, for the menu bar; kept without a scan.
+    @Published private(set) var openCount = 0
     @Published private(set) var lastScan: Date?
     @Published private(set) var failure: String?
     @Published private(set) var loaded = false
@@ -153,16 +195,30 @@ final class SessionsStore: ObservableObject {
     /// The quick scan leaves the branch out; the last branch seen is kept until a full scan says otherwise.
     private var branches: [String: String] = [:]
     private var lastFull = Date.distantPast
+    private var lastCount = Date.distantPast
 
     func start() {
         guard timer == nil else { return }
-        refresh()
+        recount()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let pace: TimeInterval = self.deskShowing > 0 ? 15 : 30
-            if self.watching || (self.lastScan?.timeIntervalSinceNow ?? -.infinity) < -pace { self.refresh() }
+            if self.watching { self.refresh() } else if self.deskShowing > 0 { self.refreshIfOlder(than: 15) }
+            if self.lastCount.timeIntervalSinceNow < -30 { self.recount() }
         }
         timer?.tolerance = 1
+    }
+
+    private func recount() {
+        lastCount = Date()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let n = SessionCount.live()
+            DispatchQueue.main.async { if let self, self.openCount != n { self.openCount = n } }
+        }
+    }
+
+    /// Scans only when the list in hand is too old for a screen that is about to show it.
+    func refreshIfOlder(than age: TimeInterval) {
+        if (lastScan?.timeIntervalSinceNow ?? -.infinity) < -age { refresh() }
     }
 
     func refresh() {
@@ -558,6 +614,18 @@ func probeSessions(scanFile: String?) -> String {
     var broken = rows[0]; broken.removeValue(forKey: "attention")
     check("a row missing a used field is named", SessionScan.missingFields(scan([broken])) == ["attention"],
           SessionScan.missingFields(scan([broken])).joined(separator: ","))
+    let dir = NSTemporaryDirectory() + "sb-sessions-\(getpid())"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let began = Date(timeIntervalSince1970: 1_797_318_854)   // Tue Dec 15 07:14:14 2026 UTC
+    for (pid, kind, start) in [(11, "interactive", "Tue Dec 15 07:14:14 2026"), (12, "headless", "Tue Dec 15 07:14:14 2026"),
+                               (13, "interactive", "Mon Dec  7 01:00:00 2026"), (14, "interactive", "Tue Dec 15 07:14:14 2026")] {
+        let d = try! JSONSerialization.data(withJSONObject: ["pid": pid, "kind": kind, "procStart": start])
+        FileManager.default.createFile(atPath: dir + "/\(pid).json", contents: d)
+    }
+    let n = SessionCount.live(in: dir) { $0 == 14 ? nil : began }
+    check("the menu bar counts a running session, and not a headless run, a reused process id or a closed one", n == 1, "\(n)")
+    check("this process's own start time can be read", (SessionCount.processStart(getpid())?.timeIntervalSinceNow).map { $0 <= 1 && $0 > -600 } ?? false)
     if let path = scanFile {
         if let d = FileManager.default.contents(atPath: path) {
             let missing = SessionScan.missingFields(d)

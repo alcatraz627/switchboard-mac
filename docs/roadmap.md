@@ -36,6 +36,15 @@ The Android app (csync) and Switchboard should act as if they share many actions
 3. Notes: each app keeps its own, and each can manage and edit the other's. Sharing must be possible, not primary.
 4. More shared actions and context after that.
 
+## A smaller hover card (noted 2026-12-16, not started)
+
+The nine-page hover card gives way to one glance:
+
+- The Claude and Codex week as two bars, coloured by level, each with its warn, danger and stand-down lines drawn on it. No labels and no dragging. Fable is a thinner bar under Claude once it is read.
+- The project dev servers that are up, each as name and port. A click copies the address; one button at the right stops it.
+
+It opens on numbers already in memory. Before it is built: find out why the current card does not open reliably, and settle where the pages it drops are reached from.
+
 ## Other deferred items
 
 - Codex warn and danger thresholds. Deferred by the owner. Do not raise it again.
