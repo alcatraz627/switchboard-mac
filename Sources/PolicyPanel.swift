@@ -280,7 +280,7 @@ struct PolicyPanel: View {
                 .overlay(alignment: .top) {
                     if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
                 }
-            if Visibility.space(of: current.id) == "claude" { DraftBar(policy: store) }
+            if Visibility.space(of: current.id) == "claude" { DraftBar(actions: false, policy: store) }
             KitRule()
             HintLine()
             KitRule()
@@ -465,6 +465,7 @@ struct PolicyPanel: View {
         pickTab(next, rest: TabAim.scroll)
     }
 
+    @ObservedObject private var drafts = Drafts.shared
     @State private var busySince: Date?
     private var tabBusy: Bool {
         let readsMachine = current.id == "system" || current.id == "remote" || current.id == "tailscale" || SystemTabView.groupHome.values.contains(current.id)
@@ -503,6 +504,17 @@ struct PolicyPanel: View {
     /// What the tab's data is and how old it is on the left; the build and reload on the right.
     /// What a key just did shows on the hint line above, and the tab's own explanation is in its tooltip.
     private var footer: some View {
+        Group {
+            if Visibility.space(of: current.id) == "claude", !drafts.changed.isEmpty { DraftActions(policy: store).transition(.opacity) }
+            else { restingFooter.transition(.opacity) }
+        }
+        .padding(.horizontal, PT.gap)
+        .frame(height: sc(34))      // one height, so a first change does not move the panel
+        .animation(Motion.fast, value: drafts.changed.isEmpty)
+        .onChange(of: tabBusy) { busy in busySince = busy ? Date() : nil }
+    }
+
+    private var restingFooter: some View {
         HStack(spacing: 6) {
             restingFacts
             Spacer(minLength: 4)
@@ -517,9 +529,6 @@ struct PolicyPanel: View {
             .buttonStyle(.borderless)
             .help("Reload this tab")
         }
-        .padding(.horizontal, PT.gap)
-        .padding(.vertical, 8)
-        .onChange(of: tabBusy) { busy in busySince = busy ? Date() : nil }
     }
 }
 

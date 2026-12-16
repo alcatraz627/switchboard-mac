@@ -5,7 +5,8 @@
 // Claude's windows come from what Claude Code hands the statusline
 // (~/.claude/widgets/.rate-limits-raw.json, every window it sends, falling
 // back to .limits.json). Codex's come from the cache the Codex usage gate
-// keeps; the panel never starts Codex unless the owner asks it to.
+// keeps; the panel never starts Codex unless the owner asks it to. A single
+// model's own week (Fable's) comes from the shared facts (Facts.swift).
 
 import AppKit
 import Foundation
@@ -30,6 +31,14 @@ final class UsageStore: ObservableObject {
     @Published private(set) var codexAsOf: Date?
     @Published private(set) var codexPlan: String?
     @Published private(set) var codexResets: [CodexResetCredit] = []
+    /// Weeks that belong to one model alone, for the thin ring inside the gauge.
+    @Published private(set) var claudeModels: [UsageWindow] = []
+    @Published private(set) var codexModels: [UsageWindow] = []
+    /// When the week runs out on the owner's own slowest and quickest days.
+    @Published private(set) var claudeOutlook: Fact?
+    /// Output tokens per model on this Mac this week, and the dollars spent per point of the meter.
+    @Published private(set) var claudeTokens: Fact?
+    @Published private(set) var claudePoint: Fact?
 
     /// Where a Claude bar turns amber and red.
     @Published var warnPct: Int = AppDefaults.store.integer(forKey: "rateLimitWarningThreshold") {
@@ -73,6 +82,24 @@ final class UsageStore: ObservableObject {
         loadCodexCache()
     }
 
+    /// What the shared reader keeps beside the limits: a model's own week, tokens per model, and the outlook.
+    private func loadFacts() {
+        func weeks(_ provider: String) -> [UsageWindow] {
+            Facts.under("\(provider).week").compactMap { f in
+                guard let pct = f.pct else { return nil }
+                let name = f.name.dropFirst("\(provider).week.".count).replacingOccurrences(of: "-", with: " ").capitalized
+                return UsageWindow(id: f.name, label: name, pct: pct, resetsAt: f.resetsAt)
+            }.sorted { $0.pct > $1.pct }
+        }
+        let c = weeks("claude"), x = weeks("codex")
+        if claudeModels != c { claudeModels = c }
+        if codexModels != x { codexModels = x }
+        let o = Facts.read("claude.outlook"), t = Facts.read("claude.tokens"), p = Facts.read("claude.point")
+        if claudeOutlook != o { claudeOutlook = o }
+        if claudeTokens != t { claudeTokens = t }
+        if claudePoint != p { claudePoint = p }
+    }
+
     @Published private(set) var codexBusySince: Date?
     /// Why the last "Ask Codex now" did not produce a new reading.
     @Published private(set) var codexRefreshError: String?
@@ -109,6 +136,7 @@ final class UsageStore: ObservableObject {
     // ── Claude ──
 
     func loadClaude() {
+        defer { loadFacts() }
         let raw = Self.widgetsDir + "/.rate-limits-raw.json"
         let legacy = Self.widgetsDir + "/.limits.json"
         var windows: [UsageWindow] = []
@@ -166,6 +194,7 @@ final class UsageStore: ObservableObject {
 
     /// The usage gate's last good reading, as it left it on disk.
     func loadCodexCache() {
+        defer { loadFacts() }
         guard let d = FileManager.default.contents(atPath: Self.codexCache) else { codexUnreadable = false; return }
         guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { codexUnreadable = true; return }
         codexUnreadable = false
@@ -287,14 +316,14 @@ struct UsageTabView: View {
         case .appetite: AppetiteTab(policy: policy)
         case .claude:
             VStack(alignment: .leading, spacing: PT.gap) {
-                gauge(usage.claude, state: usage.claudeState, asOf: usage.claudeAsOf, link: "https://claude.ai/settings/usage",
-                      refresh: { usage.loadClaude() }, refreshLabel: "Read the numbers again")
+                gauge(usage.claude, models: usage.claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, link: "https://claude.ai/settings/usage",
+                      refresh: { usage.reload() }, refreshLabel: "Read the numbers again")
                 claudeSections
             }
             .padding(PT.gap)
         case .codex:
             VStack(alignment: .leading, spacing: PT.gap) {
-                gauge(usage.codex, state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
+                gauge(usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
                       link: "https://chatgpt.com/settings/usage?tab=overview",
                       refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers")
                 codexSections
@@ -312,19 +341,27 @@ struct UsageTabView: View {
         return w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
     }
 
-    /// The week and the 5 hours on one curved track, then any window that belongs to a single model as a bar.
-    private func gauge(_ windows: [UsageWindow], state: ReadingState, asOf: Date?, busySince: Date? = nil, link: String,
+    /// The week on a curved track with a thinner one inside it: the busiest model that has a week of its own,
+    /// else the 5 hours. Any other window follows as a bar, so nothing the provider sends is dropped.
+    private func gauge(_ windows: [UsageWindow], models: [UsageWindow], state: ReadingState, asOf: Date?, busySince: Date? = nil, link: String,
                        refresh: @escaping () -> Void, refreshLabel: String) -> some View {
         let week = windows.first(where: Self.isWeek), five = windows.first(where: Self.isFive)
-        let others = windows.filter { !Self.isWeek($0) && !Self.isFive($0) }
+        let model = week == nil ? nil : models.first
+        let others = windows.filter { !Self.isWeek($0) && !Self.isFive($0) } + models.dropFirst(week == nil ? 0 : 1)
         return KitCard(board: true) {
             VStack(spacing: 0) {
                 if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(sc(10)) }
                 if let main = week ?? five {
                     let inner = week == nil ? nil : five
                     KitGauge(outer: .init(pct: main.pct, aspect: aspect(main), posts: thresholds(for: main).posts),
-                             inner: inner.map { .init(pct: $0.pct, aspect: aspect($0)) }) {
-                        Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
+                             inner: (model ?? inner).map { .init(pct: $0.pct, aspect: aspect($0)) }) {
+                        VStack(spacing: sc(2)) {
+                            Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
+                            if let model {
+                                (Text(model.label + " ") + Text("\(model.pct)%").fontWeight(.semibold).foregroundColor(.primary))
+                                    .font(PT.caption).foregroundStyle(.secondary).help("The thin ring: \(model.label)'s own week")
+                            }
+                        }
                     }
                     .padding(.top, sc(4))
                     HStack(spacing: sc(6)) {
@@ -339,6 +376,12 @@ struct UsageTabView: View {
                     }
                     .padding(.horizontal, sc(12)).padding(.bottom, sc(8))
                 }
+                if part == .claude, let words = outlookWords {
+                    KitRule()
+                    words.font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, sc(12)).padding(.vertical, sc(8))
+                        .help("From your slowest to your quickest days")
+                }
                 ForEach(others) { w in
                     KitRule()
                     UsageWindowBlock(window: w, now: now, aspect: aspect(w), posts: [], size: .small)
@@ -351,6 +394,14 @@ struct UsageTabView: View {
         .overlay(alignment: .topLeading) {
             if part == .codex, !usage.codexResets.isEmpty { credits.padding(sc(8)) }
         }
+    }
+
+    /// "Runs out between Thu 14:50 and Sat 09:20", or that it lasts. The meter climbs in bursts, so this is
+    /// a range from past days, and it says nothing until there are enough of them.
+    private var outlookWords: Text? {
+        guard let f = usage.claudeOutlook, f.isGood, let reset = f.resetsAt, reset > now,
+              let early = (f.more["early"] as? NSNumber)?.doubleValue, let late = (f.more["late"] as? NSNumber)?.doubleValue else { return nil }
+        return UsageWords.outlook(early: Date(timeIntervalSince1970: early), late: Date(timeIntervalSince1970: late), reset: reset)
     }
 
     @ViewBuilder private func resets(_ w: UsageWindow) -> some View {
@@ -405,7 +456,8 @@ struct UsageTabView: View {
                 .foldMotion([isOn("ops.usage_watch_7d")])
             }
         }
-        KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
+        // hidden on a plan without a 5-hour limit; with no reading at all it stays, since nobody knows yet
+        if usage.claude.isEmpty || usage.claude.contains(where: Self.isFive) { KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_5h", mark: .symbol("eye"), divider: false)
@@ -418,7 +470,7 @@ struct UsageTabView: View {
                 }
                 .foldMotion([isOn("ops.usage_watch_5h")])
             }
-        }
+        } }
         if pol("model.fable") != nil {
             KitFoldSection(title: "Fable", icon: "cpu", words: isOn("model.fable") ? "warn \(policyNumber("ops.fable_warn_pct") ?? 80), ask \(policyNumber("ops.fable_strong_pct") ?? 90)" : "blocked") {
                 KitCard {
@@ -433,6 +485,7 @@ struct UsageTabView: View {
                 }
             }
         }
+        byModel
         // a limit added to the registry later shows here until it is given a place
         let rest = policy.items.filter { $0.group == "Limits" && !PolicyItem.onUsageTabs.contains($0.key) }
         if !rest.isEmpty {
@@ -440,6 +493,34 @@ struct UsageTabView: View {
                 KitCard {
                     VStack(spacing: 0) {
                         ForEach(Array(rest.enumerated()), id: \.element.id) { i, item in policyRow(item.key, divider: i > 0) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where this Mac's share of the week went, and what a point of it was worth.
+    @ViewBuilder private var byModel: some View {
+        let rows = UsageWords.models(usage.claudeTokens)
+        if !rows.isEmpty {
+            KitFoldSection(title: "By model", icon: "chart.bar", words: "this Mac, this week") {
+                KitCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.name) { i, r in
+                            if i > 0 { KitRule() }
+                            HStack(spacing: sc(10)) {
+                                Text(r.name).font(PT.label).frame(width: sc(54), alignment: .leading)
+                                KitWeekBar(pct: Int((100 * r.output / max(rows[0].output, 1)).rounded()), size: .small, lineColour: true)
+                                Text(UsageWords.count(r.output)).font(PT.figure(14)).frame(width: sc(48), alignment: .trailing)
+                            }
+                            .padding(.horizontal, sc(12)).frame(minHeight: sc(30))
+                            .help("\(UsageWords.count(r.output)) output tokens in \(r.replies.formatted()) replies" + (r.usd.map { ", $\(Int($0.rounded())) at list price" } ?? ""))
+                        }
+                        if let p = usage.claudePoint, p.isGood, let v = p.value {
+                            KitRule()
+                            KitRow(name: "1% of the week", detail: UsageWords.spread(p), state: KitState("≈ $\(Int(v.rounded()))", figure: true))
+                                .help("List price. Other devices are not counted")
+                        }
                     }
                 }
             }
@@ -499,6 +580,10 @@ struct UsageTabView: View {
     /// Where a window turns amber and red, and the posts that stand on its bar. Each window uses its own
     /// numbers: the 5h bar answers to the 5h sliders, never to the weekly ones.
     func thresholds(for w: UsageWindow) -> (warn: Int, danger: Int, posts: [KitPost]) {
+        if w.id == "claude.week.fable" {
+            return (policyNumber("ops.fable_warn_pct") ?? 80, policyNumber("ops.fable_strong_pct") ?? 90, [])
+        }
+        if w.id.hasPrefix("claude.week.") { return (usage.warnPct, usage.dangerPct, []) }
         if w.id.hasPrefix("codex") || w.id.contains(".") {
             let warn = usage.codexWarnPct
             let gate = codexGate
@@ -650,3 +735,41 @@ struct ZoneSlider: View {
 }
 
 func relative(_ d: Date, now: Date) -> String { countdownText(to: now, now: d) + " ago" }
+
+// ── Words for the shared readings ────────────────────────────────────────────
+
+enum UsageWords {
+    struct Model { let name: String; let output: Double; let replies: Int; let usd: Double? }
+
+    static func outlook(early: Date, late: Date, reset: Date) -> Text {
+        func at(_ d: Date) -> Text {
+            Text(d.formatted(.dateTime.weekday(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute())).fontWeight(.semibold).foregroundColor(.primary)
+        }
+        if early >= reset { return Text("On your usual days it ") + Text("lasts to the reset").fontWeight(.semibold).foregroundColor(.primary) }
+        if late >= reset { return Text("On your busiest days it runs out ") + at(early) + Text(". On slower ones it lasts.") }
+        return Text("On your usual days it runs out between ") + at(early) + Text(" and ") + at(late)
+    }
+
+    /// Each model's share, biggest first, under the short name people use ("Opus").
+    static func models(_ fact: Fact?) -> [Model] {
+        guard let fact, fact.isGood, let all = fact.more["models"] as? [String: [String: Any]] else { return [] }
+        var out: [String: Model] = [:]
+        for (id, m) in all {
+            let name = id.split(separator: "-").dropFirst().first.map { String($0).capitalized } ?? id
+            let old = out[name], usd = (m["usd"] as? NSNumber)?.doubleValue
+            out[name] = Model(name: name, output: (old?.output ?? 0) + ((m["output"] as? NSNumber)?.doubleValue ?? 0),
+                              replies: (old?.replies ?? 0) + ((m["replies"] as? NSNumber)?.intValue ?? 0),
+                              usd: old == nil ? usd : old!.usd.flatMap { a in usd.map { a + $0 } })
+        }
+        return out.values.sorted { $0.output > $1.output }
+    }
+
+    static func count(_ n: Double) -> String {
+        n >= 1_000_000 ? String(format: "%.1fM", n / 1_000_000) : n >= 1_000 ? "\(Int((n / 1_000).rounded()))k" : "\(Int(n))"
+    }
+
+    static func spread(_ f: Fact) -> String {
+        guard let l = (f.more["low"] as? NSNumber)?.doubleValue, let h = (f.more["high"] as? NSNumber)?.doubleValue else { return "of this Mac's tokens" }
+        return "of this Mac's tokens, $\(Int(l.rounded())) to $\(Int(h.rounded()))"
+    }
+}

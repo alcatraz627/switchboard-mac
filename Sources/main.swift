@@ -344,7 +344,7 @@ if let out = argAfter("--snapshot") {
     UsageTabView.startExpanded = args.contains("--expand")
     // --demo-draft tries changes on the Usage tabs, so the picture shows them beside what is saved and the bar that applies them
     if args.contains("--demo-draft") {
-        Drafts.shared.set(PaceTab.blocksKey, .text("22-8:46,9-14:70"), stored: nil)
+        Drafts.shared.set(PaceTab.blocksKey, .text("22-8:46>70/8,9-14:70,18-21:w30@\(PaceSpan.day(Date()))"), stored: nil)
         Drafts.shared.set("keepwarm.due_min", .number(40), stored: nil)
         var said = Lean(about: "Fable", way: "less")
         said.words = "only where the call is hard"

@@ -87,34 +87,45 @@ final class Drafts: ObservableObject {
     static let row = "usage-drafts"
 }
 
-/// The bar that holds an unapplied change: which tabs, then Reset and Apply. It shows on every Usage tab
-/// while there is one, and takes no room otherwise.
+/// Reset and Apply for changes not saved yet, with the tabs that hold them. It sits in the footer, so a
+/// change never moves the page or floats over it.
+struct DraftActions: View {
+    @ObservedObject var policy: PolicyStore
+    @ObservedObject private var drafts = Drafts.shared
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: sc(8)) {
+            KitLamp(aspect: .changed)
+            Text(drafts.changed.map(Names.tab).joined(separator: ", ")).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+                .help("Changed here and not saved yet")
+            Spacer(minLength: 4)
+            Button { withAnimation(Motion.slow) { drafts.reset() } } label: { Label("Reset", systemImage: "arrow.uturn.backward") }
+                .buttonStyle(.borderless).font(PT.label)
+                .help("Back to what is saved")
+            Button { drafts.apply(policy) } label: { Label(drafts.paceUntil == nil ? "Apply" : "Start", systemImage: "checkmark") }
+                .buttonStyle(.borderedProminent).sbControlSize(.small)
+                .tint(look.aspect.changed.color)
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(drafts.batches > 0)
+                .help("Save and use it (\u{2318}\u{21A9})")
+        }
+    }
+}
+
+/// Why a change could not be saved, above the footer. On a desk panel, which has no footer, the actions too.
 struct DraftBar: View {
+    var actions = true
     @ObservedObject var policy: PolicyStore
     @ObservedObject private var drafts = Drafts.shared
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
-            if !drafts.changed.isEmpty {
+            if !drafts.changed.isEmpty, actions || policy.failures[Drafts.row] != nil {
                 VStack(spacing: 0) {
                     KitRule()
-                    HStack(spacing: sc(8)) {
-                        KitLamp(aspect: .changed)
-                        Text("Not applied").font(PT.label.weight(.semibold))
-                        Text(drafts.changed.map(Names.tab).joined(separator: ", ")).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
-                        Spacer(minLength: 4)
-                        Button("Reset") { withAnimation(Motion.slow) { drafts.reset() } }
-                            .buttonStyle(.borderless).font(PT.label)
-                            .help("Back to what is saved")
-                        Button(drafts.paceUntil == nil ? "Apply" : "Start") { drafts.apply(policy) }
-                            .buttonStyle(.borderedProminent).sbControlSize(.small)
-                            .tint(look.aspect.changed.color)
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(drafts.batches > 0)
-                            .help("Save and use it (\u{2318}\u{21A9})")
-                    }
-                    .padding(.horizontal, PT.gap).frame(height: sc(38))
+                    if actions { DraftActions(policy: policy).padding(.horizontal, PT.gap).frame(height: sc(38)) }
                     if let f = policy.failures[Drafts.row] {
                         RowFailure(message: f, dismiss: { policy.failures[Drafts.row] = nil })
                     }

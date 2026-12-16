@@ -84,7 +84,10 @@ struct KitWeekBar: View {
     var aspect: Aspect = .clear
     var posts: [KitPost] = []
     var size: KitBarSize = .regular
+    /// A share of something rather than a limit: drawn in the tab's own colour, so it never reads as a warning.
+    var lineColour = false
     @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
     @Environment(\.colorScheme) private var scheme
 
     private var lamp: CGFloat { si(9) }
@@ -97,7 +100,7 @@ struct KitWeekBar: View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 WeekFill(pct: Double(min(max(pct, 0), 100)), height: track,
-                         fill: look.tone(aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
+                         fill: lineColour ? look.line(lineSpace).color : look.tone(aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
                          rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
                     .offset(y: top)
                     .animation(Motion.slow, value: pct)
