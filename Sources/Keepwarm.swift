@@ -553,10 +553,85 @@ struct KeepwarmChance: View {
     private func pct(_ d: Double) -> String { String(format: "%.1f%%", d * 100) }
 }
 
+/// What a ping, a checkpoint and a cold start have cost here, per model: the middle, and the range most fell in.
+struct KeepwarmCosts: View {
+    struct Cost: Identifiable { let kind: String, model: String, mid: Double, low: Double, high: Double, n: Int; var id: String { kind + model } }
+    let costs: [Cost]
+    @Environment(\.look) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    private static let kinds = [("keepwarm.ping", "Ping"), ("keepwarm.checkpoint", "Checkpoint"), ("keepwarm.cold", "Cold start")]
+
+    /// The costs move over days, so the files are opened at most once a minute however often the tab is drawn.
+    private static var kept: (at: Date, costs: [Cost])?
+    static func current() -> [Cost] {
+        if let kept, Date().timeIntervalSince(kept.at) < 60 { return kept.costs }
+        let c = read()
+        kept = (Date(), c)
+        return c
+    }
+    private static func read() -> [Cost] {
+        kinds.flatMap { key, kind -> [Cost] in
+            let f = Facts.read(key)
+            guard f.isGood, let models = f.more["models"] as? [String: [String: Any]] else { return [] }
+            return models.compactMap { m, v -> Cost? in
+                func d(_ k: String) -> Double? { (v[k] as? NSNumber)?.doubleValue }
+                guard let mid = d("mid"), let low = d("low"), let high = d("high"), let n = d("n") else { return nil }
+                return Cost(kind: kind, model: m.split(separator: "-").dropFirst().first.map { String($0).capitalized } ?? m, mid: mid, low: low, high: high, n: Int(n))
+            }.sorted { $0.n > $1.n }
+        }
+    }
+    /// How many pings one cold start is worth, on the model seen most.
+    static func worth(_ costs: [Cost]) -> String? {
+        guard let cold = costs.first(where: { $0.kind == "Cold start" }), let ping = costs.first(where: { $0.kind == "Ping" && $0.model == cold.model }), ping.mid > 0 else { return nil }
+        return "1 cold start \u{2248} \(Int((cold.mid / ping.mid).rounded())) pings"
+    }
+    static func money(_ d: Double) -> String { d < 1 ? "\(Int((d * 100).rounded()))\u{00A2}" : String(format: "$%.2f", d) }
+
+    /// One cent to ten dollars, each step ten times the last, so a ping and a cold start fit one line.
+    private static func place(_ d: Double) -> CGFloat { CGFloat(min(1, max(0, (log10(max(d, 0.01)) + 2) / 3))) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(costs) { c in
+                HStack(spacing: sc(10)) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(c.kind).font(PT.label)
+                        Text(c.model).font(PT.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(width: sc(82), alignment: .leading)
+                    Canvas { ctx, size in
+                        let mid = size.height / 2
+                        for k in 0...3 { ctx.fill(Path(CGRect(x: CGFloat(k) / 3 * (size.width - 1), y: 0, width: 1, height: size.height)), with: .color(look.trackRail.flat(scheme).opacity(0.5))) }
+                        ctx.fill(Path(CGRect(x: 0, y: mid, width: size.width, height: 1)), with: .color(look.trackRail.flat(scheme).opacity(0.5)))
+                        let tone = look.tone(c.kind == "Cold start" ? .caution : .clear).flat(scheme), a = Self.place(c.low) * size.width, b = Self.place(c.high) * size.width
+                        ctx.fill(Path(roundedRect: CGRect(x: a, y: mid - 4, width: max(3, b - a), height: 9), cornerRadius: 3), with: .color(tone.opacity(0.4)))
+                        ctx.fill(Path(CGRect(x: Self.place(c.mid) * size.width - 1, y: mid - 7, width: 3, height: 15)), with: .color(tone))
+                    }
+                    Text(Self.money(c.mid)).font(PT.figure(14)).frame(width: sc(48), alignment: .trailing)
+                }
+                .padding(.horizontal, sc(12)).frame(height: sc(36))
+                .help("Mostly \(Self.money(c.low)) to \(Self.money(c.high)), \(c.n) seen")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(c.kind), \(c.model), \(Self.money(c.mid)), mostly \(Self.money(c.low)) to \(Self.money(c.high))")
+                KitRule()
+            }
+            HStack(spacing: 0) {
+                ForEach(["1\u{00A2}", "10\u{00A2}", "$1", "$10"], id: \.self) { w in
+                    Text(w).font(.sb(9)).foregroundStyle(look.faint.color)
+                    if w != "$10" { Spacer(minLength: 0) }
+                }
+            }
+            .padding(.leading, sc(104)).padding(.trailing, sc(70)).frame(height: sc(18))
+        }
+    }
+}
+
 /// Keep-warm: the lanes, then what moves them. Every change is tried on the lanes first.
 struct KeepwarmTab: View {
     @ObservedObject var policy: PolicyStore
     @ObservedObject private var drafts = Drafts.shared
+    private var costs: [KeepwarmCosts.Cost] { KeepwarmCosts.current() }
     private var now: Date { policy.now }
 
     private func item(_ k: String) -> PolicyItem? { policy.everywhere.first { $0.key == k } }
@@ -581,6 +656,11 @@ struct KeepwarmTab: View {
                 rows([("keepwarm.due_min", "Every", .symbol("clock")), ("keepwarm.max_pings", "At most", .symbol("number")),
                       ("keepwarm.friction_m", "Cold start costs", .symbol("snowflake")),
                       ("keepwarm.compact_margin_pct", "Checkpoint this close to full", .symbol("gauge.high"))])
+            }
+            if !costs.isEmpty {
+                KitFoldSection(title: "Costs", icon: "dollarsign.circle", words: KeepwarmCosts.worth(costs) ?? "last 14 days") {
+                    KitCard { KeepwarmCosts(costs: costs) }
+                }
             }
             KitFoldSection(title: "Chance you return", icon: "figure.walk.arrival", words: "\(said("keepwarm.band_weight_pct")) from \(said("keepwarm.band_from_hour")) to \(said("keepwarm.band_to_hour"))") {
                 KitCard { KeepwarmChance(knobs: knobs, now: now) }
