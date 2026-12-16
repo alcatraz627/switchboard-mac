@@ -48,7 +48,6 @@ enum TabShapes {
         switch tab {
         case "runtime": return ShapeMac.runtime(store: store)
         case "schedules": return ShapeMac.schedules(store: store)
-        case "agents": return ShapeTabs.permissions(store: store)
         case "plugins", "rules", "library": return ShapeTabs.shelf(tab, store: store)
         case "ledger", "queue": return ShapeTabs.counts(tab, store: store)
         case "system": return ShapeTabs.machine(store: store)

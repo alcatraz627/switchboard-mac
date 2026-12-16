@@ -403,8 +403,8 @@ enum QuickMetrics {
     static let cardHeight: CGFloat = 363
     /// How many lines the Now board holds before it says how many more there are.
     static let boardLines = 5
-    /// How many waiting rows the foot reserves when it shows what waits.
-    static let waitingSlots = 3
+    /// The most waiting rows the foot shows; it takes no room while nothing waits.
+    static let waitingSlots = 2
 
     /// The board's rows split into those drawn and how many are folded behind "+N more".
     /// A board over `lines` keeps one line for the "more" row.
@@ -511,8 +511,7 @@ struct QuickCard: View {
     /// current one also named, a click or its number key goes there.
     private var header: some View {
         HStack(spacing: 4) {
-            // the current page is named when the row has room; with many pages on, every pill is an icon.
-            if !state.onDesk { ViewThatFits(in: .horizontal) { pills(named: true); pills(named: false) } }
+            if !state.onDesk { pills }
             Spacer(minLength: 4)
             if !state.onDesk, let plan = QuickCard.hidePlan(pages: state.pages, current: state.page) {
                 Button {
@@ -565,20 +564,17 @@ struct QuickCard: View {
         }
     }
 
-    private func pills(named: Bool) -> some View {
+    private var pills: some View {
         HStack(spacing: 4) {
             ForEach(Array(state.pages.enumerated()), id: \.element) { i, p in
                 let on = p == state.page
                 Button { state.page = p } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: p.icon).font(.sbIcon(10, weight: .semibold))
-                        if on && named { Text(p.title).font(.sb(11, weight: .semibold)).lineLimit(1).fixedSize() }
-                    }
-                    .padding(.horizontal, on && named ? 8 : 6).padding(.vertical, 3)
+                    Image(systemName: p.icon).font(.sbIcon(10, weight: .semibold))
+                    .frame(width: si(24), height: si(20))
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                     // the highlight travels from pill to pill rather than jumping
                     .background {
-                        if on { Capsule().fill(Color.primary.opacity(0.1)).matchedGeometryEffect(id: "pill", in: pillSpace) }
+                        if on { Capsule().fill(look.line(lineSpace).color.opacity(0.4)).matchedGeometryEffect(id: "pill", in: pillSpace) }
                     }
                     .foregroundStyle(on ? .primary : .secondary)
                     .contentShape(Capsule())
@@ -602,7 +598,7 @@ struct QuickCard: View {
         let all = state.badges.filter { $0.id != "approvals" }
         let split = QuickMetrics.boardSplit(count: all.count, open: boardOpen)
         return VStack(alignment: .leading, spacing: sc(6)) {
-            if policy.hoverItems.contains(.approvals) { focal }
+            if policy.hoverItems.contains(.approvals), (state.badges.first { $0.id == "approvals" }?.count ?? 0) > 0 { focal }
             KitFoldSection(title: "Board", count: all.isEmpty ? nil : all.count) {
                 if all.isEmpty {
                     empty("Nothing needs you")
@@ -779,7 +775,8 @@ struct QuickCard: View {
     /// The Approvals tab's groups in its order; only pushes and asks a live
     /// session waits on carry the yellow hand.
     private var approvals: some View {
-        let groups = policy.needGroups.map { ($0.title, $0.rows.filter { !$0.buttons.isEmpty }) }.filter { !$0.1.isEmpty }
+        // what ended sessions left behind is housekeeping, and stays in the panel
+        let groups = policy.needGroups.filter { $0.title != "Ended sessions" }.map { ($0.title, $0.rows.filter { !$0.buttons.isEmpty }) }.filter { !$0.1.isEmpty }
         let total = groups.reduce(0) { $0 + $1.1.count }
         // at most five rows in all, taken group by group in the tab's order
         var left = 5
@@ -809,52 +806,35 @@ struct QuickCard: View {
     }
 
     // ── The foot, under every page ──────────────────────────────────────────
-    /// Hub, then each push, ask or Claude prompt waiting on the owner when that is switched on, then
-    /// the Claude week. Its height depends on the settings and on nothing that changes while the card is
-    /// open: the waiting rows always take three lines, and the week goes only on the Limits page, which draws it.
+    /// One line: the hub, then the Claude week. A push, ask or Claude prompt waiting on the owner adds a line above it, when
+    /// that is switched on, and only while something waits.
     private var foot: some View {
-        // only what a live session waits on; leftovers from ended sessions stay on the Approvals page
+        // only what a live session waits on; leftovers from ended sessions stay in the panel
         let live: Set<String> = ["Pushes", "Policy asks", "Claude asks"]
         let rows = policy.needGroups.filter { live.contains($0.title) }.flatMap { g in g.rows.filter { !$0.buttons.isEmpty } }
         return VStack(alignment: .leading, spacing: 0) {
             KitRule()
-            hubRow
-            if policy.approvalsUnderEveryPage {
-                ForEach(0..<QuickMetrics.waitingSlots, id: \.self) { i in waitingSlot(i, of: rows) }
+            if policy.approvalsUnderEveryPage, state.page != .approvals {
+                ForEach(0..<min(rows.count, QuickMetrics.waitingSlots), id: \.self) { i in waitingSlot(i, of: rows) }
             }
-            if state.page != .limits { weekRow }
+            HStack(spacing: sc(8)) {
+                Button { hubFailed = nil; SessionActions.openHub { hubFailed = $0 } } label: {
+                    Image(systemName: "rectangle.grid.2x2").font(.sbIcon(12)).frame(width: si(18), height: sc(22)).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Hub")
+                .help("The session board; middle-click for the browser")
+                .onMiddleClick("fhub", space: state.space) { hubFailed = nil; SessionActions.openHub(inBrowser: true) { hubFailed = $0 } }
+                if let f = hubFailed {
+                    Text(f).font(.sb(10.5)).foregroundStyle(look.word(.stop).color).lineLimit(1).help(f)
+                    Spacer(minLength: 0)
+                } else { week }
+            }
+            .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
         }
         .onAppear { usage.loadClaude() }
     }
 
-    private var hubRow: some View {
-        HStack(spacing: sc(10)) {
-            Button { hubFailed = nil; SessionActions.openHub { hubFailed = $0 } } label: {
-                Label("Hub", systemImage: "rectangle.grid.2x2")
-            }
-            .buttonStyle(.borderless).font(.sb(11.5))
-            .help("The session board; middle-click for the browser")
-            .onMiddleClick("fhub", space: state.space) { hubFailed = nil; SessionActions.openHub(inBrowser: true) { hubFailed = $0 } }
-            Spacer(minLength: sc(4))
-            if let f = hubFailed {
-                Text(f).font(.sb(10.5)).foregroundStyle(look.word(.stop).color).lineLimit(1).help(f)
-            } else {
-                keyHint("⌥Space", "Panel")
-                keyHint("1–9", "Page")
-            }
-        }
-        .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
-    }
-
-    private func keyHint(_ key: String, _ word: String) -> some View {
-        HStack(spacing: 4) {
-            KeyPill(text: key)
-            Text(word).font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1)
-        }
-        .fixedSize()
-    }
-
-    /// One of the foot's three waiting lines: a row, "+N more" in the last when more wait, or blank.
+    /// One of the foot's waiting lines: a row, or "+N more" in the last when more wait.
     @ViewBuilder private func waitingSlot(_ i: Int, of rows: [SystemRow]) -> some View {
         let last = QuickMetrics.waitingSlots - 1
         Group {
@@ -864,21 +844,15 @@ struct QuickCard: View {
             } else if i < rows.count {
                 QuickNeedRow(row: rows[i], compact: true)
                     .onMiddleClick("fneed-" + (rows[i].key ?? rows[i].label), space: state.space) { openReveal("approvals", rows[i].key ?? rows[i].label) }
-            } else if i == 0 {
-                Text("None waiting").font(.sb(11.5)).foregroundStyle(look.faint.color)
-                    .padding(.horizontal, sc(12)).frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Color.clear
             }
         }
         .frame(height: QuickMetrics.row)
     }
 
     /// The Claude week as a thin bar, its figure and when it resets.
-    private var weekRow: some View {
+    private var week: some View {
         let w = usage.claude.first { $0.id == "seven_day" }
         return HStack(spacing: sc(8)) {
-            Text("Week").font(.sb(11.5)).foregroundStyle(.secondary).frame(width: sw(34), alignment: .leading)
             if let w {
                 let aspect: Aspect = w.pct >= usage.dangerPct ? .stop : w.pct >= usage.warnPct ? .caution : .clear
                 KitWeekBar(pct: w.pct, aspect: aspect, size: .strip).frame(maxWidth: .infinity)
@@ -890,7 +864,6 @@ struct QuickCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
         .help("Claude's weekly limit")
     }
 
@@ -904,10 +877,9 @@ struct QuickCard: View {
             if lights.bulbs.isEmpty { empty(lights.discovering ? "Looking for bulbs" : "No bulbs found") }
             if !rows.isEmpty {
                 KitFoldSection(title: Names.page("bulbs"), count: rows.count) {
-                    KitCard(board: true) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, b in
-                                if i > 0 { KitRule() }
+                    Group {
+                        VStack(spacing: sc(4)) {
+                            ForEach(rows) { b in
                                 QuickBulbRow(bulb: b, lights: lights, lastOn: lights.lastOn[b.mac])
                                     .onMiddleClick("qbulb-" + b.mac, space: state.space) { openReveal("home", BulbRow.revealKey(b.mac)) }
                             }
@@ -1362,60 +1334,32 @@ struct MiddleClickIfAny: ViewModifier {
     }
 }
 
-/// One light on the hover card as a line of the board. On: its name (a click turns it off), an
-/// intensity slider the wheel steps, and the percentage at the far right.
-/// Off but recently on: a click turns it back on.
+/// One light on the hover card: the whole row is its brightness.
 struct QuickBulbRow: View {
     let bulb: Bulb
     @ObservedObject var lights: LightsStore
     let lastOn: Date?
     @Environment(\.cardSpace) private var cardSpace
-    @State private var dim: Double?
-    @State private var send: DispatchWorkItem?
-    @State private var settle: DispatchWorkItem?
 
-    private var level: Double { dim ?? Double(bulb.dimming) }
-    private var busy: Bool { lights.busy.contains(bulb.mac) }
-
-    var body: some View { line }
-
-    private var line: some View {
-        let dimmable = bulb.on && bulb.reachable
-        var row = KitBoardRow(lamp: bulb.on ? .clear : .idle, name: bulb.title,
-                              small: !bulb.on && bulb.reachable ? lastOn.map { "on \(relative($0, now: Date()))" } : nil,
-                              state: dimmable ? nil : (bulb.reachable ? "Off" : "Not answering"))
-            .slotWidth(0)
-            .onTap { if !busy { lights.set(bulb, ["state=\(bulb.on ? "off" : "on")"]) } }
-            .rowHelp(bulb.on ? "Turn \(bulb.title) off. Middle-click to open it in Lights." : "Turn \(bulb.title) on. Middle-click to open it in Lights.")
-        if dimmable {
-            // a send in flight blocks a second on/off click, never the slider, so a wheel gesture keeps every notch
-            row = row.stateView(HStack(spacing: sc(6)) {
-                Slider(value: Binding(get: { level }, set: { change($0) }), in: 10...100).sbControlSize(.mini)
-                    .frame(width: sc(96))
-                    .scrollSteps("q-bulb-" + bulb.mac, inContent: true, card: cardSpace, stepper: .slider()) { st in change(level - Double(st) * 5) }
-                Text("\(Int(level.rounded()))%").font(PT.label.monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(width: sw(32), alignment: .trailing)
-            }, tappable: false)
-        }
-        return row
-            .disabled(!bulb.reachable)
-            .opacity(bulb.reachable ? 1 : 0.55)
+    var body: some View {
+        BulbLevel(bulb: bulb, lights: lights, name: bulb.title, key: "q-bulb-" + bulb.mac, card: cardSpace,
+                  off: lastOn.map { "Off, on \(relative($0, now: Date()))" })
     }
+}
 
-    /// Shows the new level at once and sends it once the slider or wheel rests.
-    private func change(_ v: Double) {
-        let v = min(100, max(10, v.rounded()))
-        dim = v
-        send?.cancel()
-        settle?.cancel()
-        let w = DispatchWorkItem { [lights, bulb] in
-            lights.set(bulb, ["dimming=\(Int(v))"])
-            // hand the slider back to the bulb's own report once the wheel has rested, not mid-gesture
-            let back = DispatchWorkItem { dim = nil }
-            settle = back
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: back)
-        }
-        send = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+/// A light's brightness as a bar, the same on the hover card and the Lights tab.
+struct BulbLevel: View {
+    let bulb: Bulb
+    @ObservedObject var lights: LightsStore
+    let name: String, key: String
+    var card: String?
+    var off: String?
+
+    var body: some View {
+        KitLevelBar(name: name, icon: bulb.on ? "lightbulb.fill" : "lightbulb", level: Double(bulb.dimming), on: bulb.on && bulb.reachable,
+                    word: bulb.reachable ? off ?? "Off" : "Not answering", enabled: bulb.reachable, key: key, card: card,
+                    toggle: { if !lights.busy.contains(bulb.mac) { lights.set(bulb, ["state=\(bulb.on ? "off" : "on")"]) } },
+                    // dragging a light that is off turns it on at that level
+                    set: { v in lights.set(bulb, (bulb.on ? [] : ["state=on"]) + ["dimming=\(Int(v))"]) })
     }
 }

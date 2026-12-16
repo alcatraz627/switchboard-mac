@@ -1770,9 +1770,10 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             dotWatch = store.$needsWaiting.combineLatest(store.$hoverItems)
                 .sink { [weak self] n, items in self?.renderDot(waiting: n, items: items) }
             // The card's pages follow Settings; the values come as arguments, the store has not changed yet.
-            pageWatch = store.$quickPageOrder.combineLatest(store.$hiddenQuickPages)
-                .sink { [weak self] order, hidden in
-                    let shown = order.filter { !hidden.contains($0) }
+            // Approvals is a page only while a session waits on one.
+            pageWatch = store.$quickPageOrder.combineLatest(store.$hiddenQuickPages, store.$needsWaiting.map { $0 > 0 }.removeDuplicates())
+                .sink { [weak self] order, hidden, waiting in
+                    let shown = order.filter { !hidden.contains($0) && (waiting || $0 != QuickPage.approvals.rawValue) }
                     self?.quick.pages = (shown.isEmpty ? Array(order.prefix(1)) : shown).compactMap(QuickPage.init(rawValue:))
                 }
             // Only the count and the size show in the menu bar, so a session changing state redraws nothing.

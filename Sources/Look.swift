@@ -127,6 +127,11 @@ enum Names {
     static let policyIcons: [String: String] = [
         "review.quick_model": "hare.fill", "review.quick_effort": "hare.fill",
         "review.premium_model": "crown.fill", "review.premium_effort": "crown.fill",
+        "github.comment": "text.bubble", "github.write": "arrow.triangle.pull", "slack.post": "number", "linear.write": "checklist",
+        "artifact.publish": "globe", "git.commit": "checkmark.seal", "git.push": "arrow.up", "git.push_main": "arrow.up.to.line",
+        "deploy.vercel": "triangle.fill", "deploy.cloudflare": "cloud.fill", "deploy.render": "server.rack",
+        "files.env_read": "key.fill", "files.system_write": "externaldrive.badge.exclamationmark",
+        "model.fable": "sparkles", "model.codex": "chevron.left.forwardslash.chevron.right", "model.heavy_local": "memorychip",
     ]
     /// What a running thing is called, by record id ("<device>/<launchd label, port:N, pm2:name or name>").
     /// One table, because the same server is "Session Hub", "Sessions" and "claude-instances-hub" in the

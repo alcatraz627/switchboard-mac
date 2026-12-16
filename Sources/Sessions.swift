@@ -48,6 +48,8 @@ struct LiveSession: Identifiable, Equatable {
     let memoryMB: Int?
     let focusFile: String
     let ipcAlias: String
+    /// It runs with no terminal of its own, so there is no tab to go to.
+    let background: Bool
 
     var title: String { name.isEmpty ? (cwd as NSString).lastPathComponent : name }
 }
@@ -97,7 +99,8 @@ enum SessionScan {
             ctxLeft: int(sl["ctx_remaining"]), costUSD: r["cost_usd"] as? Double,
             tokens: (int(r["input_tokens"]) ?? 0) + (int(r["output_tokens"]) ?? 0),
             memoryMB: int(sl["rss_mb"]), focusFile: str(sl, "focus_file"),
-            ipcAlias: ipc.map { str($0, "alias") } ?? "")
+            ipcAlias: ipc.map { str($0, "alias") } ?? "",
+            background: int(r["pid"]).flatMap { SessionCount.hasTerminal(Int32($0)) } == false)
     }
 
     /// "Bash: git status" reads as "Bash"; the tail guesses read as verbs.
@@ -123,6 +126,16 @@ enum SessionScan {
 
     /// The session the hero card shows: the one that has waited on you longest, if any.
     static func hero(_ ordered: [LiveSession]) -> LiveSession? { ordered.first { $0.attention == .needsYou } }
+
+    /// Claude's words with their bold, code and links drawn, and list and heading marks taken off.
+    static func marked(_ s: String) -> AttributedString {
+        let plain = s.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let l = line.drop { $0 == " " }
+            if l.hasPrefix("#") { return String(l.drop { $0 == "#" || $0 == " " }) }
+            return l.hasPrefix("- ") || l.hasPrefix("* ") ? "\u{2022} " + l.dropFirst(2) : String(line)
+        }.joined(separator: "\n")
+        return (try? AttributedString(markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
 
     /// A short age: "now", "20m", "3h", "2d".
     static func age(since d: Date?, now: Date) -> String {
@@ -167,10 +180,18 @@ enum SessionCount {
         }
     }
 
-    static func processStart(_ pid: Int32) -> Date? {
+    private static func process(_ pid: Int32) -> kinfo_proc? {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info
+    }
+
+    /// Whether a process is attached to a terminal; nil when it is not running.
+    static func hasTerminal(_ pid: Int32) -> Bool? { process(pid).map { $0.kp_eproc.e_tdev != -1 } }
+
+    static func processStart(_ pid: Int32) -> Date? {
+        guard let info = process(pid) else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
     }
 }
@@ -269,25 +290,30 @@ final class SessionsStore: ObservableObject {
 
 /// The three things a session row can do besides open its transcript.
 enum SessionActions {
-    /// Brings the session's Ghostty tab forward: the tab in exactly its folder,
-    /// else one whose folder ends the same way, else just Ghostty.
-    static func focusTerminal(_ s: LiveSession) {
-        let full = s.cwd.replacingOccurrences(of: "\"", with: "\\\"")
-        let leaf = (s.cwd as NSString).lastPathComponent.replacingOccurrences(of: "\"", with: "\\\"")
+    /// Brings the session's own Ghostty tab forward. Tabs carry the session's name in their title; one that does not is
+    /// found by its folder, when a single titled tab is in it. Nothing is opened or started: with no such tab, `done(false)`.
+    static func focusTerminal(_ s: LiveSession, done: @escaping (Bool) -> Void = { _ in }) {
+        func quoted(_ t: String) -> String { t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
+        let name = quoted(s.title), folder = quoted(s.cwd)
         let script = """
-        tell application "Ghostty"
-            activate
-            try
-                set hits to every terminal whose working directory is "\(full)"
-                if (count of hits) is 0 then set hits to every terminal whose working directory ends with "/\(leaf)"
-                if (count of hits) > 0 then focus item 1 of hits
-            end try
-        end tell
+        if application "Ghostty" is running then
+            tell application "Ghostty"
+                set hits to every terminal whose name contains " \(name) " or name ends with " \(name)"
+                if (count of hits) is 0 then set hits to every terminal whose working directory is "\(folder)" and name does not start with "/" and name does not start with "~"
+                if (count of hits) is 1 then
+                    focus item 1 of hits
+                    activate
+                    return true
+                end if
+            end tell
+        end if
+        return false
         """
         DispatchQueue.global(qos: .userInitiated).async {
             var err: NSDictionary?
-            NSAppleScript(source: script)?.executeAndReturnError(&err)
+            let found = NSAppleScript(source: script)?.executeAndReturnError(&err).booleanValue ?? false
             if let err { dlog("focus terminal failed: \(err[NSAppleScript.errorMessage] ?? err)") }
+            DispatchQueue.main.async { done(found) }
         }
     }
 
@@ -449,13 +475,25 @@ struct SessionsPage: View {
 struct SessionIcons: View {
     let session: LiveSession
     @State private var copied: String?
+    @State private var lost = false
+
+    private func flash(_ name: String, lost: Bool = false) {
+        copied = name; self.lost = lost
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if copied == name { copied = nil } }
+    }
 
     /// The room the three icons take, for a row that reserves it as its slot.
     static var width: CGFloat { si(14) * 3 + 6 * 2 + 4 }
 
     var body: some View {
         HStack(spacing: 6) {
-            icon("terminal", "Bring its terminal to the front") { SessionActions.focusTerminal(session) }
+            if session.background {
+                Text("bg").font(.sb(9, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: si(16), height: si(13)).background(RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.12)))
+                    .frame(width: si(14)).help("Runs in the background, with no tab")
+            } else {
+                icon("terminal", "Go to its Ghostty tab") { SessionActions.focusTerminal(session) { if !$0 { flash("terminal", lost: true) } } }
+            }
             icon("folder", "Copy its folder: \(session.cwd)") { SessionActions.copy(session.cwd) }
             icon("at", session.ipcAlias.isEmpty ? "No ipc id: the session is not registered with claude-ipc"
                                                  : "Copy its ipc id: \(session.ipcAlias)") { SessionActions.copy(session.ipcAlias) }
@@ -466,17 +504,14 @@ struct SessionIcons: View {
     private func icon(_ name: String, _ help: String, act: @escaping () -> Void) -> some View {
         Button {
             act()
-            if name != "terminal" {
-                copied = name
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if copied == name { copied = nil } }
-            }
+            if name != "terminal" { flash(name) }
         } label: {
-            Image(systemName: copied == name ? "checkmark" : name).font(.sbIcon(10.5, weight: .medium))
+            Image(systemName: copied == name ? (lost ? "xmark" : "checkmark") : name).font(.sbIcon(10.5, weight: .medium))
                 .frame(width: si(14))
         }
         .buttonStyle(.borderless)
-        .foregroundStyle(copied == name ? Look.signal.aspect.clear.color : .secondary)
-        .help(copied == name ? "Copied" : help)
+        .foregroundStyle(copied == name ? (lost ? Look.signal.aspect.stop : Look.signal.aspect.clear).color : .secondary)
+        .help(copied == name ? (lost ? "No open tab found" : "Copied") : help)
     }
 }
 
@@ -500,7 +535,7 @@ struct HeroCard: View {
                 Spacer(minLength: 4)
                 SessionIcons(session: session)
             }
-            Text(session.lastReply.isEmpty ? "Claude finished its turn." : session.lastReply)
+            Text(session.lastReply.isEmpty ? "Claude finished its turn." : SessionScan.marked(session.lastReply))
                 .font(.sb(12)).foregroundStyle(.secondary).lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: open) { Label("Open transcript", systemImage: "text.bubble") }

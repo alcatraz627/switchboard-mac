@@ -117,10 +117,13 @@ struct PermissionBoard: View {
         let toggle = { withAnimation(Motion.slow) { open = on ? nil : i.key } }
         let keys = RowKeyActions(primary: toggle, step: { by in if let w = Self.step(way, by, for: i) { put(i, w) } })
         let timed = i.snooze.map { !$0.expired } ?? false
-        return HStack(spacing: sc(3)) {
+        return HStack(spacing: sc(4)) {
+            if case .symbol(let icon) = Names.policyMark(i.key) {
+                Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(look.tone(Self.columns.first { $0.way == way }?.aspect ?? .idle).color).frame(width: si(13))
+            }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: sc(4)) {
-                    Text(name).font(PT.caption.weight(.medium)).foregroundStyle(Color.primary).lineLimit(2).lineSpacing(-1).fixedSize(horizontal: false, vertical: true)
+                    Text(name).font(PT.caption.weight(.medium)).foregroundStyle(Color.primary).lineLimit(2).lineSpacing(-1).minimumScaleFactor(0.85)
                     if store.failures[i.key] != nil { KitLamp(aspect: .stop) }
                     else if store.scopeIsProject ? i.source == "project" : !i.isDefault { Circle().fill(look.aspect.changed.color).frame(width: si(5), height: si(5)) }
                 }
@@ -131,7 +134,7 @@ struct PermissionBoard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, sc(7)).frame(maxHeight: .infinity)
+        .padding(.horizontal, sc(5)).frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 5).fill(look.cardFill.color))
         // solid while it passes over the others
         .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .windowBackgroundColor)).opacity(held ? 1 : 0))

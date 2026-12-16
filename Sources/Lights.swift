@@ -494,19 +494,9 @@ struct BulbRow: View {
                     .disabled(!bulb.reachable)
                     .allowsHitTesting(!busy)
             }
+            BulbLevel(bulb: bulb, lights: lights, name: "Brightness", key: "bulb-dim-" + bulb.mac).padding(.leading, 24)
             if bulb.on && bulb.reachable {
                 HStack(spacing: 8) {
-                    Image(systemName: "sun.min").font(.sbIcon(10)).foregroundStyle(.secondary)
-                    Slider(value: Binding(get: { editing ? dim : Double(bulb.dimming) }, set: { dim = $0 }),
-                           in: 10...100,
-                           onEditingChanged: { e in
-                               if e { dim = Double(bulb.dimming); editing = true }
-                               else { editing = false; lights.set(bulb, ["dimming=\(Int(dim))"]) }
-                           }).sbControlSize(.mini)
-                        // up brightens, down dims, 5% a notch, as every slider in the app turns
-                        .scrollSteps("bulb-dim-" + bulb.mac, inContent: true, stepper: .slider()) { by in
-                            lights.set(bulb, ["dimming=\(Int(min(100, max(10, Double(bulb.dimming) - Double(by) * 5))))"])
-                        }
                     Image(systemName: "thermometer.medium").font(.sbIcon(10)).foregroundStyle(.secondary)
                     Slider(value: Binding(get: { editing ? warm : Double(bulb.temp ?? 2700) }, set: { warm = $0 }),
                            in: 2200...6500,

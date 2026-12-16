@@ -5,18 +5,6 @@
 import SwiftUI
 
 enum ShapeTabs {
-    /// Permissions: how much is let through, asked about and blocked.
-    static func permissions(store: PolicyStore) -> TabShape {
-        let rows = PermissionBoard.rules(store)   // the board's own, so the two never disagree
-        func n(_ v: [String]) -> Int { rows.filter { v.contains($0.value.cli) }.count }
-        guard !rows.isEmpty else { return TabShape() }
-        return TabShape(focal: { AnyView(KitSplit(parts: [
-            .init(name: "Allowed", count: n(["allow"]), aspect: .clear),
-            .init(name: "Ask first", count: n(["ask"]), aspect: .caution),
-            .init(name: "Blocked", count: n(["block"]), aspect: .stop),
-        ])) })
-    }
-
     /// Reference: the three shelves, the open one ringed.
     static func shelf(_ tab: String, store: PolicyStore) -> TabShape {
         let on = store.tabOrder.filter { Visibility.shelf.contains($0) && !store.hiddenTabs.contains($0) }
