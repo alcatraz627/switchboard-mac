@@ -179,11 +179,27 @@ struct KeepwarmLane: Decodable, Equatable, Identifiable {
     let ctx: Double
     let away_min: Double
     let pinged: Int
-    let pings: [Double]
-    let end_min: Double
-    let end: String
+    var pings: [Double]
+    var end_min: Double
+    var end: String
     let why: String
+    /// What the owner set for this absence: "until" a time, "off" for let go, or nothing.
+    let keep: String?
+    let keep_min: Double?
     var id: String { session }
+
+    /// Minutes from now to where the run ends.
+    var left: Double { end_min - away_min }
+    /// The same session with its end moved, for drawing while the end is being dragged.
+    func ending(in left: Double, due: Double) -> KeepwarmLane {
+        var l = self
+        l.end_min = away_min + left
+        l.end = "dump"
+        // due minutes after its last turn, which the next ping already tells
+        let first = pings.first ?? (end == "cold" ? away_min + due : end_min)
+        l.pings = Array(stride(from: first, to: max(first, l.end_min), by: max(due, 1)))
+        return l
+    }
 }
 
 struct KeepwarmLanes: Decodable, Equatable {
@@ -231,6 +247,23 @@ final class KeepwarmLanesStore: ObservableObject {
         if on { FileManager.default.createFile(atPath: Self.switchFile, contents: nil) }
         else { try? FileManager.default.removeItem(atPath: Self.switchFile) }
         want(knobs, now: Date(), again: true)
+    }
+
+    /// Why the last change to a session did not take.
+    @Published var failure: String?
+
+    /// The owner's word on some sessions, for this absence: warm for some minutes, let go (0), or nil for as usual.
+    func keep(_ ids: [String], _ minutes: Double?, knobs: [String: Double], then: @escaping () -> Void = {}) {
+        let how = minutes.map { $0 > 0 ? ["--for", "\(Int($0))"] : ["--off"] } ?? ["--auto"]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let bad = ids.map { Services.run("/usr/bin/python3", [NSHomeDirectory() + "/.claude/scripts/keepwarm/keepwarm.py", "keep", $0] + how, timeout: 10) }
+                .first { $0.status != 0 }
+            let v = KeepwarmLanes.run(knobs)
+            DispatchQueue.main.async {
+                self.failure = bad.map { $0.out.isEmpty ? "Not saved" : $0.out.trimmingCharacters(in: .whitespacesAndNewlines) }
+                withAnimation(Motion.slow) { if let v { self.value = v }; then() }
+            }
+        }
     }
 
     func current(_ k: [String: Double]) -> KeepwarmLanes? {
@@ -299,9 +332,13 @@ struct KeepwarmBoard: View {
     @ObservedObject private var sessions = SessionsStore.shared
     @State private var open: String? = UsageTabView.startExpanded ? "" : nil
     @State private var all = false
+    /// The end in hand: whose, how many minutes from now, and whether it is still being dragged.
+    @State private var pull: (id: String, left: Double, held: Bool)?
     @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
 
     static let few = 5
+    static let spans: [Double] = [60, 180, 360, 720]
 
     private func name(_ l: KeepwarmLane) -> String {
         sessions.sessions.first { $0.id == l.session }?.title ?? (l.cwd as NSString).lastPathComponent
@@ -328,7 +365,8 @@ struct KeepwarmBoard: View {
                         .frame(maxWidth: .infinity).padding(.vertical, sc(14))
                 } else {
                     let before = min(150, max(30, lanes.map(\.away_min).max() ?? 30))
-                    let after = min(720, max(90, (lanes.map { $0.end_min - $0.away_min }.max() ?? 90) + 15))
+                    // room past the last end, so there is somewhere to drag it
+                    let after = min(780, max(360, (lanes.map(\.left).max() ?? 90) * 1.3))
                     ForEach(shown) { l in
                         KitRule()
                         lane(l, v!.due_min, before, after)
@@ -340,6 +378,11 @@ struct KeepwarmBoard: View {
                     }
                     KitRule()
                     hours(before, after)
+                    KitRule()
+                    KitRow(name: "All of them for", failure: store.failure.map { f in KitFailure(message: f, dismiss: { store.failure = nil }) }, control: {
+                        KitSegment(options: [(0, "Usual"), (60, "1h"), (180, "3h"), (360, "6h"), (720, "12h")], selection: Binding(
+                            get: { span(lanes) }, set: { m in store.keep(lanes.map(\.session), m == 0 ? nil : m, knobs: knobs) }))
+                    }).controlWidth(sc(248))
                 }
             }
             .opacity(v?.on == false && !lanes.isEmpty ? 0.6 : 1)
@@ -350,31 +393,84 @@ struct KeepwarmBoard: View {
         .onChange(of: Int(now.timeIntervalSince1970) / 60) { _, _ in store.want(knobs, now: Date()); sessions.refreshIfOlder(than: 60) }
     }
 
+    /// The choice every session is on, or none of them when they differ.
+    private func span(_ lanes: [KeepwarmLane]) -> Double {
+        if lanes.allSatisfy({ $0.keep == nil }) { return 0 }
+        return Self.spans.first { m in lanes.allSatisfy { l in l.keep_min.map { $0 <= m && $0 > m - 15 } ?? false } } ?? -1
+    }
+
+    /// The end of a run, to drag along the line; it says its time while it moves.
+    private func stop(_ l: KeepwarmLane, _ due: Double, _ before: Double, _ after: Double) -> some View {
+        GeometryReader { g in
+            let x = CGFloat((l.left + before) / (before + after)) * g.size.width
+            let held = pull.map { $0.id == l.id && $0.held } ?? false
+            ZStack(alignment: .topLeading) {
+                Color.clear.frame(width: sc(26), height: g.size.height).contentShape(Rectangle())
+                    .help("Drag to set how long it stays warm")
+                    .accessibilityLabel("End of \(name(l))")
+                    .position(x: min(g.size.width, x), y: g.size.height / 2)
+                    .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("lane-" + l.id)).onChanged { d in
+                        let m = Double(d.location.x / g.size.width) * (before + after) - before
+                        pull = (l.id, min(720, max(5, (m / 5).rounded() * 5)), true)
+                    }.onEnded { _ in
+                        guard let p = pull, p.id == l.id else { return }
+                        pull = (p.id, p.left, false)
+                        store.keep([l.id], p.left, knobs: knobs) { if pull?.held == false { pull = nil } }
+                    })
+                if held {
+                    Text(clock(l, l.end_min)).font(PT.figure(12)).foregroundStyle(look.inkFlapText.color)
+                        .padding(.horizontal, sc(5)).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(look.inkFlap.color))
+                        .fixedSize().position(x: min(g.size.width - sc(18), max(sc(18), x)), y: -sc(8)).allowsHitTesting(false)
+                }
+            }
+        }
+        .coordinateSpace(name: "lane-" + l.id)
+    }
+
     private func lane(_ l: KeepwarmLane, _ due: Double, _ before: Double, _ after: Double) -> some View {
-        let on = open == l.id || (open == "" && l.id == store.value?.sessions.first?.id)
+        let on = open == l.id || (open == "" && l.id == store.value?.sessions.first?.id), off = l.keep == "off"
         let toggle = { withAnimation(Motion.slow) { open = on ? nil : l.id } }
+        let l = pull.flatMap { $0.id == l.id ? l.ending(in: $0.left, due: due) : nil } ?? l
         return VStack(alignment: .leading, spacing: 0) {
-            Button(action: toggle) {
-                VStack(alignment: .leading, spacing: sc(3)) {
+            HStack(spacing: sc(7)) {
+                Button(action: toggle) {
                     HStack(spacing: sc(7)) {
                         Text(name(l)).font(PT.label).lineLimit(1).truncationMode(.middle)
                         Text("\(Int(l.ctx / 1000))k").font(PT.figure(12)).foregroundStyle(.secondary)
                         Spacer(minLength: 4)
-                        Text(l.pings.first.map { "ping \(clock(l, $0))" } ?? "no more pings").font(PT.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Text(off ? "let go" : l.pings.first.map { "ping \(clock(l, $0))" } ?? "no more pings").font(PT.caption).monospacedDigit().foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(look.faint.color)
                             .rotationEffect(.degrees(on ? 90 : 0))
                     }
-                    KeepwarmTrack(lane: l, due: due, before: before, after: after)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, sc(12)).padding(.vertical, sc(6)).contentShape(Rectangle())
+                .buttonStyle(KitPressStyle())
+                Button { store.keep([l.id], off ? nil : 0, knobs: knobs) } label: {
+                    Image(systemName: off ? "flame" : "flame.fill").font(.sbIcon(12)).foregroundStyle(off ? look.faint.color : look.line(lineSpace).color)
+                        .frame(width: sc(20), height: sc(18)).contentShape(Rectangle())
+                }
+                .buttonStyle(KitPressStyle())
+                .help(off ? "Keep it warm again" : "Let it go cold")
+                .accessibilityLabel(off ? "Keep \(name(l)) warm" : "Let \(name(l)) go cold")
             }
-            .buttonStyle(KitPressStyle())
-            .keyRow("keepwarm-" + l.id, RowKeyActions(primary: toggle, isOpen: { on }, setOpen: { _ in toggle() }), name: name(l))
+            .padding(.horizontal, sc(12)).padding(.top, sc(6)).padding(.bottom, sc(3))
+            KeepwarmTrack(lane: l, due: due, before: before, after: after)
+                .contentShape(Rectangle()).onTapGesture(perform: toggle)
+                .overlay { if !off { stop(l, due, before, after) } }
+                .padding(.horizontal, sc(12)).padding(.bottom, sc(6))
+                .keyRow("keepwarm-" + l.id, RowKeyActions(primary: toggle, toggle: { store.keep([l.id], off ? nil : 0, knobs: knobs) },
+                                                          isOpen: { on }, setOpen: { _ in toggle() }), name: name(l))
             KitFold(on) {
                 KitRow(key: "keepwarm-next-" + l.id, mark: .lamp(.clear), name: "Pings left", state: KitState("\(l.pings.count)"), indent: true)
                 KitRow(key: "keepwarm-end-" + l.id, mark: .lamp(l.end == "cold" ? .idle : .caution),
                        name: l.end == "cold" ? "Goes cold" : "Checkpoint, then cold",
                        detail: l.why.isEmpty ? nil : l.why, detailLines: 3, state: KitState(clock(l, l.end_min)), indent: true)
+                if l.keep == "until" {
+                    KitRow(key: "keepwarm-keep-" + l.id, mark: .symbol("hand.draw"), name: "Set by you", indent: true, control: {
+                        Button("Back to usual") { store.keep([l.id], nil, knobs: knobs) }.buttonStyle(.borderless).font(PT.caption)
+                    })
+                }
             }
         }
     }
