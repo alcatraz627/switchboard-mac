@@ -7,15 +7,12 @@ import SwiftUI
 enum ShapeTabs {
     /// Permissions: how much is let through, asked about and blocked.
     static func permissions(store: PolicyStore) -> TabShape {
-        let rows = store.visibleItems.filter { i in
-            let o = i.options.map(\.cli)
-            return o.contains("allow") && (o.contains("block") || o.contains("ask"))
-        }
+        let rows = PermissionBoard.rules(store)   // the board's own, so the two never disagree
         func n(_ v: [String]) -> Int { rows.filter { v.contains($0.value.cli) }.count }
         guard !rows.isEmpty else { return TabShape() }
         return TabShape(focal: { AnyView(KitSplit(parts: [
-            .init(name: "Allowed", count: n(["allow", "encourage"]), aspect: .clear),
-            .init(name: "Ask first", count: n(["ask", "warn"]), aspect: .caution),
+            .init(name: "Allowed", count: n(["allow"]), aspect: .clear),
+            .init(name: "Ask first", count: n(["ask"]), aspect: .caution),
             .init(name: "Blocked", count: n(["block"]), aspect: .stop),
         ])) })
     }

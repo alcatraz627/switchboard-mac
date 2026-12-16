@@ -569,8 +569,10 @@ struct AgentsTabView: View {
                     .padding(.horizontal, 4)
             }
             // What a Usage tab sets is left to that tab. One repository's override of it has no other place, so it shows here.
+            let board = store.loadedScope == store.scope ? PermissionBoard.rules(store) : []
+            if !board.isEmpty { PermissionBoard(items: board, store: store) }
             ForEach(store.loadedScope == store.scope ? store.groups : [], id: \.name) { g in
-                let items = g.items.filter { store.scopeIsProject || !PolicyItem.isUsageLimit($0) }
+                let items = g.items.filter { !PermissionBoard.holds($0) && (store.scopeIsProject || !PolicyItem.isUsageLimit($0)) }
                 if !items.isEmpty { PolicyGroupView(name: g.name, items: items, store: store) }
             }
             // Machine groups that moved here (Context). They are machine-wide, so
