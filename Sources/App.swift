@@ -606,7 +606,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             rows.append(SBRow(label: "Decision Pages", badge: kanbanUp == true ? .on(menuGreen) : .off, note: note,
                               enabled: !kanbanBusy, onClick: { [weak self] in self?.toggleKanban() },
                               tip: "The decision-page server on port 5106: every page and its Submit.",
-                              link: kanbanUp == true ? "http://localhost:5106/?view=decisions" : nil,
+                              link: "file://\(NSHomeDirectory())/.claude/scripts/statusline/decisions.html",
                               children: [atLoginRow("kanban", title: "decision pages")]))
         }
 
