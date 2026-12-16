@@ -10,6 +10,11 @@ import Foundation
 import SwiftUI
 
 final class SmoothDrive {
+    /// Both drives mount the same live tab tree. Each supplies its own readers.
+    static func panel(_ concerns: [SwitchboardConcern], store: PolicyStore, heights: TabHeights = TabHeights()) -> some View {
+        ScaledRoot { PolicyPanel(concerns: concerns, store: store, heights: heights) }.panelSurface()
+    }
+
     private let out: String
     private let run: Int
     private let label: String
@@ -17,8 +22,19 @@ final class SmoothDrive {
     private var host: NSHostingController<AnyView>!
     private var store: PolicyStore!
     private var concerns: [SwitchboardConcern] = []
+    private let heights: TabHeights = {
+        let env = ProcessInfo.processInfo.environment
+        if env["SMOOTH_FIXTURE"] != nil, let ms = env["SMOOTH_FALLBACK_MS"].flatMap(Double.init), (0...400).contains(ms) {
+            return TabHeights(fallbackDelay: ms / 1000)
+        }
+        return TabHeights()
+    }()
+    private let fixture = ProcessInfo.processInfo.environment["SMOOTH_FIXTURE"] != nil
+    private let loopTabs = ProcessInfo.processInfo.environment["SMOOTH_LOOP"]?.split(separator: ",").map(String.init)
     private var results: [[String: Any]] = []
     private var current: Action?
+    private var commitObserver: CFRunLoopObserver?
+    private var resizeObserver: NSObjectProtocol?
     private let holdFloor: TimeInterval = 0.016
 
     private final class Action {
@@ -26,7 +42,15 @@ final class SmoothDrive {
         var holds: [MainWatch.Hold] = []
         var bodyMs = 0.0
         var extra: [String: Any] = [:]
-        init(_ name: String) { self.name = name }
+        let start = ProcessInfo.processInfo.systemUptime
+        let tab: String?
+        var shownAt: Double?
+        var sizes: [Double] = []
+        var frames: [Double] = []
+        init(_ name: String) {
+            self.name = name
+            tab = name.hasPrefix("tab: ") ? String(name.dropFirst(5)) : nil
+        }
     }
 
     init(out: String, run: Int, label: String) { self.out = out; self.run = run; self.label = label }
@@ -39,10 +63,18 @@ final class SmoothDrive {
         let env = ProcessInfo.processInfo.environment
         guard let state = env["SWITCHBOARD_STATE"], !state.isEmpty else { fail("the drive needs a scratch state folder") }
         guard env["SWITCHBOARD_LOG_DIR"].map({ !$0.isEmpty }) == true else { fail("the drive needs a scratch log folder") }
+        try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+        MainWatch.onHold = { [weak self] h in self?.current?.holds.append(h) }
+        MainWatch.start(threshold: holdFloor)
+
+        if fixture {
+            prepareFixture()
+            mount()
+            return
+        }
         guard let pol = env["SMOOTH_POL_ROOT"], !pol.isEmpty,
               URL(fileURLWithPath: pol).standardizedFileURL.path != URL(fileURLWithPath: NSHomeDirectory() + "/.claude/policy").standardizedFileURL.path
         else { fail("the drive needs a scratch policy folder that is not the owner's") }
-        try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
         // the scratch store starts as a read-only copy of the owner's registry and values, fresh each run
         let fm = FileManager.default, real = NSHomeDirectory() + "/.claude/policy"
         try? fm.createDirectory(atPath: pol, withIntermediateDirectories: true)
@@ -52,8 +84,6 @@ final class SmoothDrive {
         }
         PolicyCLI.extraEnv = ["POL_ROOT": pol]
         PolicyCLI.recording = true
-        MainWatch.onHold = { [weak self] h in self?.current?.holds.append(h) }
-        MainWatch.start(threshold: holdFloor)
 
         // the same stores the panel is given, filled the way a long-running copy has them
         store = PolicyStore()
@@ -84,11 +114,16 @@ final class SmoothDrive {
         pump(until: { !self.store.reloading && self.store.catalogReading.isEmpty }, max: 60)
         pump(until: { false }, max: 0.5)
 
-        let root = ScaledRoot { PolicyPanel(concerns: concerns, store: store) }.panelSurface()
+        mount()
+    }
+
+    private func mount() {
+        let root = Self.panel(concerns, store: store, heights: heights)
         host = NSHostingController(rootView: AnyView(root))
         host.sizingOptions = [.preferredContentSize]
         window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: PT.width, height: PT.maxHeight + 170),
                           styleMask: [.titled], backing: .buffered, defer: false)
+        if fixture { window.appearance = NSAppearance(named: CommandLine.arguments.contains("--light") ? .aqua : .darkAqua) }
         window.contentViewController = host
         window.setContentSize(NSSize(width: PT.width, height: PT.maxHeight + 170))
         Front.show(window)
@@ -102,8 +137,107 @@ final class SmoothDrive {
         if let e = store.error { print("policy store error: \(e)") }
     }
 
+    private func prepareFixture() {
+        // Fixture mode performs no discovery, and all concern refreshes retain the fixture data.
+        PolicyCLI.script = "/dev/null"
+        store = PolicyStore()
+        store.applyForSnapshot(items: [], projects: [], error: nil)
+        if let hidden = ProcessInfo.processInfo.environment["SMOOTH_HIDE_TABS"] {
+            store.hiddenTabs = Set(hidden.split(separator: ",").map(String.init))
+        }
+        let lights = LightsStore()
+        let defaults = ["system": 28, "home": 7, "tailscale": 9, "timers": 4, "runtime": 48, "schedules": 68, "ledger": 258]
+        let fixtureTabs = Set(defaults.keys).union(["notes", "saved"])
+        guard let loopTabs, !loopTabs.isEmpty, Set(loopTabs).isSubset(of: fixtureTabs) else {
+            fail("SMOOTH_FIXTURE needs SMOOTH_LOOP using fixture tabs: \(fixtureTabs.sorted().joined(separator: ","))")
+        }
+        let supplied = ProcessInfo.processInfo.environment["SMOOTH_FIXTURE"] ?? ""
+        let counts: [String: Int]
+        if supplied.isEmpty || supplied == "1" {
+            counts = defaults
+        } else {
+            guard let data = supplied.data(using: .utf8),
+                  let parsed = try? JSONDecoder().decode([String: Int].self, from: data),
+                  parsed.values.allSatisfy({ (0...2_000).contains($0) }),
+                  Set(parsed.keys).isSubset(of: defaults.keys) else { fail("invalid SMOOTH_FIXTURE counts") }
+            counts = defaults.merging(parsed) { _, supplied in supplied }
+        }
+        let now = Date()
+        func groups(_ tab: String, _ titles: [String]) -> [SystemGroup] {
+            let count = counts[tab, default: 0]
+            return titles.enumerated().compactMap { section, title -> SystemGroup? in
+                let range = (count * section / titles.count)..<(count * (section + 1) / titles.count)
+                guard !range.isEmpty else { return nil }
+                let rows = range.map { i -> SystemRow in
+                    let active = i % 4 != 0
+                    let note = tab == "schedules" ? "daily · fixture job \(i)" : "Fixture detail · recorded entry \(i + 1)"
+                    var row = SystemRow(label: "\(title) item \(i + 1)", state: active ? .on(menuGreen) : .off,
+                                        note: note, tip: "Details about \(title.lowercased())",
+                                        labelIsName: true, key: "\(tab)-\(section)-\(i)")
+                    switch tab {
+                    case "runtime":
+                        row.buttons = [RowButton(label: "Copy", kind: .copy("fixture \(i)"))]
+                        row.phone = ["running": active, "always_on": title == "Background"]
+                    case "schedules":
+                        row.phone = ["next_run": Int(now.timeIntervalSince1970) + 600 + i * 450]
+                        row.buttons = [RowButton(label: "Copy", kind: .copy("fixture \(i)"))]
+                    case "ledger":
+                        row.showsBadge = false
+                        row.children = [SystemRow(label: "Detail", state: .ok, note: "Recorded fixture detail for entry \(i)")]
+                    case "tailscale":
+                        row.buttons = [RowButton(label: "Copy", kind: .copy("192.0.2.\(i % 250 + 1)"))]
+                    default:
+                        if i % 3 == 0 { row.action = {}; row.timerKey = row.id }
+                    }
+                    return row
+                }
+                return SystemGroup(title: title, rows: rows)
+            }
+        }
+        store.systemGroups = groups("system", ["Session", "Drives", "Repos"])
+            + groups("runtime", ["Pages", "Background", "Projects", "Databases", "Models"])
+        store.tailscaleGroups = groups("tailscale", ["Access", "Devices", "This Mac"])
+        store.systemReadOnce = true
+        store.catalogs["schedules"] = groups("schedules", ["Every few minutes", "Hourly", "Daily", "Weekly", "At login"])
+        store.catalogs["ledger"] = groups("ledger", ["Hot patterns", "All mistakes", "Proposals", "Checkpoints"])
+        for id in ["plugins", "rules", "queue", "library"] { store.catalogs[id] = [] }
+        lights.loadForDrive((0..<counts["home", default: 0]).map { i in
+            ["ip": "192.0.2.\(i % 250 + 1)", "mac": "fixture-\(i)", "name": "Room \(i + 1)",
+             "reachable": true, "on": i % 2 == 0, "dimming": 65, "temp": 3200]
+        })
+        TimerStore.key = "switchboard.timers.countdowns.smooth"
+        AppDefaults.store.removeObject(forKey: TimerStore.key)
+        for i in 0..<counts["timers", default: 0] {
+            TimerStore.shared.add(label: "Fixture timer \(i + 1)", color: "green", fireAt: now.addingTimeInterval(Double(3_600 + i * 300)))
+        }
+        NotesStore.remindersOff = true
+        if loopTabs.contains("notes") {
+            NotesStore.shared.load()
+            if NotesStore.shared.notes.isEmpty { NotesFixture.seed(NotesStore.shared) }
+        }
+        if loopTabs.contains("saved") {
+            SavedStore.shared.load()
+            NotesFixture.seedSaved(SavedStore.shared)
+        }
+        concerns = SwitchboardConcerns.all(policy: store, usage: UsageStore(), lights: lights,
+                                          controls: ControlsStore(), includeUninstalled: true)
+        for i in concerns.indices { concerns[i].refresh = {} }
+        AppDefaults.store.set("agents", forKey: PolicyPanel.tabKey)
+        print("fixture rows: \(counts.sorted { $0.key < $1.key })")
+    }
+
     /// Starts the steps once the app's run loop is going.
     func begin() {
+        // Observe after AppKit's layout/display pass, even on turns below MainWatch's hold floor.
+        commitObserver = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_002) { [weak self] _, _ in
+            self?.sampleStage()
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), commitObserver, .commonModes)
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+            guard let self, let action = self.current, action.tab != nil else { return }
+            let height = self.window.frame.height
+            if action.frames.last != height { action.frames.append(height) }
+        }
         // SMOOTH_SAMPLE=<seconds> has the system's sampler record what the main thread runs, to read what the unnamed time is
         if let secs = ProcessInfo.processInfo.environment["SMOOTH_SAMPLE"], let file = ProcessInfo.processInfo.environment["SMOOTH_SAMPLE_FILE"] {
             let p = Process()
@@ -138,16 +272,18 @@ final class SmoothDrive {
     }
 
     private func plan() {
+        // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
+        if let only = loopTabs {
+            let repeats = ProcessInfo.processInfo.environment["SMOOTH_REPEAT"].flatMap(Int.init) ?? 12
+            let settle: TimeInterval = fixture && ProcessInfo.processInfo.environment["SMOOTH_FALLBACK_MS"] != nil ? 1.5 : 0.5
+            guard repeats > 0, only.allSatisfy({ id in concerns.contains { $0.id == id } }) else { fail("invalid SMOOTH_LOOP or SMOOTH_REPEAT") }
+            for _ in 0..<repeats { for t in only { add("tab: \(t)", settle: settle) { [self] in openTab(t) } } }
+            return
+        }
         // the slider sits on the Claude tab and is written as it moves; the switches are Permissions' own
         let slider = store.items.first { $0.key == "ops.fable_warn_pct" }
         let switches = store.items.filter { if case .toggle = $0.kind { return !PolicyItem.isUsageLimit($0) }; return false }.prefix(5).map { $0 }
         guard let slider, switches.count == 5 else { fail("the scratch store has no slider or fewer than five switches") }
-
-        // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
-        if let only = ProcessInfo.processInfo.environment["SMOOTH_LOOP"]?.split(separator: ",").map(String.init) {
-            for _ in 0..<12 { for t in only { add("tab: \(t)", settle: 0.5) { [self] in openTab(t) } } }
-            return
-        }
         steps.append(("(setup) agents tab", { [self] in
             AppDefaults.store.set("agents", forKey: PolicyPanel.tabKey); window.orderOut(nil)
         }, 0.6))
@@ -228,12 +364,16 @@ final class SmoothDrive {
         if measured {
             current = a
             PolicyCLI.forgetSent()
+            if a.tab != nil {
+                a.sizes = [host.preferredContentSize.height]
+                a.frames = [window.frame.height]
+            }
         }
         let t0 = CFAbsoluteTimeGetCurrent()
         body()
         a.bodyMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
         // the background refresh that lands while the person is mid-action: the timer's re-read and a machine snapshot's rows
-        if measured, withRefresh {
+        if measured, withRefresh, !fixture {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [self] in
                 MainWatch.mark("background refresh")
                 store.reload()
@@ -259,6 +399,15 @@ final class SmoothDrive {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { wait() }
     }
 
+    private func sampleStage() {
+        guard let a = current, let tab = a.tab else { return }
+        if heights.visible == tab, a.shownAt == nil {
+            a.shownAt = (ProcessInfo.processInfo.systemUptime - a.start) * 1000
+        }
+        let height = host.preferredContentSize.height
+        if a.sizes.last != height { a.sizes.append(height) }
+    }
+
     private func close(_ a: Action, settledAfter: TimeInterval) {
         current = nil
         let holds = a.holds
@@ -273,11 +422,15 @@ final class SmoothDrive {
             "detail": holds.sorted { $0.ms > $1.ms }.prefix(8).map { ["ms": $0.ms.rounded(), "what": $0.marks] as [String: Any] },
         ]
         for (k, v) in a.extra { row[k] = v }
+        if let shown = a.shownAt { row["shown_ms"] = shown }
+        if !a.sizes.isEmpty { row["preferred_heights"] = a.sizes }
+        if !a.frames.isEmpty { row["window_heights"] = a.frames }
         if a.name.hasPrefix("slider") { row["stored_after"] = stored(a.extra["slider"] as? String) }
         results.append(row)
         print(String(format: "%-34@ longest %4.0f ms  held %5.0f ms in %2d  over 50: %d  writes: %d", a.name as NSString, longest, total, holds.count,
                      holds.filter { $0.ms > 50 }.count, writes.count))
-        if run == 1, a.name.hasPrefix("tab: ") || a.name == "open the panel" { picture(a.name) }
+        if run == 1, ProcessInfo.processInfo.environment["SMOOTH_NO_PICTURES"] == nil,
+           a.name.hasPrefix("tab: ") || a.name == "open the panel" { picture(a.name) }
     }
 
     private func stored(_ key: String?) -> Any {
@@ -293,6 +446,9 @@ final class SmoothDrive {
     }
 
     private func finish() {
+        guard Front.seen.isEmpty else { fail("a window became visible during the drive") }
+        if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
         let doc: [String: Any] = ["label": label, "run": run, "floor_ms": holdFloor * 1000, "actions": results]
         if let d = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: "\(out)/\(label)-run\(run).json"))

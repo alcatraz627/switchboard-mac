@@ -207,6 +207,8 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                         .transition(Motion.arrive)
                 }
             }
+            // Even the empty clip needs the plate's width, or it cuts off the state column first.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .clipped()
         }
         .onAppear { memory.noteSeen(scope: scope, title: title) }

@@ -75,7 +75,7 @@ struct SettingsTabView: View {
                 }
             }
             if appRows && on("general") {
-                group("Switchboard", note: "The app itself.", rows: [loginRow, keepScreenRow, switcherRow, restartRow, quitRow])
+                group("Switchboard", note: "The app itself.", rows: [loginRow, switcherRow, restartRow, quitRow])
             }
             if prompts && on("general") {
                 group("Claude's permission prompts",
@@ -287,22 +287,6 @@ struct SettingsTabView: View {
                           })
         r.icon = "power"
         r.key = "settings-login"
-        return r
-    }
-
-    @State private var keepScreen = SwitchboardApp.keepScreen
-
-    private var keepScreenRow: SystemRow {
-        var r = SystemRow(label: "Keep Awake keeps the screen on", state: keepScreen ? .on(menuGreen) : .off,
-                          note: keepScreen ? "the display stays lit" : "the Mac stays awake, the display may sleep",
-                          tip: "Applies while Keep Awake is on",
-                          action: {
-                              keepScreen.toggle()
-                              AppDefaults.store.set(keepScreen, forKey: SwitchboardApp.keepScreenKey)
-                              if let app = NSApp.delegate as? SwitchboardApp, app.keepAwakeOn { app.setKeepAwake(true) }
-                          })
-        r.icon = "display"
-        r.key = "settings-keep-screen"
         return r
     }
 

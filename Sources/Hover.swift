@@ -25,6 +25,7 @@ struct GlassBackground: NSViewRepresentable {
 final class HoverPeek: NSObject {
     private weak var button: NSStatusBarButton?
     private let popover = NSPopover()
+    var isShown: Bool { popover.isShown }
     private let state: QuickState
     /// Fills the Now page (its lines and status chips) from what is in memory.
     private let refresh: () -> Void

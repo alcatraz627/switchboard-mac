@@ -5,6 +5,7 @@
 // be read. The readers that fill it live in CatalogReaders.swift.
 
 import AppKit
+import Combine
 import Foundation
 
 /// One thing a list tab shows: a skill, a rule, a script, a mistake.
@@ -349,6 +350,38 @@ func probeCatalog() -> String {
     let found = Catalog.filter([many], "item 1")
     check("search keeps every match and drops the rest", found.first?.rows.count == 11, "\(found.first?.rows.count ?? 0)")
     check("a section with no match drops out while searching", Catalog.filter([many, empty], "nothing-matches").isEmpty)
+
+    let lists = PolicyStore()
+    var job = SystemRow(label: "Backup", state: .ok, note: "Daily")
+    job.phone["next_run"] = 101
+    let firstRun = job.signature
+    job.phone["next_run"] = 201
+    check("a new time alone updates the schedule clock", job.signature != firstRun)
+    var panel = 0, batches: [Set<String>] = [], progress: [Bool] = []
+    let watches = [
+        lists.objectWillChange.sink { panel += 1 },
+        lists.catalogChanges.sink { batches.append($0) },
+        lists.catalogProgress.sink { if $0 == "ledger" { progress.append(lists.catalogReading.contains($0)) } }
+    ]
+    withExtendedLifetime(watches) {
+        lists.landCatalog("library", [many], changed: true)
+        lists.landCatalog("ledger", [empty], changed: true)
+        lists.landCatalog("ledger", [many], changed: true)
+        check("a tab opened before the redraw can search the last list",
+              Catalog.filter(lists.catalogs["ledger"] ?? [], "item 20").first?.rows.count == 1 && batches.isEmpty)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        check("nearby landings notify both lists once", batches == [["library", "ledger"]])
+        progress = []
+        lists.reloadCatalog("ledger") { [] }
+        check("opening a fresh list skips the read", progress.isEmpty)
+        lists.expireCatalog("ledger")
+        lists.reloadCatalog("ledger") { [many] }
+        let end = Date().addingTimeInterval(2)
+        while !lists.catalogReading.isEmpty && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        check("an equal reread updates the footer alone", progress == [true, false] && lists.catalogReadAt["ledger"] != nil && batches.count == 1)
+        check("reading and changing lists leave the shared panel alone", panel == 0, "\(panel)")
+    }
 
     // A file the reader cannot read is named in the section's status instead of vanishing.
     let unreadable = dir + "/unreadable.md", readable = dir + "/readable.md", brokenJSON = dir + "/broken.json"

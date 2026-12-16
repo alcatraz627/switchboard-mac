@@ -23,10 +23,60 @@ final class Drafts: ObservableObject {
     private var sending: [String: PolicyValue] = [:]
     @Published private(set) var batches = 0
 
+    /// Only the row under the pointer needs every step. The other views share the latest sample.
+    final class Slide: ObservableObject {
+        @Published fileprivate(set) var value: Double?
+        fileprivate var reserveDetail = false
+    }
+    private var drag: (row: Slide, space: String, key: String, stored: PolicyValue)?
+    private var preview: DispatchWorkItem?
+    private var nextPreview = DispatchTime.now()
+
+    func slide(_ row: Slide, in space: String, key: String, stored: PolicyValue, to value: Double) {
+        if drag?.row !== row || drag?.key != key {
+            finishSlide()
+            drag = (row, space, key, stored)
+            row.reserveDetail = values[key] != nil
+            nextPreview = .now()
+        }
+        row.value = value
+        guard preview == nil else { return }
+        if DispatchTime.now() >= nextPreview { publishSlide() }
+        else {
+            // A pause with the button still down should leave the chart at the thumb.
+            let work = DispatchWorkItem { [weak self] in self?.publishSlide() }
+            preview = work
+            DispatchQueue.main.asyncAfter(deadline: nextPreview, execute: work)
+        }
+    }
+
+    private func publishSlide() {
+        preview = nil
+        guard let drag, let value = drag.row.value else { return }
+        nextPreview = .now() + 1.0 / 12
+        if (values[drag.key] ?? sending[drag.key] ?? drag.stored) != .number(value) {
+            set(drag.key, .number(value), stored: drag.stored)
+        }
+    }
+
+    func finishSlide(_ row: Slide? = nil, in space: String? = nil) {
+        guard let drag, row == nil || row === drag.row, space == nil || space == drag.space else { return }
+        preview?.cancel()
+        publishSlide()
+        drag.row.value = nil
+        self.drag = nil
+        clearUnusedTimer()
+    }
+
+    // Crossing the saved value on the way to a new one must not discard the chosen end time.
+    private func clearUnusedTimer() {
+        if paceUntil != nil, !values.keys.contains(where: Self.isPace) { paceUntil = nil }
+    }
+
     /// Tries a value. Going back to the stored one forgets the draft, unless another value is on its way there.
     func set(_ key: String, _ value: PolicyValue, stored: PolicyValue?) {
         if value == (sending[key] ?? stored) { values[key] = nil } else if values[key] != value { values[key] = value }
-        if !values.keys.contains(where: Self.isPace) { paceUntil = nil }
+        if drag == nil { clearUnusedTimer() }
     }
 
     /// The tabs holding a change, in their order along the line.
@@ -38,11 +88,12 @@ final class Drafts: ObservableObject {
         return out
     }
 
-    func reset() { values = [:]; leans = nil; paceUntil = nil }
+    func reset() { finishSlide(); values = [:]; leans = nil; paceUntil = nil }
 
     /// Writes everything being tried, everywhere. What could not be written stays a draft, with the reason in the bar.
     func apply(_ policy: PolicyStore) {
         guard batches == 0 else { return }
+        finishSlide()
         policy.failures[Self.row] = nil
         if let until = paceUntil, until <= Date() {
             paceUntil = nil
@@ -80,7 +131,7 @@ final class Drafts: ObservableObject {
                 // dropped once stored, unless it has been changed again since
                 if ok, self.values[k] == v { self.values[k] = nil }
             }
-            if !self.values.keys.contains(where: Self.isPace) { self.paceUntil = nil }
+            if self.drag == nil { self.clearUnusedTimer() }
         }
     }
 
@@ -148,6 +199,8 @@ struct DraftRow: View {
     @ObservedObject private var drafts = Drafts.shared
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
+    @Environment(\.panelSpace) private var space
+    @StateObject private var slide = Drafts.Slide()
 
     private var shown: PolicyValue { drafts.values[item.key] ?? item.value }
     private var number: Double { if case .number(let d) = shown { return d }; return 0 }
@@ -175,13 +228,20 @@ struct DraftRow: View {
                     .changedDot(changed ? "Not applied yet" : nil)
             case .slider(let lo, let hi, let step, let unit):
                 KitRow(key: "draft-" + item.key, keys: RowKeyActions(step: { nudge($0, lo, hi, step) }), mark: mark, name: title,
-                       detail: was, detailLines: 2, state: KitState(PolicyItem.figure(number, unit: unit, key: item.key)), indent: indent,
+                       detail: slide.value == nil ? was : (slide.reserveDetail ? " " : nil), detailLines: 2,
+                       state: KitState(PolicyItem.figure(slide.value ?? number, unit: unit, key: item.key)), indent: indent,
                        control: {
-                           Slider(value: Binding(get: { number }, set: { put(.number((($0 - lo) / step).rounded() * step + lo)) }), in: lo...hi)
+                           Slider(value: Binding(get: { slide.value ?? number }, set: {
+                               drafts.slide(slide, in: space, key: item.key, stored: item.value,
+                                            to: (($0 - lo) / step).rounded() * step + lo)
+                           }), in: lo...hi, onEditingChanged: { editing in
+                               if !editing { drafts.finishSlide(slide) }
+                           })
+                               .onDisappear { drafts.finishSlide(slide) }
                                .sbControlSize(.mini).tint(look.line(lineSpace).color)
                                .scrollSteps("draft-" + item.key, inContent: true, stepper: .slider()) { nudge(-$0, lo, hi, step) }
                        })
-                    .wrapsName().changedDot(changed ? "Not applied yet" : nil)
+                    .wrapsName().changedDot((slide.value == nil ? changed : slide.reserveDetail) ? "Not applied yet" : nil)
             case .toggle(let on, let off):
                 KitSwitchRow(key: "draft-" + item.key, keys: RowKeyActions(toggle: { put(.text(shown == .text(on) ? off : on)) }), mark: mark, name: title,
                              isOn: Binding(get: { shown == .text(on) }, set: { put(.text($0 ? on : off)) }))
@@ -279,11 +339,40 @@ func probeDrafts() -> [String] {
     func check(_ name: String, _ ok: Bool, _ got: String = "") {
         lines.append("\(ok ? "ok  " : "FAIL") \(name)\(ok || got.isEmpty ? "" : " (got: \(got))")")
     }
+    let trial = Drafts(), row = Drafts.Slide()
+    let ramp = "ops.weekpace_ramp_pct"
+    func move(_ n: Double) { trial.slide(row, in: "menu", key: ramp, stored: .number(5), to: n) }
+    var samples: [PolicyValue] = []
+    let watch = trial.$values.sink { if let v = $0[ramp] { samples.append(v) } }
+    withExtendedLifetime(watch) {
+        for n in 6...35 { move(Double(n)) }
+        check("a burst moves the thumb immediately and sends one chart sample", row.value == 35 && samples == [.number(6)])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        check("the chart catches up during a pause", samples == [.number(6), .number(35)])
+        move(36)
+        trial.finishSlide(in: "desk")
+        check("closing a different panel leaves the slider alone", row.value == 36)
+        trial.finishSlide(in: "menu")
+        check("closing the panel keeps the last step", row.value == nil && trial.values[ramp] == .number(36))
+        move(37); move(38)
+        trial.finishSlide(row)
+        trial.finishSlide(row)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        check("release or removal keeps the exact step once", samples.suffix(2) == [.number(37), .number(38)] && row.value == nil)
+        let until = Date().addingTimeInterval(600)
+        trial.paceUntil = until
+        move(5); move(40)
+        trial.finishSlide(row)
+        check("crossing the saved value keeps a timed draft", trial.paceUntil == until && trial.values[ramp] == .number(40))
+        move(39); move(5)
+        trial.finishSlide(row)
+        check("dragging back to the stored value leaves no draft", trial.changed.isEmpty && trial.paceUntil == nil)
+    }
     let fm = FileManager.default, pol = NSTemporaryDirectory() + "sb-drafts-probe-\(getpid())"
     try? fm.createDirectory(atPath: pol, withIntermediateDirectories: true)
     defer { try? fm.removeItem(atPath: pol) }
     guard (try? fm.copyItem(atPath: NSHomeDirectory() + "/.claude/policy/registry.json", toPath: pol + "/registry.json")) != nil else {
-        return ["ok   no policy store on this Mac, so nothing to apply"]
+        return lines + ["ok   no policy store on this Mac, so nothing to apply"]
     }
     let before = PolicyCLI.extraEnv
     PolicyCLI.extraEnv = ["POL_ROOT": pol]

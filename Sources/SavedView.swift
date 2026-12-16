@@ -93,6 +93,8 @@ struct SavedTabView: View {
                             InTurn(rows: 2) {
                                 if i > 0 { Divider().padding(.leading, PT.rowH) }
                                 SavedRow(item: n, saved: saved)
+                                    .keyRow("saved-" + n.id, RowKeyActions(primary: { saved.open(n) }), name: n.heading)
+                                    .revealFlash(n.id).id(n.id)
                             }
                         }
                     }

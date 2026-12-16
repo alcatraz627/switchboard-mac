@@ -43,7 +43,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         killOtherInstances()
         // The hover card's "next reminder" needs the notes before the panel is ever opened.
         NotesStore.shared.loadInBackground()
-        if AppDefaults.store.bool(forKey: keepAwakeKey) { setKeepAwake(true) }
+        restoreAwake()
 
         policyController = PolicyStatusController(
             liveDirs: { LiveSessions.dirs() },
@@ -156,13 +156,30 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
 
     // ── Keep Awake ───────────────────────────────────────────────────────────
 
-    /// Keep Awake also keeps the screen on; off (the old behaviour) lets the display sleep.
-    static let keepScreenKey = "switchboard.keepAwakeScreen"
-    static var keepScreen: Bool { AppDefaults.store.bool(forKey: keepScreenKey) }
+    /// The screen stays lit and does not lock by itself. Its own switch, so either can run for a while without the other.
+    private static let keepScreenKey = "switchboard.keepScreenOn"
+    private(set) var keepScreenOn = false
     private var keepScreenAssertionID: IOPMAssertionID = 0
 
-    func setKeepAwake(_ on: Bool) {
+    /// Both switches come back as they were. The screen used to be an option of Keep Awake, so whoever had that on keeps it.
+    private func restoreAwake() {
+        let d = AppDefaults.store, old = "switchboard.keepAwakeScreen"
+        if d.bool(forKey: old) { d.set(d.bool(forKey: keepAwakeKey), forKey: Self.keepScreenKey) }
+        d.removeObject(forKey: old)
+        if d.bool(forKey: keepAwakeKey) { setKeepAwake(true) }
+        if d.bool(forKey: Self.keepScreenKey) { setKeepScreen(true) }
+    }
+
+    func setKeepScreen(_ on: Bool) {
         if keepScreenAssertionID != 0 { IOPMAssertionRelease(keepScreenAssertionID); keepScreenAssertionID = 0 }
+        keepScreenOn = on && IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "Switchboard: Keep Screen On" as CFString, &keepScreenAssertionID) == kIOReturnSuccess
+        dlog(keepScreenOn ? "keep-screen ON" : on ? "keep-screen assertion FAILED" : "keep-screen OFF")
+        AppDefaults.store.set(keepScreenOn, forKey: Self.keepScreenKey)
+    }
+
+    func setKeepAwake(_ on: Bool) {
         if on {
             if keepAwakeAssertionID != 0 { IOPMAssertionRelease(keepAwakeAssertionID); keepAwakeAssertionID = 0 }
             var id = IOPMAssertionID(0)
@@ -173,15 +190,6 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             keepAwakeOn = rc == kIOReturnSuccess
             if keepAwakeOn { keepAwakeAssertionID = id }
             dlog(keepAwakeOn ? "keep-awake ON (assertion \(id))" : "keep-awake assertion FAILED rc=\(rc)")
-            // owner 05:4x: Keep Awake was on and the screen still slept
-            if keepAwakeOn, Self.keepScreen {
-                var sid = IOPMAssertionID(0)
-                if IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                                               IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                               "Switchboard: Keep Awake (screen)" as CFString, &sid) == kIOReturnSuccess {
-                    keepScreenAssertionID = sid
-                }
-            }
         } else {
             if keepAwakeAssertionID != 0 {
                 IOPMAssertionRelease(keepAwakeAssertionID)
@@ -712,7 +720,15 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                               self.setKeepAwake(!self.keepAwakeOn)
                               self.refreshPanel()
                           },
-                          tip: "Prevent idle system sleep so remote sessions stay connected on battery. The display still sleeps and locks normally.")]
+                          tip: "Prevent idle system sleep so remote sessions stay connected on battery. The display still sleeps and locks normally."),
+                    SBRow(label: "Keep Screen On", badge: keepScreenOn ? .on(menuTeal) : .off,
+                          note: keepScreenOn ? "no sleep, no lock" : "screen may sleep",
+                          onClick: { [weak self] in
+                              guard let self = self else { return }
+                              self.setKeepScreen(!self.keepScreenOn)
+                              self.refreshPanel()
+                          },
+                          tip: "Keep the screen lit and unlocked while nobody touches the Mac. Anyone nearby can use it.")]
         // The "Board sync" switch went with the kanban board (retired 2026-12-11): it synced todos to it.
         return rows
     }
@@ -1806,6 +1822,17 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         endSystemTimerNow(key); pump(0.3)
 
         if before != keepAwakeOn { setKeepAwake(before) }
+
+        // two switches: a timer on one leaves the other alone
+        let lit = keepScreenOn, awake = keepAwakeOn
+        setKeepScreen(false)
+        startSystemTimer("Keep Screen On", until: Date().addingTimeInterval(60)); pump(0.3)
+        check("the screen has its own timer", keepScreenOn && systemTimers["Keep Screen On"]?.restoreOn == false)
+        check("and Keep Awake is left as it was", keepAwakeOn == awake && systemTimers[key] == nil)
+        endSystemTimerNow("Keep Screen On"); pump(0.3)
+        check("ending it lets the screen sleep again", !keepScreenOn && keepAwakeOn == awake)
+        if lit { setKeepScreen(true) }
+
         systemTimers = [:]
         lines.append("timer-probe: \(fails == 0 ? "all passed" : "\(fails) failed")")
         return lines.joined(separator: "\n")
@@ -1925,9 +1952,7 @@ extension SwitchboardApp {
         }
         let off = s.gates.filter { if case .on = $0.kind { return false }; return true }.count
         if off > 0 { out.append(Problem(text: off == 1 ? "1 gate is off" : "\(off) gates are off", tab: "rules", level: .warn, query: "gates")) }
-        let rules = (policyController?.store.catalogs["rules"] ?? []).flatMap(\.rows)
-        out += Problem.hooks(unwired: rules.filter { $0.note.hasPrefix("not wired") }.count,
-                             missing: rules.filter { $0.note.hasPrefix("missing file") }.count)
+        // Hook warnings come from a separate read. The Now page adds them when it builds its badges.
         return out
     }
 }

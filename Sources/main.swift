@@ -14,6 +14,7 @@
 //   --probe-shell           tell a clean, failed, hung and missing command apart
 //   --probe-snapshot        one snapshot per burst of requests; a wait gets a fresh one
 //   --probe-catalog         the list tabs' parsing, failure, preview and search
+//   --probe-arrival         tab preparation, sizing and retained scroll position
 //   --open                  open the panel shortly after launch
 
 import AppKit
@@ -113,6 +114,11 @@ if args.contains("--probe-visibility") {
     let report = delegate.probeVisibility()
     print(report)
     exit(report.hasSuffix("all passed") ? 0 : 1)
+}
+if args.contains("--probe-arrival") {
+    let lines = probeArrival()
+    print(lines.joined(separator: "\n"))
+    exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }
 if args.contains("--probe-timers-tab") {
     let report = probeTimers()

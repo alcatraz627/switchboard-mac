@@ -663,22 +663,24 @@ final class NotesStore: ObservableObject {
     /// big chosen folder then never makes the panel stutter as it opens.
     func loadInBackground() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let read = Self.readAll()
-            DispatchQueue.main.async { self.apply(read) }
+            let read = Self.readAll(), trash = Self.localTrash()
+            DispatchQueue.main.async { self.apply(read, trash: trash) }
         }
     }
 
     func load() { apply(Self.readAll(), waitForHistory: true) }
 
     /// Take a finished read; a problem with the folder shows as the tab's error line.
-    private func apply(_ r: (notes: [Note], problem: String?), waitForHistory: Bool = false) {
-        notes = r.notes
+    /// `trash` is the deleted notes, when they were read along with these: every sync ends here, so the files are not read again.
+    private func apply(_ r: (notes: [Note], problem: String?), trash: [Trashed]? = nil, waitForHistory: Bool = false) {
+        // most syncs bring nothing new, and publishing the same notes redraws every view that shows one
+        if notes != r.notes { notes = r.notes }
         let first = !loaded
         loaded = true
         if first { takeRescued() }
         showUnsaved()
         migrateOrderIfNeeded()
-        loadTrash(waitForHistory: waitForHistory)
+        loadTrash(trash, waitForHistory: waitForHistory)
         if !Self.probing, r.problem == nil {
             NotesInbox.shared.prune(dir: Self.dir)
             NotesInbox.shared.observe(notes: r.notes, dir: Self.dir)
@@ -1086,7 +1088,7 @@ final class NotesStore: ObservableObject {
     // ── Recently deleted ────────────────────────────────────────────────────
 
     /// A deleted note waiting in `.trash`, with when it went there.
-    struct Trashed: Identifiable {
+    struct Trashed: Identifiable, Equatable {
         let file: String
         let note: Note
         let deleted: Date
@@ -1115,8 +1117,8 @@ final class NotesStore: ObservableObject {
     /// The history read costs one `git log` and a `git show` per entry, so it never runs on the caller's thread unless
     /// `waitForHistory` says so (a probe, or a button the owner just pressed): the list shows the last answer at once,
     /// and a read off the main thread replaces it only when HEAD has moved.
-    func loadTrash(waitForHistory: Bool = false) {
-        trashedLocal = Self.localTrash()
+    func loadTrash(_ read: [Trashed]? = nil, waitForHistory: Bool = false) {
+        trashedLocal = read ?? Self.localTrash()
         publishTrash()
         if waitForHistory {
             let (head, list) = Self.readHistory()
@@ -1149,7 +1151,8 @@ final class NotesStore: ObservableObject {
             !have.contains(key(t)) && !hidden.contains(key(t))
                 && !(t.isSave && fm.fileExists(atPath: SavedStore.dir + "/" + t.note.id + ".md"))
         }
-        trashed = (trashedLocal + more).sorted { $0.deleted > $1.deleted }
+        let all = (trashedLocal + more).sorted { $0.deleted > $1.deleted }
+        if all != trashed { trashed = all }
     }
 
     private static func localTrash() -> [Trashed] {

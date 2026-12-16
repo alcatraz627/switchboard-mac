@@ -194,8 +194,13 @@ private struct NotesList: View {
                 Card { NoteRow(note: n, notes: notes, nav: nav, grip: AnyView(EmptyView()), takeover: true).id("note-" + n.id) }
             }
             .padding(PT.gap)
+            .transition(.identity)
         } else {
-            list
+            list.transition(.identity)
+                .onAppear {
+                    // Back replaces the editor with a new list, even when the mouse chose it.
+                    if case .row(let id) = nav.focus { FocusScroll.shared.show(NotesNav.revealKey(id)) }
+                }
         }
     }
 
@@ -521,6 +526,7 @@ struct NoteRow: View {
 
     /// This note's place in the keyboard's path: open (and which block, reading or typing) or not.
     private var openState: (block: NoteBlock?, typing: Bool)? {
+        guard takeover else { return nil }
         if case .open(let id, let b, let t) = nav.focus, id == note.id { return (b, t) }
         return snapshotOpen ? (.body, !Self.startReading) : nil
     }
@@ -554,6 +560,11 @@ struct NoteRow: View {
     }
 
     var body: some View {
+        // Only the full page owns a draft and watches for edits.
+        if takeover { editingRow } else { rows }
+    }
+
+    private var editingRow: some View {
         rows
             .onChange(of: open) { o in
                 if o { begin() } else { leave() }
@@ -587,7 +598,11 @@ struct NoteRow: View {
             // unless something typed here is not saved yet, so two windows never save over each other
             .onChange(of: note) { n in adopt(n) }
             // the row leaves the tree when the list comes back; what was typed in the last moment is kept
-            .onDisappear { if open { leave() } }
+            .onDisappear {
+                if open { leave() }
+                // The whole editor can go away before its focus observer runs.
+                if !alone, !open, EditingState.shared.note == note.id { EditingState.shared.note = nil }
+            }
             .onAppear {
                 // the note ⌘↩ just saved is drawn already open, so nothing above fires for it
                 guard open, draft == nil else { return }
@@ -681,7 +696,7 @@ struct NoteRow: View {
 
     /// ← or Esc: the list, with the ring on this note.
     private var backToList: some View {
-        Button { leave(); withAnimation(Motion.slow) { nav.focus = .row(note.id) } } label: {
+        Button { leave(); nav.focus = .row(note.id) } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.sbIcon(10, weight: .semibold))
                 Text("All notes").font(PT.caption).lineLimit(1).fixedSize()
@@ -798,6 +813,7 @@ struct NoteRow: View {
                     if !note.tags.isEmpty || NoteComments.openCount(of: note.path) > 0 {
                         HStack(spacing: 6) { if !note.tags.isEmpty { TagChips(tags: note.tags) }; CommentsBadge(path: note.path) }
                     }
+                    let summary = summary
                     if !summary.isEmpty {
                         // one line too: the first words and the reminder at the end stay, the middle gives way; the tooltip has all of it
                         Text(summary).font(PT.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(summary)
@@ -884,12 +900,10 @@ struct NoteRow: View {
         return parts.joined(separator: " · ")
     }
 
-    /// A click on the row: open it ready to edit, or close it (closing keeps whatever was typed).
+    /// The list gives way to the editor in one layout pass.
     private func toggleOpen() {
         snapshotOpen = false
-        withAnimation(Motion.slow) {
-            nav.focus = open ? .row(note.id) : .open(note.id, nil, typing: true)
-        }
+        nav.focus = open ? .row(note.id) : .open(note.id, nil, typing: true)
     }
 
     /// A change from the store: taken here when nothing typed here is unsaved.

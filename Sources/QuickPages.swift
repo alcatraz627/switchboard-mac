@@ -201,6 +201,15 @@ func probeQuickCycle() -> String {
 
     // The dot beside a tab.
     let standing = Problem.hooks(unwired: 8, missing: 1) + [Problem(text: "1 gate is off", tab: "rules", level: .warn)]
+    let hookStore = PolicyStore()
+    let hook = SystemRow(label: "Hook", state: .ok, note: "missing file")
+    hookStore.landCatalog("rules", [SystemGroup(title: "Hook scripts", rows: [hook])], changed: true)
+    let warnings = Problem.hooks(in: hookStore)
+    check("a new hook warning links the Now badge to the matching rows without an error dot",
+          warnings.count == 1 && StatusBadge(problem: warnings[0], index: 0).query == "missing file"
+          && Problem.tabMarks(warnings).isEmpty)
+    hookStore.landCatalog("rules", [], changed: true)
+    check("a repaired hook leaves the badge list at once", Problem.hooks(in: hookStore).isEmpty)
     check("hook and gate warnings put no dot on their tab", Problem.tabMarks(standing).isEmpty)
     check("a failing job does, in red, even beside warnings",
           Problem.tabMarks(standing + [Problem(text: "nightly failed", tab: "runtime", level: .error)]) == ["runtime": .error])
@@ -274,6 +283,12 @@ func probeQuickCycle() -> String {
 }
 
 extension Problem {
+    static func hooks(in store: PolicyStore) -> [Problem] {
+        let rows = (store.catalogs["rules"] ?? []).flatMap(\.rows)
+        return hooks(unwired: rows.filter { $0.note.hasPrefix("not wired") }.count,
+                     missing: rows.filter { $0.note.hasPrefix("missing file") }.count)
+    }
+
     /// The dots beside tab and space names: errors only. A warning such as "8 hook scripts have no event"
     /// is a standing condition that never clears by itself, so a dot for it is furniture; the Now page badge still names it.
     static func tabMarks(_ ps: [Problem]) -> [String: ProblemLevel] {

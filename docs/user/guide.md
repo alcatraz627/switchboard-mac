@@ -150,7 +150,7 @@ Every value that comes from outside the app carries its age: "as of 3m ago". The
 
 ### Timed flips, "for a while"
 
-Most plain on/off switches (Keep Awake and Board sync on Machine, the service switches on Services, and the two Context switches on Permissions) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
+Most plain on/off switches (Keep Awake, Keep Screen On and Board sync on Machine, the service switches on Services, and the two Context switches on Permissions) can be flipped for a while: "Keep Awake for 2 hours", "Kanban off until 6 PM". These rows have a small timer icon beside the switch. Click it and pick when the switch should go back.
 
 The label says which way it goes: on a switch that is on it reads "Off until…", on one that is off it reads "On until…". Picking a time flips the switch now and saves the time it should come back. While a timer runs, the row shows "→ On in 1h 20m" in place of its note, with an X that cancels the timer and keeps the current state. Clicking the icon again offers "Change when it turns back on" plus two links, "End now" (flip it back at once) and "Cancel the timer". Re-timing a running flip keeps the original state it will return to.
 
@@ -402,6 +402,7 @@ Session holds the switches and the wake list.
 | Row | What it does |
 |---|---|
 | Keep Awake | Holds a macOS power assertion so the system does not sleep when idle, while the display still sleeps and locks. It is saved, so it comes back after a restart. The note says "sleep blocked", "system may sleep", or "also held awake by node, claude", listing other programs that hold the Mac awake. Can take a timer |
+| Keep Screen On | Keeps the screen lit and stops it locking by itself, until you turn it off or its timer ends. Separate from Keep Awake, so either can run without the other. It is saved, so it comes back after a restart. Can take a timer |
 | Board sync | Whether session hooks copy the todo list to the kanban board ("todos to kanban" or "hooks skip"). Shown only when the sync tool is installed. Can take a timer |
 | Wake a device | Opens to your saved devices. Each has Wake, which sends a wake-on-LAN packet (a sleeping machine takes a few seconds; there is no reply, so "sent" is all it can report), and Forget, which removes it. Neither asks. "Add a device" opens a dialog for a name and a MAC address, with Save and Cancel; if it cannot save, an alert says why. The machine must have wake-on-LAN turned on |
 

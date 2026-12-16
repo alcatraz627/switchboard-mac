@@ -317,6 +317,11 @@ final class LightsStore: ObservableObject {
         lastScan = Date()
     }
 
+    func loadForDrive(_ rows: [[String: Any]]) {
+        bulbs = rows.compactMap(Bulb.init)
+        lastScan = Date()
+    }
+
     static let scenes: [(Int, String)] = [
         (11, "Warm White"), (30, "Golden White"), (12, "Daylight"), (13, "Cool White"),
         (14, "Night Light"), (15, "Focus"), (16, "Relax"), (29, "Candlelight"), (6, "Cozy"),

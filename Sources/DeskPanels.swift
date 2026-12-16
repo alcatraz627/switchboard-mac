@@ -315,6 +315,7 @@ final class DeskPanels: NSObject, NSWindowDelegate {
     private func forget(_ key: String) {
         guard let item = items.first(where: { $0.key == key }) ?? items.flatMap({ $0.children ?? [] }).first(where: { $0.key == key }) else { return }
         for i in [item] + (item.children ?? []) {
+            Drafts.shared.finishSlide(in: i.space)
             MiddleClickTargets.shared.removeSpace(i.space)
             ScrollTargets.forget(i.space)
             cardHosts[i.key] = nil

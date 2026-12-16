@@ -200,6 +200,8 @@ struct TimerTrack: View {
         let running = timers.timers.filter(\.running).sorted { $0.fireAt < $1.fireAt }
         let left = { (t: SBTimer) in max(0, t.fireAt.timeIntervalSince(timers.now)) }
         let span = Self.span(running.map(left).max() ?? 0)
+        let labels = min(running.count, 3)
+        let line = sw(16)
         KitCard(board: true) {
             VStack(spacing: sc(3)) {
                 GeometryReader { g in
@@ -214,15 +216,21 @@ struct TimerTrack: View {
                         .frame(width: 12, height: 12).position(x: 8, y: base)
                     ForEach(Array(running.prefix(6).enumerated()), id: \.element.id) { i, t in
                         let x = sc(16) + w * CGFloat(left(t) / span)
-                        VStack(spacing: 2) {
-                            if i < 3 { Text(clock(left(t))).font(PT.figure(11)).monospacedDigit().fixedSize() }
-                            Capsule().fill(timerColor(t.color)).frame(width: 18, height: 8)
+                        // Even simultaneous timers need separate lines. Keep each mark at its time.
+                        if i < labels {
+                            Text(clock(left(t))).font(PT.figure(11)).monospacedDigit().fixedSize()
+                                .alignmentGuide(.leading) { d in
+                                    -min(max(0, x - d.width / 2), max(0, g.size.width - d.width))
+                                }
+                                .frame(width: g.size.width, height: line, alignment: .leading)
+                                .offset(y: CGFloat(i) * line)
                         }
-                        .position(x: min(max(x, 24), g.size.width - 20), y: base - (i < 3 ? 12 : 4) - CGFloat(i % 2) * 14)
-                        .help("\(t.label.isEmpty ? "Timer" : t.label), rings \(t.fireAt.formatted(date: .omitted, time: .shortened))")
+                        Capsule().fill(timerColor(t.color)).frame(width: 18, height: 8)
+                            .position(x: min(max(x, 24), g.size.width - 20), y: base - 4 - CGFloat(i % 2) * 14)
+                            .help("\(t.label.isEmpty ? "Timer" : t.label), rings \(t.fireAt.formatted(date: .omitted, time: .shortened))")
                     }
                 }
-                .frame(height: sc(running.isEmpty ? 18 : 50))
+                .frame(height: running.isEmpty ? sc(18) : 32 + CGFloat(labels) * line)
                 HStack {
                     Text(running.isEmpty ? "None running" : "Now")
                     Spacer()

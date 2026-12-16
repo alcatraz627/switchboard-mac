@@ -353,23 +353,24 @@ struct KeepwarmBoard: View {
         let shown = all ? lanes : Array(lanes.prefix(Self.few))
         KitCard(board: true) {
             VStack(spacing: 0) {
-                KitSwitchRow(key: "keepwarm-on", keys: RowKeyActions(toggle: { store.turn(!(v?.on ?? false), knobs: knobs) }),
-                             mark: .symbol("flame"), name: "Keep idle sessions warm",
-                             isOn: Binding(get: { v?.on ?? false }, set: { store.turn($0, knobs: knobs) }))
-                if v == nil {
-                    KitRule()
-                    ReadingStatus(state: .loading).padding(sc(12))
-                } else if lanes.isEmpty {
+                if let v {
+                    KitSwitchRow(key: "keepwarm-on", keys: RowKeyActions(toggle: { store.turn(!v.on, knobs: knobs) }),
+                                 mark: .symbol("flame"), name: "Keep idle sessions warm",
+                                 isOn: Binding(get: { v.on }, set: { store.turn($0, knobs: knobs) }))
+                } else {
+                    KitRow(mark: .symbol("flame"), name: "Keep idle sessions warm", control: { ReadingStatus(state: .loading) })
+                }
+                if v != nil && lanes.isEmpty {
                     KitRule()
                     Text("No idle sessions").font(PT.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, sc(14))
-                } else {
+                } else if let v {
                     let before = min(150, max(30, lanes.map(\.away_min).max() ?? 30))
                     // room past the last end, so there is somewhere to drag it
                     let after = min(780, max(360, (lanes.map(\.left).max() ?? 90) * 1.3))
                     ForEach(shown) { l in
                         KitRule()
-                        lane(l, v!.due_min, before, after)
+                        lane(l, v.due_min, before, after)
                     }
                     if lanes.count > Self.few {
                         KitRule()
@@ -386,7 +387,6 @@ struct KeepwarmBoard: View {
                 }
             }
             .opacity(v?.on == false && !lanes.isEmpty ? 0.6 : 1)
-            .foldMotion(shown.map { $0.id == open })
         }
         .onAppear { store.want(knobs, now: Date()); sessions.refreshIfOlder(than: 30) }
         .onChange(of: knobs) { _, k in store.want(k, now: Date()) }

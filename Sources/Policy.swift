@@ -9,6 +9,7 @@
 // owner's own surface, and every write here is a click.
 
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -364,6 +365,8 @@ extension SystemRow {
         case .ok: s.append("ok")
         }
         if let t = timer { s.append("t\(Int(t.until.timeIntervalSince1970))\(t.restoreOn)") }
+        // The Schedules clock can move while the row still says the same thing.
+        if let next = phone["next_run"] as? Int { s.append("next\(next)") }
         if let c = choices { s.append(c.joined(separator: "\u{1}") + "@\(selected)") }
         s.append(action == nil ? "" : "a")
         s.append(menu == nil ? "" : "m")
@@ -428,11 +431,16 @@ final class PolicyStore: ObservableObject {
     /// The Tailscale tab's rows (who can open what), built by the same snapshot.
     @Published var tailscaleGroups: [SystemGroup] = []
     /// Each list tab's sections (Library, Hooks, Ledger…), by tab id.
-    @Published var catalogs: [String: [SystemGroup]] = [:]
+    var catalogs: [String: [SystemGroup]] = [:]
+    // Each page follows its own edition. A detached page catches up when it returns.
+    private(set) var catalogVersions: [String: Int] = [:]
+    let catalogChanges = PassthroughSubject<Set<String>, Never>()
+    let catalogProgress = PassthroughSubject<String, Never>()
+    private var changedLists = Set<String>()
     /// What each list tab's search field holds, by tab id.
     @Published var queries: [String: String] = [:]
     /// List tabs being re-read right now; they keep showing the last read.
-    @Published var catalogReading: Set<String> = []
+    private(set) var catalogReading: Set<String> = []
     /// List sections the owner opened past their first few rows, as "tab::section".
     @Published var shownInFull: Set<String> = []
     /// Tabs and sections hidden in Settings; kept in step with Visibility's store.
@@ -553,19 +561,41 @@ final class PolicyStore: ObservableObject {
         // A list read moments ago is shown as it is; re-reading it on every open is what
         // made a tab visibly refill while the panel was opening.
         if catalogs[tab] != nil, let t = catalogReadAt[tab], Date().timeIntervalSince(t) < Self.catalogFresh { return }
+        let previous = catalogs[tab]
         catalogReading.insert(tab)
+        catalogProgress.send(tab)
         DispatchQueue.global(qos: .userInitiated).async {
             let t0 = Date()
             let groups = read()
+            // Both snapshots are immutable here. Walking thousands of rows costs more than the handoff.
+            let changed = previous.map(SystemGroup.signatureOfAll) != SystemGroup.signatureOfAll(groups)
             dlog("catalog \(tab) read in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             DispatchQueue.main.async {
-                MainWatch.mark("list landed: \(tab)")
-                // a re-read that found the same list leaves the screen alone
-                if self.catalogs[tab].map(SystemGroup.signatureOfAll) != SystemGroup.signatureOfAll(groups) { self.catalogs[tab] = groups }
-                self.catalogReadAt[tab] = Date()
-                self.catalogReading.remove(tab)
+                MainWatch.timed("list landed: \(tab)") {
+                    self.landCatalog(tab, groups, changed: changed)
+                }
             }
         }
+    }
+
+    // Readers see the new rows immediately. Pages already on screen share one notice per frame.
+    func landCatalog(_ tab: String, _ groups: [SystemGroup], changed: Bool) {
+        if changed || catalogs[tab] == nil {
+            catalogs[tab] = groups
+            catalogVersions[tab, default: 0] += 1
+            if changedLists.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in
+                    guard let self else { return }
+                    let tabs = self.changedLists
+                    self.changedLists.removeAll()
+                    self.catalogChanges.send(tabs)
+                }
+            }
+            changedLists.insert(tab)
+        }
+        catalogReadAt[tab] = Date()
+        catalogReading.remove(tab)
+        catalogProgress.send(tab)
     }
     /// How long a list tab counts as fresh after it is read.
     static let catalogFresh: TimeInterval = 20

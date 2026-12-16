@@ -101,15 +101,16 @@ enum FooterFacts {
 enum SwitchboardConcerns {
     /// A concern whose backing tool is not installed is left out, so a fresh
     /// Mac shows fewer tabs rather than an error.
-    static func all(policy: PolicyStore, usage: UsageStore, lights: LightsStore, controls: ControlsStore) -> [SwitchboardConcern] {
+    static func all(policy: PolicyStore, usage: UsageStore, lights: LightsStore, controls: ControlsStore,
+                    includeUninstalled: Bool = false) -> [SwitchboardConcern] {
         Catalog.reload = { id in
             // a row just changed what the list holds, so it is re-read however fresh it was
             DispatchQueue.main.async { if let read = catalogReaders[id] { policy.expireCatalog(id); policy.reloadCatalog(id, read) } }
         }
         let tabs = registry(policy: policy, usage: usage, lights: lights, controls: controls)
-            .filter { $0.id != "agents" || Integrations.policyStore }
-            .filter { $0.id != "remote" || Integrations.csync }
-            .filter { $0.id != "tailscale" || Integrations.csync }
+            .filter { includeUninstalled || $0.id != "agents" || Integrations.policyStore }
+            .filter { includeUninstalled || $0.id != "remote" || Integrations.csync }
+            .filter { includeUninstalled || $0.id != "tailscale" || Integrations.csync }
         // Settings lists every other tab, so it is built from the rest. Approvals
         // cannot be hidden: it is how a waiting push reaches you.
         let listed = tabs.filter { $0.id != "approvals" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
@@ -246,7 +247,7 @@ struct PolicyPanel: View {
     var unbounded = false
     /// Pins a tab for snapshots; nil follows the owner's last choice.
     var forcedTab: String? = nil
-    @ObservedObject private var heights = TabHeights.shared
+    @StateObject var heights = TabHeights()
     static let tabKey = "policyPanel.tab"
     @AppStorage(PolicyPanel.tabKey, store: AppDefaults.store) private var storedTab = "agents"
 
@@ -270,17 +271,24 @@ struct PolicyPanel: View {
 
     @Environment(\.look) private var look
 
+    private var page: SwitchboardConcern {
+        let current = current
+        let id = heights.page(for: current.id)
+        return unbounded || id == current.id ? current : concerns.first { $0.id == id } ?? current
+    }
+
     var body: some View {
+        let page = page
         VStack(spacing: 0) {
             header
             KitRule()
-            if let pinned = current.pinned { pinned }
+            if let pinned = page.pinned { pinned.disabled(page.id != current.id) }
             contentArea
                 // the palette floats over the content, so the panel never changes height for it
                 .overlay(alignment: .top) {
                     if actions.palette != nil { PaletteView().padding(.horizontal, PT.gap).padding(.top, 4) }
                 }
-            if Visibility.space(of: current.id) == "claude" { DraftBar(actions: false, policy: store) }
+            if Visibility.space(of: page.id) == "claude" { DraftBar(actions: false, policy: store) }
             KitRule()
             HintLine()
             KitRule()
@@ -298,8 +306,8 @@ struct PolicyPanel: View {
             } else {
                 // Sized to the content, up to the screen cap, so a short tab
                 // does not leave the popover padded with space.
-                TabStage(tab: current.id, content: current.content)
-                    .frame(width: PT.width, height: min(max(heights.of(current.id), 120), PT.maxHeight))
+                TabStage(tab: current.id, content: current.content, heights: heights)
+                    .frame(width: PT.width, height: min(max(heights.height(for: current.id), 120), PT.maxHeight))
                     .scrollContentFrame(local: true)
             }
     }
@@ -332,8 +340,13 @@ struct PolicyPanel: View {
                 ForEach(outside.filter { $0.id != "approvals" }) { c in headerButton(c) }
             }
             .frame(height: sc(42))
-            LineNav(spaces: navSpaces, space: Visibility.space(of: aimed.id), tab: aimed.id,
+            let destinations = navSpaces
+            // Let the station row and the viewport change height in the same update.
+            let landedSpace = Visibility.space(of: page.id)
+            let stationRow = destinations.first { $0.id == landedSpace }.map { $0.tabs.count > 1 } ?? false
+            LineNav(spaces: destinations, space: Visibility.space(of: aimed.id), tab: aimed.id,
                      ringedSpace: keys.zone == .spaces ? keys.spacePick : nil, ringedTabs: keys.zone == .tabs,
+                     stationRow: stationRow,
                      pickSpace: pickSpace, pickTab: pickTab, scrollSpaces: scrollSpaces, scrollTabs: scrollTabs)
             if keys.jumping && !unbounded { jumpStrip.padding(.top, 6) }
             if actions.showHints { HintStrip().padding(.top, 6) }
@@ -466,11 +479,6 @@ struct PolicyPanel: View {
     }
 
     @ObservedObject private var drafts = Drafts.shared
-    @State private var busySince: Date?
-    private var tabBusy: Bool {
-        let readsMachine = current.id == "system" || current.id == "remote" || current.id == "tailscale" || SystemTabView.groupHome.values.contains(current.id)
-        return store.catalogReading.contains(current.id) || (readsMachine && store.systemRefreshing)
-    }
 
     /// The build's id from Info.plist (26-Dec-11_14-52), or the commit for a build made before the stamp.
     static let buildStamp: String = {
@@ -482,9 +490,9 @@ struct PolicyPanel: View {
     /// "⏱ Read 2m ago   📁 ~/.claude": when the tab's data was read and what it comes from.
     /// Either half is left out when the tab has nothing true to put there.
     /// The age is redrawn by the panel's 30-second ticker, which runs only while the panel is open.
-    private var restingFacts: some View {
+    private func restingFacts(_ read: Date?) -> some View {
         HStack(spacing: sc(12)) {
-            if let d = current.readAt() {
+            if let d = read {
                 HStack(spacing: 5) {
                     Image(systemName: "stopwatch").font(.sbIcon(9))
                     Text("Read " + age(d)).monospacedDigit()
@@ -506,17 +514,51 @@ struct PolicyPanel: View {
     private var footer: some View {
         Group {
             if Visibility.space(of: current.id) == "claude", !drafts.changed.isEmpty { DraftActions(policy: store).transition(.opacity) }
-            else { restingFooter.transition(.opacity) }
+            else {
+                ReadProgress(current: current, store: store, heights: heights, content: restingFooter)
+                    .id(current.id).transition(.opacity)
+            }
         }
         .padding(.horizontal, PT.gap)
         .frame(height: sc(34))      // one height, so a first change does not move the panel
         .animation(Motion.fast, value: drafts.changed.isEmpty)
-        .onChange(of: tabBusy) { busy in busySince = busy ? Date() : nil }
     }
 
-    private var restingFooter: some View {
+    // Only this tab's footer needs to hear that a read started or finished without changes.
+    private struct ReadProgress<Content: View>: View {
+        let current: SwitchboardConcern
+        @ObservedObject var store: PolicyStore
+        let heights: TabHeights
+        let content: (Date?, Date?) -> Content
+        @State private var busySince: Date?
+        @State private var lastRead: Date?
+
+        private var busy: Bool {
+            let id = current.id
+            let machine = ["system", "remote", "tailscale"].contains(id) || SystemTabView.groupHome.values.contains(id)
+            return store.catalogReading.contains(id) || (machine && store.systemRefreshing)
+        }
+
+        var body: some View {
+            content(busySince, lastRead ?? current.readAt())
+                .onChange(of: busy, initial: true) { _, reading in
+                    busySince = reading ? busySince ?? Date() : nil
+                }
+                .onReceive(store.catalogProgress) { id in
+                    guard id == current.id, heights.presented else { return }
+                    lastRead = current.readAt()
+                    busySince = busy ? busySince ?? Date() : nil
+                }
+                .onReceive(heights.reopened) {
+                    lastRead = current.readAt()
+                    busySince = busy ? Date() : nil
+                }
+        }
+    }
+
+    private func restingFooter(_ busySince: Date?, _ read: Date?) -> some View {
         HStack(spacing: 6) {
-            restingFacts
+            restingFacts(read)
             Spacer(minLength: 4)
             // A Machine read can take a minute; the spinner says the click was heard.
             if let since = busySince { PendingMark(since: since, help: "Reading") }
@@ -674,6 +716,8 @@ private struct ScopeRow: View {
 
 struct SystemTabView: View {
     @ObservedObject var store: PolicyStore
+    @Environment(\.arrival) private var arrival
+    @State private var version = 0
     /// Which of the store's group lists this tab draws with the shared rows.
     enum Source: Equatable { case machine, remote, tailscale, approvals, catalog(String) }
     var source: Source = .machine
@@ -764,9 +808,11 @@ struct SystemTabView: View {
     }
 
     var body: some View {
-        let sections = sections
+        // A desk section follows the same list even though it has no tab header.
+        let catalogVersion = version
+        let sections = MainWatch.timed("sections: \(tabID)") { self.sections }
         VStack(alignment: .leading, spacing: PT.gap) {
-            if only == nil { TabShapeHeader(tab: tabID, store: store) }
+            if only == nil { TabShapeHeader(tab: tabID, store: store, version: catalogVersion) }
             if sections.isEmpty { emptyLine.padding(.horizontal, 4) }
             // the Session group shows at once, so the tab is never empty while the first read runs
             else if case .machine = source, !store.systemReadOnce { ReadingStatus(state: .loading).padding(.horizontal, 4) }
@@ -790,6 +836,13 @@ struct SystemTabView: View {
         // a tab's first read lands as its sections arrive; later reads change values in place
         .animation(Motion.slow, value: sections.isEmpty)
         .padding(PT.gap)
+        .onReceive(store.catalogChanges) { tabs in
+            if tabs.contains(tabID), arrival?.active != false { version = store.catalogVersions[tabID] ?? 0 }
+        }
+        .onReceive(arrival?.resumed ?? PassthroughSubject<Void, Never>()) {
+            version = store.catalogVersions[tabID] ?? 0
+        }
+        .onAppear { version = store.catalogVersions[tabID] ?? 0 }
     }
 }
 
@@ -797,6 +850,7 @@ struct SystemTabView: View {
 struct TabShapeHeader: View {
     let tab: String
     @ObservedObject var store: PolicyStore
+    var version = 0
 
     var body: some View {
         let shape = TabShapes.of(tab, store: store)
@@ -1662,9 +1716,11 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     private var panelScroll: Any?
     private var panelMiddle: Any?
     private var panelKeys: Any?
+    private let panelHeights = TabHeights()
     /// The app in front when a key opened the panel; Escape hands the keyboard back to it.
     private var cameFrom: NSRunningApplication?
     private var pageWatch: AnyCancellable?
+    private var hookWatch: AnyCancellable?
     private var countWatch: AnyCancellable?
     /// A Now page pinned to the desktop shares the hover card's badges; they refresh while it is up.
     private var deskBadges: [String: AnyCancellable] = [:]
@@ -1698,7 +1754,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             out += NotesWaiting.badges(inbox: NotesInbox.shared, notes: NotesStore.shared.notes, ringer: ReminderRinger.shared)
         }
         if chosen.contains(.problems) {
-            out += problemList.enumerated().map { StatusBadge(problem: $1, index: $0) }
+            out += (problemList + Problem.hooks(in: store)).enumerated().map { StatusBadge(problem: $1, index: $0) }
         }
         let down = chosen.contains(.services) ? appServicesDown() : []
         if !down.isEmpty {
@@ -1737,6 +1793,14 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         item.autosaveName = "switchboard"
         store.liveDirs = liveDirs
         store.requestSystemRefresh = requestSystemRefresh
+        hookWatch = store.catalogChanges.filter { $0.contains("rules") }
+            .map { [store] _ in Problem.hooks(in: store) }
+            .prepend(Problem.hooks(in: store)).removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                guard let self, self.store.hoverItems.contains(.problems),
+                      self.peek?.isShown == true || !self.deskBadges.isEmpty else { return }
+                self.quick.badges = self.statusBadges()
+            }
         if let b = item.button {
             b.image = switchboardGlyph()
             b.target = self
@@ -1791,7 +1855,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             SessionsStore.shared.start()
         }
         concerns = SwitchboardConcerns.all(policy: store, usage: usage, lights: lights, controls: controls)
-        let host = NSHostingController(rootView: ScaledRoot { PolicyPanel(concerns: concerns, store: store) }.panelSurface())
+        let heights = panelHeights
+        let host = NSHostingController(rootView: ScaledRoot { PolicyPanel(concerns: concerns, store: store, heights: heights) }.panelSurface())
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
         popover.behavior = PanelPin.shared.on ? .applicationDefined : .transient
@@ -2128,6 +2193,23 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
             return true
         }
         if reg.handle(e) { return true }
+        if let tab = panelHeights.preparing, reg.palette == nil {
+            // The bars still take navigation immediately. A page key must never
+            // run the old page's action while both sets of rows are registered.
+            let keys = PanelKeys.shared
+            if (keys.zone == .spaces || keys.zone == .tabs),
+               [kVK_LeftArrow, kVK_RightArrow].contains(Int(e.keyCode)), zoneKey(e) { return true }
+            let order = tabOrder
+            let move = PanelNav.move(e, current: currentTab, tabs: order.tabs, spaces: order.spaces, jumping: keys.jumping)
+            if case .tab(let next)? = move { switchTab(next); return true }
+            if move == PanelNav.Move.none { return true }
+            panelHeights.afterPreparation { [weak self, weak window = e.window] in
+                guard let self, let window, self.popover.isShown, self.currentTab == tab,
+                      window === self.popover.contentViewController?.view.window else { return }
+                if !self.handleKey(e) { window.sendEvent(e) }
+            }
+            return true
+        }
         // before the panel's own ⌘F, which would leave the note for the search box
         if KeyRouter.find(e, space: ScrollTargets.space, tab: currentTab) == true { return true }
         if zoneKey(e) { return true }
@@ -2199,7 +2281,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // keeps ringing until its Stop is pressed (owner: it stopped after a few seconds).
         TimerStore.shared.checkNotifications()
         let t0 = Date()
-        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        panelHeights.presented = true
+        MainWatch.timed("open panel") { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
         popover.contentViewController?.view.window?.makeKey()
         dlog("policy panel shown in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
         NotesSync.shared.sync()
@@ -2207,7 +2290,9 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // background (a Codex re-ask only when its cache is stale).
         store.reload()
         // A tab hidden in Settings is never refreshed, so it costs nothing.
-        concerns.filter { !store.hiddenTabs.contains($0.id) }.forEach { $0.refresh() }
+        MainWatch.timed("refresh on open") {
+            concerns.filter { !store.hiddenTabs.contains($0.id) }.forEach { $0.refresh() }
+        }
         // Keep countdowns honest while open, and pick up changes made elsewhere.
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -2264,6 +2349,10 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        panelHeights.presented = false
+        // Ordering the window out can leave the slider mounted without a mouse-up.
+        Drafts.shared.finishSlide(in: ScrollTargets.space)
+        panelHeights.dropKeys()
         TabAim.shared.settle()
         // a section opened by a jump goes back to how the owner left it
         FoldMemory.shared.clearReveals()

@@ -39,6 +39,7 @@ struct LineNav: View {
     var ringedSpace: String?
     /// Whether the keyboard is on the row of stations.
     var ringedTabs = false
+    var stationRow: Bool?
     let pickSpace: (String) -> Void
     let pickTab: (String) -> Void
     var scrollSpaces: (Int) -> Void = { _ in }
@@ -56,10 +57,12 @@ struct LineNav: View {
             }
             // scrolling over the spaces moves between them, each opening on its last-used tab
             .scrollSteps("panel.spaces") { scrollSpaces($0) }
-            if tabs.count > 1, let space {
+            if stationRow != false, tabs.count > 1, let space {
                 StationLine(tabs: tabs, current: station, space: space, ringed: ringedTabs, pick: pickTab)
                     // scrolling over the tab row moves along it, without changing space
                     .scrollSteps("panel.tabs") { scrollTabs($0) }
+            } else if stationRow == true {
+                Color.clear.frame(height: sc(31)).accessibilityHidden(true)
             }
         }
         .animation(Motion.fast, value: space)

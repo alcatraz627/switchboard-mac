@@ -605,7 +605,6 @@ struct PaceTab: View {
                 }
             }
             if let m = store.current, !m.hours.isEmpty { reading(m, s) }
-            running
             if s.mode != "off" { blocks(s) }
             KitFoldSection(title: "Slowing down", icon: "tortoise",
                            words: "over \(Self.fmt(s.ramp)) points" + (s.daily > 0 ? ", \(Self.fmt(s.daily)) a day" : "")) {
@@ -616,6 +615,8 @@ struct PaceTab: View {
                     }
                 }
             }
+            // A first edit must not push any of the sliders away from the pointer.
+            running
         }
         .padding(PT.gap)
         .onAppear { store.refresh(now: Date()) }

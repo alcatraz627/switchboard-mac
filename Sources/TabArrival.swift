@@ -4,7 +4,17 @@
 // a tab's rows come in a screenful first and the rest a few at a time (`Arrival`), so
 // no tab ever holds the app while it is drawn.
 
+import Combine
 import SwiftUI
+
+private func afterPanelCommit(_ work: @escaping () -> Void) {
+    // AppKit can still be committing the panel after the page's layout returns.
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                      false, 3_000_001) { _, _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.001, execute: work)
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+}
 
 // ── Which tab is being moved to ─────────────────────────────────────────────
 
@@ -61,6 +71,18 @@ final class TabAim: ObservableObject {
 /// One tab's queue of rows. The first screenful is drawn at once; what is further down follows in
 /// order, one group a frame, with room between for clicks and scrolls.
 final class Arrival: ObservableObject {
+    // A kept host is still alive outside the window. Only its own return should wake it.
+    let resumed = PassthroughSubject<Void, Never>()
+    var active = true {
+        didSet {
+            if active && !oldValue {
+                resumed.send()
+                if queued { tick() }
+            }
+        }
+    }
+    var preparing = false
+    var tab = ""
     /// One group of rows waiting to be drawn.
     final class Turn: ObservableObject {
         @Published fileprivate(set) var here: Bool
@@ -73,10 +95,11 @@ final class Arrival: ObservableObject {
     static let group = 6
     static let frame: TimeInterval = 0.016
 
-    /// True while rows are still to come.
-    var busy: Bool { !waiting.isEmpty }
-    /// Goes up each time the last waiting rows have been drawn.
-    @Published private(set) var settled = 0
+    /// The last group can add children during layout. Wait for the empty turn after it.
+    var busy: Bool { queued }
+    /// Announces when the last waiting rows have been drawn.
+    let settled = PassthroughSubject<Void, Never>()
+    fileprivate var measuredHeight: CGFloat?
     private var queued = false
     private var waiting: [(turn: Turn, inside: ObjectIdentifier?, rows: Int)] = []
     private var spent = 0
@@ -108,22 +131,28 @@ final class Arrival: ObservableObject {
     private func tick() {
         guard !ticking else { return }
         ticking = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.frame) { [weak self] in
+        let draw = { [weak self] in
             guard let self else { return }
             self.ticking = false
+            guard self.active else { self.spent = 0; return }
             if self.waiting.isEmpty {
                 self.spent = 0
-                if self.queued { self.queued = false; self.settled += 1 }
+                if self.queued { self.queued = false; self.settled.send() }
                 return
             }
-            // small groups come in together, up to one full group a frame
-            var room = Self.group
+            MainWatch.mark("draw rows: \(self.tab)")
+            var room = self.preparing ? 2 * Self.group : Self.group
             repeat {
                 let next = self.waiting.removeFirst()
                 next.turn.here = true
                 room -= next.rows
             } while room > 0 && (self.waiting.first.map { $0.rows <= room } ?? false)
             self.tick()
+        }
+        if preparing {
+            afterPanelCommit(draw)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.frame, execute: draw)
         }
     }
 }
@@ -195,18 +224,100 @@ struct KitRows<Item: Identifiable, Row: View>: View {
 
 // ── Tabs that stay once drawn ───────────────────────────────────────────────
 
-/// How tall each tab's content is. The panel takes a tab's last height the moment it opens, so it
-/// changes size once instead of growing with the rows.
+/// Keep the previous page and its size together until the new rows have been measured.
 final class TabHeights: ObservableObject {
-    static let shared = TabHeights()
-    @Published private var known: [String: CGFloat] = [:]
-    private var last: CGFloat = 0
+    private var known: [String: CGFloat] = [:]
+    private var viewport: (tab: String, height: CGFloat)?
+    let objectWillChange = ObservableObjectPublisher()
+    private(set) var visible: String?
+    private(set) var preparing: String?
+    private var fallback: DispatchWorkItem?
+    private var showWithoutHeight = false
+    private let fallbackDelay: TimeInterval
+    weak var currentQueue: Arrival?
+    let reopened = PassthroughSubject<Void, Never>()
+    var presented = true {
+        didSet {
+            currentQueue?.active = presented
+            if presented && !oldValue { reopened.send() }
+        }
+    }
+    private var keys: [() -> Void] = []
 
-    func of(_ tab: String) -> CGFloat { known[tab] ?? last }
+    init(fallbackDelay: TimeInterval = 0.4) {
+        self.fallbackDelay = fallbackDelay
+    }
+
+    func prepare(_ tab: String) {
+        guard preparing != tab else { return }
+        cancelPreparation()
+        preparing = tab
+        // A slow page can appear in the old viewport while its exact size is still pending.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.preparing == tab, self.known[tab] == nil else { return }
+            self.objectWillChange.send()
+            self.showWithoutHeight = true
+        }
+        fallback = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + fallbackDelay, execute: work)
+    }
+
+    func cancelPreparation() {
+        fallback?.cancel()
+        fallback = nil
+        preparing = nil
+        showWithoutHeight = false
+        keys.removeAll()
+    }
+
+    func afterPreparation(_ key: @escaping () -> Void) { keys.append(key) }
+    func dropKeys() { keys.removeAll() }
+
+    func didShow(_ tab: String) {
+        visible = tab
+        if let height = known[tab] { viewport = (tab, height) }
+        let waiting = keys
+        cancelPreparation()
+        // Let the old rows unregister before a key can act on the new page.
+        if !waiting.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                guard self?.visible == tab, self?.preparing == nil else { return }
+                waiting.forEach { $0() }
+            }
+        }
+    }
+
+    func page(for tab: String) -> String {
+        known[tab] == nil ? viewport?.tab ?? visible ?? tab : tab
+    }
+
+    func height(for tab: String) -> CGFloat { known[tab] ?? viewport?.height ?? 0 }
+
+    func canShow(_ tab: String) -> Bool {
+        visible == nil || known[tab] != nil || (preparing == tab && showWithoutHeight)
+    }
+
+    // A long desk list can fill in below the fold once the viewport has its final height.
+    // Smaller groups wait for the complete page, including the last controls on Appetite.
+    func report(_ tab: String, _ height: CGFloat, busy: Bool) {
+        if busy {
+            guard preparing == tab, tab == "notes" || tab == "saved", height >= PT.maxHeight else { return }
+        }
+        set(tab, height)
+    }
+
+    // Eviction happens during layout and never changes the page on screen.
+    func discard(_ tab: String) { known[tab] = nil }
 
     func set(_ tab: String, _ h: CGFloat) {
-        last = h
-        if known[tab] != h { known[tab] = h }
+        guard known[tab] != h else { return }
+        let resizeVisible = visible == tab && preparing == nil
+        if preparing == tab || visible == nil ||
+            (resizeVisible && (viewport?.tab != tab || min(height(for: tab), PT.maxHeight) != min(h, PT.maxHeight))) {
+            objectWillChange.send()
+        }
+        known[tab] = h
+        if resizeVisible { viewport = (tab, h) }
     }
 }
 
@@ -217,34 +328,85 @@ final class TabHeights: ObservableObject {
 struct TabStage: NSViewRepresentable {
     let tab: String
     let content: AnyView
+    @ObservedObject var heights: TabHeights
 
     func makeNSView(context: Context) -> StageView { StageView() }
-    func updateNSView(_ v: StageView, context: Context) { v.show(tab, content) }
+    func updateNSView(_ v: StageView, context: Context) { v.show(tab, content, heights) }
 
     final class StageView: NSView {
-        private var kept: [String: NSHostingView<KeptTab>] = [:]
+        private final class PageHost: NSHostingView<KeptTab> {
+            override func layout() {
+                MainWatch.timed("layout: \(rootView.tab)") { super.layout() }
+            }
+        }
+        private var kept: [String: PageHost] = [:]
         private(set) var open: String?
+        private weak var heights: TabHeights?
         private var recent: [String] = []
         private static let most = 4
         override var isFlipped: Bool { true }
 
-        func show(_ tab: String, _ content: AnyView) {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            heights?.preparing == nil ? super.hitTest(point) : nil
+        }
+
+        func show(_ tab: String, _ content: AnyView, _ heights: TabHeights) {
+            self.heights = heights
+            if let preparing = heights.preparing, preparing != tab {
+                kept[preparing]?.removeFromSuperview()
+                kept[preparing] = nil
+                heights.discard(preparing)
+                heights.cancelPreparation()
+            }
             guard tab != open else { return }
-            if let open { kept[open]?.removeFromSuperview() }
-            let first = open == nil
-            open = tab
+            let ready = heights.canShow(tab)
+            if kept[tab] == nil, kept.count >= Self.most, let old = recent.first {
+                recent.removeFirst()
+                MainWatch.timed("release page: \(old)") { kept[old] = nil }
+                heights.discard(old)
+            }
             let host = kept[tab] ?? {
-                let h = NSHostingView(rootView: KeptTab(tab: tab, content: content))
+                MainWatch.mark("build page: \(tab)")
+                let arrival = Arrival()
+                arrival.tab = tab
+                arrival.preparing = !ready
+                let h = PageHost(rootView: KeptTab(tab: tab, content: content, heights: heights, arrival: arrival))
                 h.sizingOptions = []   // the panel sizes the stage; the tab only fills it
                 h.autoresizingMask = [.width, .height]
                 kept[tab] = h
                 return h
             }()
-            host.frame = bounds
-            addSubview(host)
+            host.alphaValue = ready ? 1 : 0
+            // The selection can draw its chrome before the new page asks AppKit for layout.
+            if !ready {
+                guard heights.preparing != tab else { return }
+                heights.prepare(tab)
+                host.rootView.arrival.preparing = true
+                host.rootView.arrival.active = true
+                afterPanelCommit { [weak self, weak host, weak heights] in
+                    guard let self, let host, heights?.preparing == tab, host.superview == nil else { return }
+                    host.frame = self.bounds
+                    self.addSubview(host)
+                }
+                return
+            }
+            if host.superview == nil {
+                host.frame = bounds
+                addSubview(host)
+            }
+            MainWatch.mark("show page: \(tab)")
+            if let open {
+                kept[open]?.rootView.arrival.active = false
+                kept[open]?.removeFromSuperview()
+            }
+            host.rootView.arrival.preparing = false
+            heights.currentQueue = host.rootView.arrival
+            host.rootView.arrival.active = heights.presented
+            let first = open == nil
+            open = tab
+            heights.didShow(tab)
             recent.removeAll { $0 == tab }
             recent.append(tab)
-            while recent.count > Self.most { kept[recent.removeFirst()] = nil }
             guard !first, !Motion.reduced else { return }
             // the fade is drawn by the window server, so it costs the app nothing
             host.wantsLayer = true
@@ -262,12 +424,21 @@ struct TabStage: NSViewRepresentable {
 struct KeptTab: View {
     let tab: String
     let content: AnyView
-    @StateObject private var arrival = Arrival()
+    let heights: TabHeights
+    let arrival: Arrival
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
-                content.background(HeightReport(tab: tab, arrival: arrival))
+                content
+            }
+            // Read the size the scroll view already computed for its content.
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, height in
+                arrival.measuredHeight = height
+                heights.report(tab, height, busy: arrival.busy)
+            }
+            .onReceive(arrival.settled) {
+                if let height = arrival.measuredHeight { heights.report(tab, height, busy: false) }
             }
             // a link that lands on a row brings it into view, then the row flashes
             .onReceive(Reveal.shared.$key) { k in
@@ -280,6 +451,7 @@ struct KeptTab: View {
             // the row the keyboard moved to stays in view, scrolled no further than needed
             .onReceive(FocusScroll.shared.$key) { k in
                 guard let k, isOpen else { return }
+                if tab == "notes", k.hasPrefix("note-") { arrival.finish() }
                 DispatchQueue.main.async { withAnimation(Motion.fast) { proxy.scrollTo(k) } }
             }
         }
@@ -290,23 +462,6 @@ struct KeptTab: View {
     }
 
     private var isOpen: Bool { AppDefaults.store.string(forKey: PolicyPanel.tabKey) ?? "agents" == tab }
-
-    private struct HeightReport: View {
-        let tab: String
-        @ObservedObject var arrival: Arrival
-
-        var body: some View {
-            GeometryReader { g in
-                let h = g.size.height, done = !arrival.busy
-                Color.clear
-                    .onAppear { if done { report(h) } }
-                    // the height handed over, not `h`: this closure may still hold the one from before the change
-                    .onChange(of: [h, CGFloat(arrival.settled)]) { _, now in if !arrival.busy { report(now[0]) } }
-            }
-        }
-
-        private func report(_ h: CGFloat) { TabHeights.shared.set(tab, h) }
-    }
 }
 
 // ── Probe ───────────────────────────────────────────────────────────────────
@@ -350,5 +505,118 @@ func probeArrival() -> [String] {
     let late = arrival.turn(rows: 10)
     arrival.finish()
     check("a jump to a row brings everything in", late.here)
+    let sizes = TabHeights()
+    sizes.set("a", 200)
+    sizes.didShow("a")
+    sizes.set("b", 500)
+    sizes.discard("b")
+    check("rebuilding a page keeps the visible page until its own measurement", sizes.page(for: "b") == "a")
+    sizes.set("b", 500)
+    check("even an unchanged height releases the rebuilt page", sizes.page(for: "b") == "b" && sizes.height(for: "b") == 500)
+    sizes.prepare("slow")
+    var received = ""
+    sizes.afterPreparation { received += "old" }
+    wait(0.2)
+    sizes.prepare("missing")
+    sizes.afterPreparation { received += "new" }
+    wait(0.25)
+    check("a replacement cancels the first timeout and keeps its own wait", !sizes.canShow("slow") && !sizes.canShow("missing") && received.isEmpty)
+    sizes.prepare("missing")
+    wait(0.25)
+    check("a page without a measurement appears at the previous size",
+          sizes.canShow("missing") && sizes.page(for: "missing") == "a" && sizes.height(for: "missing") == 200)
+    sizes.didShow("missing")
+    wait(0.02)
+    check("only the current page receives its waiting key", received == "new", received)
+    sizes.discard("a")
+    check("the fallback keeps the last viewport even if its page was evicted",
+          sizes.page(for: "missing") == "a" && sizes.height(for: "missing") == 200)
+    sizes.report("missing", 200, busy: false)
+    check("a late measurement keeps the real height and hands over the chrome",
+          sizes.page(for: "missing") == "missing" && sizes.height(for: "missing") == 200)
+    sizes.prepare("early")
+    sizes.set("early", 310)
+    wait(0.45)
+    check("a real measurement wins over the timeout", sizes.height(for: "early") == 310)
+    let long = TabHeights()
+    long.didShow("agents")
+    long.prepare("notes")
+    long.report("notes", PT.maxHeight - 1, busy: true)
+    check("a partial desk list waits until the viewport is full", long.page(for: "notes") == "agents")
+    long.report("notes", PT.maxHeight, busy: true)
+    check("the last offscreen rows do not delay a full viewport", long.page(for: "notes") == "notes")
+    long.prepare("appetite")
+    long.report("appetite", PT.maxHeight + 1, busy: true)
+    check("Appetite waits for its last model", long.page(for: "appetite") == "agents")
+    long.cancelPreparation()
+    let short = TabHeights()
+    short.set("agents", 200)
+    short.didShow("agents")
+    var sizeChanges = 0
+    let sizeWatch = short.objectWillChange.sink { sizeChanges += 1 }
+    short.prepare("timers")
+    short.report("timers", 150, busy: true)
+    check("a partially measured short page holds the old viewport", short.page(for: "timers") == "agents" && sizeChanges == 0)
+    short.report("timers", 320, busy: true)
+    short.report("timers", 320, busy: false)
+    short.didShow("timers")
+    short.report("timers", 320, busy: false)
+    withExtendedLifetime(sizeWatch) {
+        check("the last batch publishes the short page's final height once", short.height(for: "timers") == 320 && sizeChanges == 1)
+    }
+    let paused = Arrival()
+    _ = paused.turn(rows: Arrival.screenful)
+    let waiting = paused.turn(rows: 2)
+    long.currentQueue = paused
+    long.presented = false
+    wait(0.06)
+    check("a closed panel suspends the remaining rows", !waiting.here)
+    long.presented = true
+    wait(0.08)
+    check("the remaining rows finish when it opens again", waiting.here && !paused.busy)
+    let hidden = Arrival()
+    hidden.preparing = true
+    var completions = 0
+    let completionWatch = hidden.settled.sink { completions += 1 }
+    _ = hidden.turn(rows: Arrival.screenful)
+    let hiddenRows = hidden.turn(rows: Arrival.group)
+    check("a hidden batch waits for the current turn", !hiddenRows.here && hidden.busy)
+    wait(0.12)
+    withExtendedLifetime(completionWatch) {
+        check("a hidden batch draws and publishes completion once", hiddenRows.here && !hidden.busy && completions == 1)
+    }
+
+    let kept = TabHeights()
+    kept.set("scroll-a", 880)
+    kept.set("scroll-b", 120)
+    let rect = NSRect(x: -4_000, y: -4_000, width: PT.width, height: 200)
+    let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+    let stage = TabStage.StageView(frame: NSRect(origin: .zero, size: rect.size))
+    window.contentView = stage
+    Front.show(window)
+    defer { window.orderOut(nil) }
+    let list = AnyView(VStack(spacing: 0) {
+        ForEach(0..<40) { i in Text("Row \(i)").frame(height: 22) }
+    })
+    func scrollView(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+    }
+    stage.show("scroll-a", list, kept)
+    wait(0.1)
+    if let scroll = scrollView(in: stage) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 210))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        wait(0.05)
+        let before = scroll.contentView.bounds.origin.y
+        stage.show("scroll-b", AnyView(Text("Short page")), kept)
+        wait(0.05)
+        stage.show("scroll-a", list, kept)
+        wait(0.1)
+        let returned = scrollView(in: stage)
+        check("a kept page returns at the same scroll position",
+              before > 1 && returned === scroll && abs(scroll.contentView.bounds.origin.y - before) < 1)
+    } else {
+        check("the kept page mounts a native scroll view", false)
+    }
     return lines
 }

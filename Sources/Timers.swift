@@ -384,75 +384,7 @@ private struct TimersList: View {
                 RowFailure(message: e, dismiss: { timers.loadError = nil })
             }
             LeadsTab { TimerTrack(timers: timers) }
-            // New timer: a name, a colour, then when. Enter in the name opens "when".
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    // the timer's colour, the same dot a note wears; a timer always has one
-                    ColorDot(selection: $color, allowNone: false, size: si(10))
-                    TextField("Label, or \"25m tea\" to start at once", text: $label).textFieldStyle(.plain).font(PT.label)
-                        .focused($focused)
-                        // "25m tea" starts straight away; a plain name opens the picker
-                        .onSubmit {
-                            if let (sec, name) = TimerShorthand.parse(label) {
-                                start(name, color ?? "blue", Date().addingTimeInterval(sec)); label = ""
-                            } else { picking = true }
-                        }
-                        .onExitCommand { focused = false }
-                        .inputBox(focused: focused)
-                        .onChange(of: focused) { f in if f { nav.focus = .field } }
-                        // ↑ from the first timer hands the label the keyboard again
-                        .onChange(of: nav.focus) { f in if f == .field, !focused { focused = true } }
-                    WhenButton(title: "Start a timer for", presets: WhenPreset.timer,
-                               onPick: { d, _ in start(label, color ?? "blue", d); label = "" },
-                               isOpen: $picking) {
-                        Label("Start", systemImage: "timer").font(.sb(11.5, weight: .medium))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(timerColor(color ?? "blue").opacity(0.25)))
-                    }
-                    .help("Pick a length; it starts at once")
-                }
-                // the run-on choice, the templates every device shares, then the last few timers, to start again in one click
-                FlowLayout(spacing: 5) {
-                    runOnPicker
-                    ForEach(runs.templates) { t in
-                        Button { start(t.label, t.color.isEmpty ? "blue" : t.color, Date().addingTimeInterval(Double(t.minutes) * 60), template: t.id) } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bookmark").font(.sbIcon(9.5))
-                                Text("\(clock(Double(t.minutes) * 60)) \(t.label)").font(.sb(10.5))
-                            }
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Capsule().fill(timerColor(t.color.isEmpty ? "blue" : t.color).opacity(0.2)))
-                        }
-                        .buttonStyle(.plain).help("Start \(t.label) for \(clock(Double(t.minutes) * 60)) on \(device == Runs.other ? "the phone" : "this Mac")")
-                        .contextMenu { Button { runs.removeTemplate(t.id) } label: { Label("Remove template", systemImage: "trash") } }
-                    }
-                    ForEach(timers.recent, id: \.self) { r in
-                        Button { start(r.label, r.color, Date().addingTimeInterval(r.seconds)) } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.clockwise").font(.sbIcon(9.5))
-                                Text("\(clock(r.seconds)) \(r.label)").font(.sb(10.5))
-                            }
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(Capsule().fill(timerColor(r.color).opacity(0.2)))
-                        }
-                        .buttonStyle(.plain).help("Start \(r.label) again for \(clock(r.seconds))")
-                        .contextMenu {
-                            Button { runs.saveTemplate(label: r.label, minutes: max(1, Int((r.seconds / 60).rounded())), color: r.color) } label: {
-                                Label("Save as template", systemImage: "bookmark")
-                            }
-                        }
-                    }
-                }
-                if let n = runs.notice {
-                    Label(n, systemImage: "info.circle").font(PT.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 4)
-            .onAppear {
-                // the new timer's label gets the keyboard, unless a timer is being renamed
-                guard InputRules.focusNewInput(editing: EditingState.shared.timer) else { return }
-                DispatchQueue.main.async { focused = true }
-            }
+            InTurn(rows: Arrival.screenful) { composer }
             if timers.notificationsOff {
                 RowFailure(message: "macOS has Switchboard's notifications off, so a timer rings here with no banner.",
                            retry: {
@@ -501,6 +433,78 @@ private struct TimersList: View {
         }
         .padding(PT.gap)
         .onAppear { runs.reload() }
+    }
+
+    private var composer: some View {
+        // New timer: a name, a colour, then when. Enter in the name opens "when".
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                // the timer's colour, the same dot a note wears; a timer always has one
+                ColorDot(selection: $color, allowNone: false, size: si(10))
+                TextField("Label, or \"25m tea\" to start at once", text: $label).textFieldStyle(.plain).font(PT.label)
+                    .focused($focused)
+                    // "25m tea" starts straight away; a plain name opens the picker
+                    .onSubmit {
+                        if let (sec, name) = TimerShorthand.parse(label) {
+                            start(name, color ?? "blue", Date().addingTimeInterval(sec)); label = ""
+                        } else { picking = true }
+                    }
+                    .onExitCommand { focused = false }
+                    .inputBox(focused: focused)
+                    .onChange(of: focused) { f in if f { nav.focus = .field } }
+                    // ↑ from the first timer hands the label the keyboard again
+                    .onChange(of: nav.focus) { f in if f == .field, !focused { focused = true } }
+                WhenButton(title: "Start a timer for", presets: WhenPreset.timer,
+                           onPick: { d, _ in start(label, color ?? "blue", d); label = "" },
+                           isOpen: $picking) {
+                    Label("Start", systemImage: "timer").font(.sb(11.5, weight: .medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(timerColor(color ?? "blue").opacity(0.25)))
+                }
+                .help("Pick a length; it starts at once")
+            }
+            // the run-on choice, the templates every device shares, then the last few timers, to start again in one click
+            FlowLayout(spacing: 5) {
+                runOnPicker
+                ForEach(runs.templates) { t in
+                    Button { start(t.label, t.color.isEmpty ? "blue" : t.color, Date().addingTimeInterval(Double(t.minutes) * 60), template: t.id) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bookmark").font(.sbIcon(9.5))
+                            Text("\(clock(Double(t.minutes) * 60)) \(t.label)").font(.sb(10.5))
+                        }
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(timerColor(t.color.isEmpty ? "blue" : t.color).opacity(0.2)))
+                    }
+                    .buttonStyle(.plain).help("Start \(t.label) for \(clock(Double(t.minutes) * 60)) on \(device == Runs.other ? "the phone" : "this Mac")")
+                    .contextMenu { Button { runs.removeTemplate(t.id) } label: { Label("Remove template", systemImage: "trash") } }
+                }
+                ForEach(timers.recent, id: \.self) { r in
+                    Button { start(r.label, r.color, Date().addingTimeInterval(r.seconds)) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.clockwise").font(.sbIcon(9.5))
+                            Text("\(clock(r.seconds)) \(r.label)").font(.sb(10.5))
+                        }
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(timerColor(r.color).opacity(0.2)))
+                    }
+                    .buttonStyle(.plain).help("Start \(r.label) again for \(clock(r.seconds))")
+                    .contextMenu {
+                        Button { runs.saveTemplate(label: r.label, minutes: max(1, Int((r.seconds / 60).rounded())), color: r.color) } label: {
+                            Label("Save as template", systemImage: "bookmark")
+                        }
+                    }
+                }
+            }
+            if let n = runs.notice {
+                Label(n, systemImage: "info.circle").font(PT.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 4)
+        .onAppear {
+            // the new timer's label gets the keyboard, unless a timer is being renamed
+            guard InputRules.focusNewInput(editing: EditingState.shared.timer) else { return }
+            DispatchQueue.main.async { focused = true }
+        }
     }
 }
 
