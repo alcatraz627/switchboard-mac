@@ -18,7 +18,7 @@ enum ShapeMac {
         let services = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "runtime" }
         return TabShape(
             focal: nextRuns(groups, now: store.now).map { f in
-                { AnyView(VStack(spacing: sc(8)) { SchedulesFocal(facts: f); KitDayTrack(runs: dayRuns(groups, now: store.now), now: store.now) }) }
+                { AnyView(VStack(spacing: sc(8)) { SchedulesFocal(facts: f); KitDayClock(jobs: clockJobs(groups), now: store.now) }) }
             },
             summary: { scheduleSummary(groups, services: services) },
             plan: { join($0, tab: "schedules").map(scheduleSection) })
@@ -71,15 +71,16 @@ enum ShapeMac {
         }
     }
 
-    /// Every run in the next day: once for a job with a time, every hour for one that comes round hourly.
-    static func dayRuns(_ groups: [SystemGroup], now: Date) -> [KitDayTrack.Run] {
-        groups.flatMap { g in g.rows.flatMap { r -> [KitDayTrack.Run] in
-            guard let t = r.phone["next_run"] as? Int else { return [] }
-            let first = Date(timeIntervalSince1970: TimeInterval(t)), hourly = g.title == "Hourly"
-            return (0..<(hourly ? 24 : 1)).map { first.addingTimeInterval(Double($0) * 3600) }
-                .filter { $0 > now && $0.timeIntervalSince(now) < 86_400 }
-                .map { KitDayTrack.Run(name: r.label, at: $0, hourly: hourly, failing: r.broken) }
-        } }.sorted { $0.at < $1.at }
+    /// Every job with a time of its own, for the clock. A click on one opens its section and lands on its row.
+    static func clockJobs(_ groups: [SystemGroup]) -> [KitDayClock.Job] {
+        groups.flatMap { g in g.rows.compactMap { r -> KitDayClock.Job? in
+            guard let t = r.phone["next_run"] as? Int else { return nil }
+            // a failing job sits in a section of its own, so its words say how often it runs
+            let cadence = r.note.components(separatedBy: " · ").first ?? ""
+            return KitDayClock.Job(name: r.label, cadence: cadence, at: Date(timeIntervalSince1970: TimeInterval(t)),
+                                   outer: cadence.hasPrefix("daily") || cadence.hasPrefix("hourly"), hourly: cadence.hasPrefix("hourly"), failing: r.broken,
+                                   open: go("schedules", home("schedules", g.title), [r]))
+        } }
     }
 
     // ── Services ────────────────────────────────────────────────────────────

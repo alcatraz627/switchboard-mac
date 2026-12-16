@@ -192,83 +192,153 @@ struct KitDeviceLine: View {
     }
 }
 
-/// The next 24 hours of runs: a station for each, a small tick for the ones that come round every hour.
-struct KitDayTrack: View {
-    struct Run: Equatable { let name: String, at: Date, hourly: Bool, failing: Bool }
-    let runs: [Run]
+/// The day as a clock with midnight on top: daily jobs on the outer ring, weekly, monthly and one-off ones on the
+/// inner, and the hourly ones as ticks. A dot is faint when its job does not run in the next 24 hours.
+struct KitDayClock: View {
+    struct Job: Equatable {
+        let name: String, cadence: String, at: Date
+        let outer: Bool, hourly: Bool, failing: Bool
+        var open: () -> Void = {}
+        static func == (a: Job, b: Job) -> Bool {
+            a.name == b.name && a.cadence == b.cadence && a.at == b.at && a.outer == b.outer && a.hourly == b.hourly && a.failing == b.failing
+        }
+    }
+    let jobs: [Job]
     let now: Date
     @State private var over: Int?
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     @Environment(\.colorScheme) private var scheme
 
+    private static let outer = 90.0, inner = 51.0, step = 11.0, side = 272.0
+
+    /// The time of day as a share of the way round, 0 at midnight.
+    static func turn(_ d: Date) -> Double {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: d)
+        return (Double(c.hour ?? 0) + Double(c.minute ?? 0) / 60) / 24
+    }
+    /// How far out each dot stands, so jobs a few minutes apart stay separate: up to three deep on either ring.
+    static func places(_ jobs: [Job]) -> [(turn: Double, radius: Double)] {
+        var out = jobs.map { (turn: turn($0.at), radius: $0.outer ? outer : inner) }
+        for ring in [true, false] {
+            let on = jobs.indices.filter { jobs[$0].outer == ring && !jobs[$0].hourly }.sorted { out[$0].turn < out[$1].turn }
+            let base = ring ? outer : inner
+            var last: [Double] = []
+            for i in on {
+                var row = 0
+                while row < last.count, (out[i].turn - last[row]) * 2 * .pi * base < step { row += 1 }
+                row = min(row, 2)
+                if row < last.count { last[row] = out[i].turn } else { last.append(out[i].turn) }
+                out[i].radius = base + Double(row) * step
+            }
+        }
+        return out
+    }
     private func tone(_ t: Tone) -> Color { Color(nsColor: scheme == .dark ? t.dark : t.light) }
-    private func x(_ d: Date, _ w: CGFloat) -> CGFloat { CGFloat(d.timeIntervalSince(now) / 86400) * w }
+    private static func point(_ turn: Double, _ r: Double, _ mid: CGPoint, _ k: CGFloat) -> CGPoint {
+        let a = turn * 2 * .pi
+        return CGPoint(x: mid.x + CGFloat(r * sin(a)) * k, y: mid.y - CGFloat(r * cos(a)) * k)
+    }
+    private func soon(_ j: Job) -> Bool { j.at > now && j.at.timeIntervalSince(now) < 86_400 }
+    private var next: Job? { jobs.filter { $0.at > now }.min { $0.at < $1.at } }
 
     var body: some View {
+        let places = Self.places(jobs), k = sc(100) / 100
         KitCard(board: true) {
-            VStack(spacing: sc(2)) {
+            VStack(spacing: 0) {
                 GeometryReader { g in
-                    Canvas { ctx, size in draw(&ctx, size) }
-                        .contentShape(Rectangle())
-                        .onContinuousHover { p in
-                            var hit: Int?
-                            if case .active(let l) = p {
-                                hit = runs.indices.filter { !runs[$0].hourly }.min { abs(x(runs[$0].at, g.size.width) - l.x) < abs(x(runs[$1].at, g.size.width) - l.x) }
-                                if let h = hit, abs(x(runs[h].at, g.size.width) - l.x) > 12 { hit = nil }
+                    let mid = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+                    ZStack {
+                        Canvas { ctx, _ in draw(&ctx, mid, k, places) }
+                            .contentShape(Rectangle())
+                            .onContinuousHover { p in
+                                var hit: Int?
+                                if case .active(let l) = p { hit = nearest(l, mid, k, places) }
+                                if over != hit { over = hit }
                             }
-                            if over != hit { over = hit }
+                            .onTapGesture { l in if let i = nearest(l, mid, k, places) { jobs[i].open() } }
+                        ForEach(0..<8, id: \.self) { h in
+                            Text(String(format: "%02d", h * 3)).font(.sb(9)).monospacedDigit().foregroundStyle(look.faint.color)
+                                .position(Self.point(Double(h) / 8, 127, mid, k))
                         }
-                }
-                .frame(height: sc(50))
-                ZStack {
-                    GeometryReader { g in
-                        ForEach(hours, id: \.self) { h in
-                            Text(String(format: "%02d", Calendar.current.component(.hour, from: h))).font(.sb(9)).monospacedDigit().foregroundStyle(look.faint.color)
-                                .position(x: x(h, g.size.width), y: sc(7))
-                        }
-                    }
-                    .opacity(over == nil ? 1 : 0)
-                    if let o = over, runs.indices.contains(o) {
-                        Text("\(runs[o].at.formatted(date: .omitted, time: .shortened))  \(runs[o].name)").font(PT.caption).monospacedDigit()
-                            .foregroundStyle(runs[o].failing ? look.word(.stop).color : Color.secondary).lineLimit(1)
+                        .allowsHitTesting(false)
+                        middle.position(mid).allowsHitTesting(false)
                     }
                 }
-                .frame(height: sc(14))
+                .frame(height: sc(Self.side))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(jobs.filter { soon($0) && !$0.hourly }.count) jobs in the next 24 hours")
+                KitRule()
+                HStack(spacing: sc(12)) {
+                    Text("Outer: daily"); Text("Inner: weekly or less"); Text("Faint: after 24h")
+                }
+                .font(PT.caption).foregroundStyle(.secondary).frame(height: sc(28))
             }
-            .padding(.horizontal, sc(12)).padding(.vertical, sc(8))
         }
     }
 
-    /// Every third hour of the clock inside the day drawn, clear of both ends.
-    private var hours: [Date] {
-        let cal = Calendar.current
-        guard let next = cal.nextDate(after: now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) else { return [] }
-        return (0..<24).compactMap { cal.date(byAdding: .hour, value: $0, to: next) }
-            .filter { cal.component(.hour, from: $0) % 3 == 0 && (1200...85200).contains($0.timeIntervalSince(now)) }
+    private func nearest(_ l: CGPoint, _ mid: CGPoint, _ k: CGFloat, _ places: [(turn: Double, radius: Double)]) -> Int? {
+        func far(_ i: Int) -> CGFloat { let p = Self.point(places[i].turn, places[i].radius, mid, k); return hypot(p.x - l.x, p.y - l.y) }
+        return jobs.indices.filter { !jobs[$0].hourly }.min { far($0) < far($1) }.flatMap { far($0) < 12 * k ? $0 : nil }
     }
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
-        let c = tone(look.line(lineSpace)), base = size.height - 7
-        for s in stride(from: CGFloat(3), to: size.width, by: 8) {
-            ctx.fill(Path(CGRect(x: s, y: base - 4, width: 1.5, height: 10)), with: .color(tone(look.trackSleeper)))
+    /// The job under the pointer, or the next one.
+    private var middle: some View {
+        let j = over.flatMap { jobs.indices.contains($0) ? jobs[$0] : nil } ?? next
+        return VStack(spacing: 1) {
+            if let j {
+                Text(over == nil ? "next" : j.cadence).foregroundStyle(.secondary)
+                Text(j.at.formatted(date: .omitted, time: .shortened)).font(PT.figure(20)).foregroundStyle(j.failing ? look.word(.stop).color : Color.primary)
+                Text(j.name).foregroundStyle(.secondary)
+            }
         }
-        for y in [base - 2.5, base + 3.5] { ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(tone(look.trackRail))) }
-        for r in runs where r.hourly {
-            ctx.fill(Path(CGRect(x: x(r.at, size.width) - 0.75, y: base - 7, width: 1.5, height: 7)), with: .color(c.opacity(0.45)))
+        .font(.sb(10)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center).frame(width: sc(84))
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, _ mid: CGPoint, _ k: CGFloat, _ places: [(turn: Double, radius: Double)]) {
+        let c = tone(look.line(lineSpace)), bed = tone(look.boardFill), stop = tone(look.aspect.stop)
+        func at(_ turn: Double, _ r: Double) -> CGPoint { Self.point(turn, r, mid, k) }
+        func spoke(_ turn: Double, _ a: Double, _ b: Double) -> Path { Path { $0.move(to: at(turn, a)); $0.addLine(to: at(turn, b)) } }
+        for r in [Self.outer, Self.inner] {
+            for f in [-3.0, 3.0] {
+                let q = CGFloat(r + f) * k
+                ctx.stroke(Path(ellipseIn: CGRect(x: mid.x - q, y: mid.y - q, width: q * 2, height: q * 2)), with: .color(tone(look.trackRail)), lineWidth: 1)
+            }
+            let n = Int(2 * .pi * r / 8)
+            for i in 0..<n { ctx.stroke(spoke(Double(i) / Double(n), r - 5, r + 5), with: .color(tone(look.trackSleeper)), lineWidth: 1.5) }
         }
-        // runs close together stand one above the other
-        var last: [CGFloat] = []
-        for (i, r) in runs.enumerated() where !r.hourly {
-            let px = x(r.at, size.width)
-            var row = 0
-            while row < last.count, px - last[row] < 11 { row += 1 }
-            if row < 3 { if row < last.count { last[row] = px } else { last.append(px) } }
-            let y = base - 12 - CGFloat(min(row, 2)) * 10, big: CGFloat = over == i ? 10 : 8
-            let dot = Path(ellipseIn: CGRect(x: px - big / 2, y: y - big / 2, width: big, height: big))
-            ctx.fill(Path(CGRect(x: px - 0.5, y: y, width: 1, height: base - y)), with: .color(Color.secondary.opacity(0.5)))
-            ctx.fill(dot, with: .color(r.failing ? tone(look.aspect.stop) : over == i ? c : tone(look.boardFill)))
-            ctx.stroke(dot, with: .color(r.failing ? tone(look.aspect.stop) : c), lineWidth: 2)
+        // an hourly job is a tick at its minute of every hour, inside the outer ring
+        for j in jobs where j.hourly {
+            let minute = Self.turn(j.at) * 24
+            for h in 0..<24 { ctx.stroke(spoke((Double(h) + minute - minute.rounded(.down)) / 24, Self.outer - 12, Self.outer - 6), with: .color(c.opacity(0.45)), lineWidth: 1.5) }
+        }
+        ctx.stroke(spoke(Self.turn(now), Self.inner - 8, Self.outer + 30), with: .color(Color.primary.opacity(0.75)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        for (i, j) in jobs.enumerated() where !j.hourly {
+            let p = at(places[i].turn, places[i].radius), r: CGFloat = (over == i ? 5.5 : 4) * k, dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            let on = soon(j) || over == i
+            // the ring's rails must not show through an empty dot
+            ctx.fill(dot, with: .color(Color(nsColor: .windowBackgroundColor)))
+            ctx.fill(dot, with: .color(j.failing ? stop.opacity(on ? 1 : 0.5) : over == i ? c : bed))
+            ctx.stroke(dot, with: .color((j.failing ? stop : c).opacity(on ? 1 : 0.4)), lineWidth: 2)
         }
     }
+}
+
+func probeDayClock() -> [String] {
+    func line(_ name: String, _ ok: Bool) -> String { "\(ok ? "ok  " : "FAIL") \(name)" }
+    func job(_ h: Int, _ m: Int, outer: Bool = true) -> KitDayClock.Job {
+        .init(name: "\(h)", cadence: "", at: Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date())!, outer: outer, hourly: false, failing: false)
+    }
+    // a busy early morning, as the real one is
+    let night = KitDayClock.places([job(3, 0), job(3, 15), job(3, 45), job(4, 0), job(4, 15), job(4, 30), job(5, 0)])
+    func gap(_ a: (turn: Double, radius: Double), _ b: (turn: Double, radius: Double)) -> Double {
+        (a.radius * a.radius + b.radius * b.radius - 2 * a.radius * b.radius * cos((a.turn - b.turn) * 2 * .pi)).squareRoot()
+    }
+    let closest = night.indices.flatMap { i in night.indices.filter { $0 > i }.map { gap(night[i], night[$0]) } }.min() ?? 0
+    let p = KitDayClock.places([job(0, 0), job(6, 0), job(3, 0), job(3, 15), job(3, 30), job(3, 0, outer: false)])
+    return [
+        line("midnight is at the top of the clock and 06:00 a quarter round", p[0].turn == 0 && p[1].turn == 0.25),
+        line("jobs minutes apart stand clear of each other", closest >= 10),
+        line("and the two rings never push each other", p[5].radius < p[2].radius && p[1].radius == p[2].radius),
+    ]
 }
