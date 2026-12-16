@@ -132,6 +132,8 @@ case "$MODE" in
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>$INSTALL_APP/Contents/MacOS/$APP_NAME</string></array>
   <key>RunAtLoad</key><true/>
+  <!-- An app, not a background daemon: without this macOS slows it down first when the Mac is busy. -->
+  <key>ProcessType</key><string>Interactive</string>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
