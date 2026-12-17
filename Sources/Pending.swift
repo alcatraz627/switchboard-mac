@@ -56,6 +56,18 @@ extension Drafts {
                 })
             }
         }
+        for key in ruled {
+            guard let next = rules(key), let saved = SettingRules.shared.settings[key] else { continue }
+            func words(_ row:WhenRow) -> String {
+                let each = row.rules.map { r in (r.enabled ? "" : "Off ")+SettingRules.word(r.value,key)+" if "+r.when.label+(r.snooze.map { " asleep until "+whenTime($0.until) } ?? "") }
+                let all = each.isEmpty ? "No rules" : each.joined(separator:" · ")
+                return all+(row.snooze.map { " asleep until "+whenTime($0.until) } ?? "")
+            }
+            let section = key.contains("usage5h") || key.hasSuffix("watch_5h") ? "5 hours" : key.contains("fable") ? "Fable" : "Week"
+            out.append(PendingEdit(id:"pol-"+key,tab:"usage",section:section,name:section+" · "+(Names.usageRows[key] ?? saved.label),old:words(saved.row),new:words(next)) {
+                self.discardRules(key)
+            })
+        }
         let labels = ["ops.subagent_model":"Usual sub-agent","ops.workflow_size":"Biggest team",
                       "keepwarm.due_min":"Keep-warm check","keepwarm.max_pings":"Keep-warm ping limit","keepwarm.friction_m":"Cold start cost",
                       "keepwarm.compact_margin_pct":"Checkpoint margin","keepwarm.band_weight_pct":"Return chance",

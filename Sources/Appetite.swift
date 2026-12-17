@@ -146,16 +146,16 @@ final class LeansStore: ObservableObject {
         take(doc?.rows.map(\.lean))
     }
 
-    func reload() {
+    func reload(_ then: (() -> Void)? = nil) {
         if let board {
             queue.async {
                 let result = try? board.load()
-                DispatchQueue.main.async { self.receive(result) }
+                DispatchQueue.main.async { self.receive(result); then?() }
             }
             return
         }
-        if CommandLine.arguments.contains("--snapshot") { take(Self.read()); return }
-        queue.async { let rows = Self.read(); DispatchQueue.main.async { self.take(rows) } }
+        if CommandLine.arguments.contains("--snapshot") { take(Self.read()); then?(); return }
+        queue.async { let rows = Self.read(); DispatchQueue.main.async { self.take(rows); then?() } }
     }
 
     /// Makes the saved list equal to `new`, against what is stored at that moment. `done` gets the first complaint, or nil.

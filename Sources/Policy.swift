@@ -66,6 +66,12 @@ struct PolicyItem: Identifiable, Equatable {
     var id: String { key }
     var isDefault: Bool { value == defaultValue }
 
+    /// The same setting with another value in its control, for one whose value a rule is standing in for.
+    func showing(_ v: PolicyValue) -> PolicyItem {
+        PolicyItem(key: key, label: label, group: group, help: help, kind: kind, value: v, defaultValue: defaultValue, source: source,
+                   globalValue: globalValue, projectValue: projectValue, projectScoped: projectScoped, snooze: snooze)
+    }
+
     /// A setting that lives on a tab of the Usage space, beside the picture it acts on, and so not on Permissions.
     static func isUsageLimit(_ item: PolicyItem) -> Bool { item.group == "Limits" || onUsageTabs.contains(item.key) }
 

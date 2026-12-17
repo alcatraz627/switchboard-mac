@@ -29,6 +29,9 @@ extension EnvironmentValues {
 struct KitRowDecor {
     var mark: KitMark = .none
     var indent = false
+    /// A line under the name, and something at the row's end such as a chevron, for a row the group draws more under.
+    var detail: String?
+    var tail: AnyView?
 }
 
 private struct KitRowDecorKey: EnvironmentKey { static let defaultValue = KitRowDecor() }
@@ -41,8 +44,8 @@ extension EnvironmentValues {
 
 extension View {
     /// Rows inside this view get a mark and an indent unless they bring their own.
-    func kitRowDecor(mark: KitMark = .none, indent: Bool = false) -> some View {
-        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent))
+    func kitRowDecor(mark: KitMark = .none, indent: Bool = false, detail: String? = nil, tail: AnyView? = nil) -> some View {
+        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent, detail: detail, tail: tail))
     }
 }
 
@@ -544,7 +547,7 @@ struct KitRow<Control: View, Slot: View>: View {
                 }
                 if reservesState { stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1) }
                 slotColumn(showSlot)
-                if let tail { tail }
+                if let tail = tail ?? decor.tail { tail }
             }
             .padding(.leading, KitCol.lead + (shownIndent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: KitCol.height)
@@ -617,6 +620,9 @@ struct KitRow<Control: View, Slot: View>: View {
                 Text(detail).font(PT.caption).foregroundStyle(look.faint.color)
                     .lineLimit(detailLines > 0 ? detailLines : nil).fixedSize(horizontal: false, vertical: true)
                     .selectable(textSelectable)
+            }
+            if let under = decor.detail {
+                Text(under).font(PT.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(under)
             }
             if let copies { KitCopyLine(text: copies) }
             if let note { RowNoteView(note: note) }

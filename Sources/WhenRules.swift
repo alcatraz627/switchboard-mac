@@ -107,12 +107,17 @@ struct WhenSchedule: Equatable, Codable {
     }
 }
 
+/// A Claude account this Mac has been signed in to: its organization, and the email that names it.
+struct WhenSignedIn: Equatable, Codable { var id, name: String }
+
 /// The Claude account this Mac is signed in to, or any but that one.
 struct WhenAccount: Equatable, Codable {
     var match: String?
     var except: String?
     var name: String?
     private enum CodingKeys: String, CodingKey { case match = "is", except = "not", name }
+    var id: String { match ?? except ?? "" }
+    func fits(_ id: String) -> Bool { match.map { $0 == id } ?? (except != id) }
     var label: String { (except == nil ? "Signed in as " : "Not signed in as ") + (name ?? "one account") }
 }
 
@@ -238,12 +243,20 @@ struct WhenSlice: Equatable, Codable {
 
 protocol WhenEngine {
     var readings: [String:WhenReading] { get }
+    /// Who is signed in, and everyone a rule may name. Empty where rules do not ask about accounts.
+    var account: WhenSignedIn? { get }
+    var accounts: [WhenSignedIn] { get }
     func preview(_ row:WhenRow, at now:Date) -> [WhenSlice]
+}
+extension WhenEngine {
+    var account: WhenSignedIn? { nil }
+    var accounts: [WhenSignedIn] { [] }
 }
 
 /// A preview uses supplied readings only. Never infer fresh headroom after a reset.
 struct WhenPreview: WhenEngine {
     var readings = [String:WhenReading]()
+    var account: WhenSignedIn?
     func preview(_ row:WhenRow, at now:Date) -> [WhenSlice] {
         let horizon = Calendar.current.date(byAdding:.day,value:7,to:now)!
         var cuts: Set<Date> = [now,horizon]
@@ -271,8 +284,10 @@ struct WhenPreview: WhenEngine {
             if let pause = row.snooze, t < pause.until { return WhenAnswer(value:row.base,reason:"Snoozed") }
             var missing = false
             func reason(_ term:WhenTerm) -> String? {
-                // these readings do not say who is signed in; the engine does
-                if term.account != nil { missing = true; return nil }
+                if let a = term.account {
+                    guard let account else { missing = true; return nil }
+                    return a.fits(account.id) ? a.label : nil
+                }
                 if let m = term.meter {
                     guard let fact = readings[m.id], let p = fact.percent, fact.reset.map({ t < $0 }) ?? true else { missing = true; return nil }
                     let threshold = Double(m.number)

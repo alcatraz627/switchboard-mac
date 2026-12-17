@@ -40,6 +40,16 @@ final class Drafts: ObservableObject {
             for item in library ?? [] where before.first(where:{$0.id == item.id}) != item { touched("preset-"+item.id) }
         }
     }
+    /// Rules being tried on a setting, by its key.
+    @Published private var settings: [String: WhenRow] = [:]
+    func rules(_ key: String) -> WhenRow? { settings[key].map { r in WhenRow(base: SettingRules.shared.settings[key]?.plain ?? r.base, rules: r.rules, snooze: r.snooze) } }
+    func setRules(_ key: String, _ row: WhenRow, stored: WhenRow) {
+        touched("pol-"+key)
+        settings[key] = row.rules == stored.rules && row.snooze == stored.snooze ? nil : row
+    }
+    func discardRules(_ key: String) { settings[key] = nil }
+    var ruled: [String] { settings.keys.sorted() }
+
     /// Set when the pace values are to hold only until this time.
     @Published var paceUntil: Date?
 
@@ -113,13 +123,14 @@ final class Drafts: ObservableObject {
     /// The tabs holding a change, in their order along the line.
     var changed: [String] {
         var out: [String] = []
+        if !settings.isEmpty { out.append("usage") }
         if scheduleChanged || values.keys.contains(where: Self.isPace) { out.append("pace") }
         if values.keys.contains(where: { $0.hasPrefix("keepwarm.") || $0.hasPrefix("away.") }) { out.append("keepwarm") }
         if library != nil || leans != nil || values.keys.contains(where: { $0.hasPrefix("ops.subagent") || $0.hasPrefix("ops.workflow") }) { out.append("appetite") }
         return out
     }
 
-    func reset() { if scheduleChanged { PaceStore.shared.reset() }; finishSlide(); values = [:]; leans = nil; library = nil; paceUntil = nil }
+    func reset() { if scheduleChanged { PaceStore.shared.reset() }; finishSlide(); values = [:]; settings = [:]; leans = nil; library = nil; paceUntil = nil }
 
     /// Writes everything being tried, everywhere. What could not be written stays a draft, with the reason in the bar.
     func apply(_ policy: PolicyStore) {
@@ -150,13 +161,27 @@ final class Drafts: ObservableObject {
         }
         let plain = paceUntil == nil ? values : values.filter { !Self.isPace($0.key) }
         if !plain.isEmpty { send(plain) { done in policy.setAll(plain, failure: Self.row, done: done) } }
-        if leans != nil || library != nil {
-            let l = leans ?? LeansStore.shared.leans
-            batches += 1
-            LeansStore.shared.save(l) { [weak self] complaint in
-                self?.batches -= 1
-                if let complaint { policy.failures[Self.row] = complaint }
+        // both kinds of rule live in one document, saved at the revision it was read at, so one waits for the other
+        let leansToo = leans != nil || library != nil
+        if settings.isEmpty { if leansToo { applyLeans(policy) }; return }
+        let sent = settings
+        batches += 1
+        SettingRules.shared.save(sent) { complaint in
+            if let complaint { policy.failures[Self.row] = complaint } else { for (k, v) in sent where self.settings[k] == v { self.settings[k] = nil } }
+            LeansStore.shared.reload {
+                if leansToo { self.applyLeans(policy) }
+                self.batches -= 1
             }
+            policy.reload()
+        }
+    }
+
+    private func applyLeans(_ policy: PolicyStore) {
+        batches += 1
+        LeansStore.shared.save(leans ?? LeansStore.shared.leans) { [weak self] complaint in
+            self?.batches -= 1
+            if let complaint { policy.failures[Self.row] = complaint }
+            SettingRules.shared.reload()
         }
     }
 

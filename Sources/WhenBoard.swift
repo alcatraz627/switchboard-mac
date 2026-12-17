@@ -72,22 +72,53 @@ protocol WhenBoard: WhenEngine {
     func save(_ document:WhenDocument) throws -> WhenDocument
 }
 
-/// The panel draws completed answers. New drafts ask the same evaluator on a serial queue.
+/// Finished answers for rules, kept until the saved ones change. Rules being tried are asked about on a serial queue,
+/// and `changed` runs when their answer is in.
+final class WhenPreviews {
+    private let queue = DispatchQueue(label:"when.preview",qos:.userInitiated)
+    private var generation = 0
+    private var results = [(String,WhenRow,[WhenSlice])]()
+    private var pending = [(String,WhenRow)]()
+
+    func reset(_ known:[(String,WhenRow,[WhenSlice])]) {
+        generation += 1
+        pending = []
+        results = known
+    }
+    func preview(_ row:WhenRow,for key:String = "",at now:Date,changed:@escaping ()->Void,ask:@escaping ()->[WhenSlice]?) -> [WhenSlice] {
+        if let value = results.first(where:{ $0.0 == key && $0.1 == row }) { return value.2 }
+        if !pending.contains(where:{ $0 == (key,row) }) {
+            pending.append((key,row))
+            let ticket = generation
+            queue.async {
+                let result = ask()
+                DispatchQueue.main.async {
+                    guard ticket == self.generation else { return }
+                    self.pending.removeAll { $0 == (key,row) }
+                    let failure = WhenAnswer(value:row.base,reason:"Check conditions",stale:true)
+                    self.results.append((key,row,result ?? [WhenSlice(start:now,end:now+604800,answer:failure)]))
+                    if self.results.count > 96 { self.results.removeFirst() }
+                    changed()
+                }
+            }
+        }
+        return [WhenSlice(start:now,end:now+604800,answer:WhenAnswer(value:row.base,reason:"Checking rules"))]
+    }
+}
+
+/// The panel draws completed answers. New drafts ask the same evaluator.
 final class EngineBoard: WhenBoard {
     /// Why a save was turned down. `stale` when the saved rules moved on since they were read.
     struct Refusal: Error { let message: String; var stale = false }
-    private let queue = DispatchQueue(label:"when.preview",qos:.userInitiated)
-    private var generation = 0
-    private var results = [(WhenRow,[WhenSlice])]()
-    private var pending = [WhenRow]()
+    private let previews = WhenPreviews()
     var readings = [String:WhenReading]()
     private(set) var stamp: String?
-    private static func encode<T:Encodable>(_ input:T) throws -> Data {
+    static func encode<T:Encodable>(_ input:T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
         return try encoder.encode(input)
     }
-    private static func request<T:Decodable>(_ verb:String,_ input:Data? = nil) throws -> T {
+    static func request<T:Decodable>(_ verb:String,_ input:Data? = nil) throws -> T {
         let r = PolicyCLI.run(["when-board",verb],timeout:8,input:input)
         guard r.code == 0 else {
             let error = r.err.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -100,33 +131,17 @@ final class EngineBoard: WhenBoard {
     func load() throws -> WhenDocument { try Self.request("list") }
     func save(_ document:WhenDocument) throws -> WhenDocument { try Self.request("apply",Self.encode(document)) }
     func accept(_ doc:WhenDocument) {
-        generation += 1
         stamp = doc.legacy_stamp
         readings = doc.readings ?? [:]
-        pending = []
-        results = zip(doc.rows,doc.previews ?? []).map { ($0.lean.plan,$1) }
+        previews.reset(zip(doc.rows,doc.previews ?? []).map { ("",$0.lean.plan,$1) })
     }
     func preview(_ row:WhenRow,at now:Date) -> [WhenSlice] {
-        if let value = results.first(where:{ $0.0 == row }) { return value.1 }
-        if !pending.contains(row) {
-            pending.append(row)
-            let ticket = generation
-            queue.async {
-                var subject = Lean(about:"Preview")
-                subject.replace(row)
-                let data = try? Self.encode(WhenDocument.Entry(subject))
-                let result: [WhenSlice]? = data.flatMap { try? Self.request("preview",$0) }
-                DispatchQueue.main.async {
-                    guard ticket == self.generation else { return }
-                    self.pending.removeAll { $0 == row }
-                    let failure = WhenAnswer(value:row.base,reason:"Check conditions",stale:true)
-                    self.results.append((row,result ?? [WhenSlice(start:now,end:now+604800,answer:failure)]))
-                    if self.results.count > 96 { self.results.removeFirst() }
-                    LeansStore.shared.objectWillChange.send()
-                }
-            }
+        previews.preview(row,at:now,changed:{ LeansStore.shared.objectWillChange.send() }) {
+            var subject = Lean(about:"Preview")
+            subject.replace(row)
+            let data = try? Self.encode(WhenDocument.Entry(subject))
+            return data.flatMap { try? Self.request("preview",$0) }
         }
-        return [WhenSlice(start:now,end:now+604800,answer:WhenAnswer(value:row.base,reason:"Checking rules"))]
     }
 }
 

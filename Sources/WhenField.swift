@@ -4,6 +4,7 @@ struct WhenField: View {
     @Binding var term: WhenTerm
     let key: String
     let readings: [String:WhenReading]
+    var accounts = [WhenSignedIn]()
     let now: Date
     @Environment(\.look) var look
     @State private var resetOrigin:Double?
@@ -114,6 +115,17 @@ struct WhenField: View {
                     }
                 }
                 if !s.valid { Text("Check the hours, days and date order.").foregroundStyle(look.word(.caution).color) }
+            }
+            if let a = term.account {
+                HStack(spacing:sc(6)) {
+                    FormChoice(title:"Account",options:[(true,"Signed in as","person.crop.circle.badge.checkmark"),(false,"Any but","person.crop.circle.badge.xmark")],
+                               value:Binding(get:{ a.match != nil },set:{ term.account = WhenAccount(match:$0 ? a.id : nil,except:$0 ? nil : a.id,name:a.name) }))
+                    let known = accounts.contains { $0.id == a.id } ? accounts : [WhenSignedIn(id:a.id,name:a.name ?? "Another account")]+accounts
+                    FormChoice(title:"Account",options:known.map { ($0.id,$0.name,"person.crop.circle") },value:Binding(get:{ a.id },set:{ id in
+                        let name = known.first { $0.id == id }?.name
+                        term.account = WhenAccount(match:a.match == nil ? nil : id,except:a.match == nil ? id : nil,name:name)
+                    }),menu:true)
+                }
             }
             if let end = term.until {
                 HStack {

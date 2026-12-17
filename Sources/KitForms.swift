@@ -57,11 +57,13 @@ struct FormChoice<ID:Hashable>: View {
     let title:String
     let options:[(ID,String,String)]
     @Binding var value:ID
+    /// Words too long to stand side by side go in a menu however few there are.
+    var menu = false
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
     var body: some View {
         let ink = look.line(space).color
-        if options.count > 4 {
+        if menu || options.count > 4 {
             Menu {
                 ForEach(options,id:\.0) { item in
                     Button { value = item.0 } label: { Label(item.1,systemImage:item.0 == value ? "checkmark" : item.2) }

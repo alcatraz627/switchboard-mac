@@ -512,6 +512,9 @@ if let out = argAfter("--snapshot") {
         let until = Date().addingTimeInterval(12)
         while !ready() && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
+    // --rules opens the rules of one setting on the Claude tab, by its policy key
+    RuledRow.startOpen = argAfter("--rules")
+    if tab == "usage" { SettingRules.shared.reload(); wait { SettingRules.shared.known || SettingRules.shared.failure != nil } }
     if tab == "appetite" { LeansStore.shared.reload(); wait { LeansStore.shared.known || LeansStore.shared.failure != nil } }
     if tab == "pace" { PaceStore.shared.refresh(now: Date()); wait { PaceStore.shared.output != nil || PaceStore.shared.error != nil } }
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,

@@ -181,14 +181,8 @@ def read_board(doc, legacy, facts, at, prior):
             continue
         entries.append(display(row, ui.get("links", {}).get(row["id"], {})))
         previews.append(project(row, facts, at, prior.get(row["id"])) if row["rules"] else [])
-    meters = {}
-    for key, fact in facts.items():
-        if w.observation(fact, at)[1]:
-            more = fact.get("more") or {}
-            meters[key] = dict(percent=more.get("raw_percent", fact.get("value")), reset=fact.get("resets_at"),
-                               start=more.get("previous_reset"))
     return dict(version=1, revision=doc["revision"], rows=entries, library=ui.get("library"),
-                readings=meters, previews=previews, legacy_stamp=stamp(legacy))
+                readings=readings(facts, at), previews=previews, legacy_stamp=stamp(legacy))
 
 
 def stamp(legacy):
@@ -243,18 +237,53 @@ def plain_values(path, registry, now):
     return values
 
 
+def readings(facts, at):
+    """The meters that can be trusted now, as the app draws them."""
+    meters = {}
+    for key, fact in facts.items():
+        if key != w.ACCOUNT and w.observation(fact, at)[1]:
+            more = fact.get("more") or {}
+            meters[key] = dict(percent=more.get("raw_percent", fact.get("value")), reset=fact.get("resets_at"),
+                               start=more.get("previous_reset"))
+    return meters
+
+
+def week_of(row, plain, facts, now, prior=None):
+    preview = project(dict(row, base=plain), facts, now, prior) if row["rules"] else []
+    for part in preview:
+        part["answer"]["value"] = said(part["answer"]["value"])
+    return preview
+
+
 def read_settings(doc, registry, path, facts, now, prior):
     rows = {r["target"]: r for r in doc["rows"] if setting(r["target"]) and r.get("scope", "global") == "global"}
     entries = []
     for target, plain in plain_values(path, registry, now).items():
         row = rows.get(target, {"id": "setting." + target, "target": target, "rules": []})
-        preview = project(dict(row, base=plain), facts, now, prior.get(row["id"])) if row["rules"] else []
-        for part in preview:
-            part["answer"]["value"] = said(part["answer"]["value"])
         rules = [dict(display_rule(r), value=said(r["value"])) for r in row["rules"]]
         entries.append(dict(target=target, label=registry[target]["label"], plain=said(plain), rules=rules,
-                            snooze=pause(row.get("snooze")), preview=preview))
-    return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in())
+                            snooze=pause(row.get("snooze")), preview=week_of(row, plain, facts, now, prior.get(row["id"]))))
+    return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in(), readings=readings(facts, now))
+
+
+def setting_row(entry, registry, facts, now, before):
+    target = entry["target"]
+    w.require(target in registry and setting(target), "Rules are not available for this setting")
+    rules = {r["id"]: r for r in before.get("rules", [])}
+    row = w.prepare_row({"id": before.get("id", "setting." + target), "target": target, "scope": "global"}, registry)
+    row["rules"] = [rule_for(r, target, facts, now, rules.get(r["id"]), registry) for r in entry["rules"]]
+    w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
+              "Choose at most 16 distinct rules")
+    if entry.get("snooze") and entry["snooze"]["until"] > now:
+        row["snooze"] = timer_for(entry["snooze"], facts, now)
+    return row
+
+
+def try_setting(doc, data, registry, facts, now):
+    """The week ahead with these rules, saving nothing."""
+    entry = data["settings"][0]
+    before = next((r for r in doc["rows"] if r["target"] == entry["target"] and r.get("scope", "global") == "global"), {})
+    return week_of(setting_row(entry, registry, facts, now, before), meant(entry["target"], entry["base"], registry), facts, now)
 
 
 def apply_settings(doc, data, registry, facts, now):
@@ -263,20 +292,11 @@ def apply_settings(doc, data, registry, facts, now):
         raise w.Conflict("Rules changed. Reload before applying.")
     entries = {e["target"]: e for e in data["settings"]}
     w.require(len(entries) == len(data["settings"]), "Name each setting once")
-    for target in entries:
-        w.require(target in registry and setting(target), "Rules are not available for this setting")
     mine = lambda r: r["target"] in entries and r.get("scope", "global") == "global"
     old = {r["target"]: r for r in doc["rows"] if mine(r)}
     kept = [r for r in doc["rows"] if not mine(r)]
     for target, entry in entries.items():
-        before = old.get(target, {})
-        rules = {r["id"]: r for r in before.get("rules", [])}
-        row = w.prepare_row({"id": before.get("id", "setting." + target), "target": target, "scope": "global"}, registry)
-        row["rules"] = [rule_for(r, target, facts, now, rules.get(r["id"]), registry) for r in entry["rules"]]
-        w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
-                  "Choose at most 16 distinct rules")
-        if entry.get("snooze") and entry["snooze"]["until"] > now:
-            row["snooze"] = timer_for(entry["snooze"], facts, now)
+        row = setting_row(entry, registry, facts, now, old.get(target, {}))
         if row["rules"]:
             kept.append(row)
     w.require(len({r["id"] for r in kept}) == len(kept) <= 256, "Check for duplicate row IDs")
@@ -285,13 +305,17 @@ def apply_settings(doc, data, registry, facts, now):
 
 
 def run_settings(command, path, now):
-    data = json.load(sys.stdin) if command == "settings-apply" else None
+    data = json.load(sys.stdin) if command != "settings" else None
     registry = {e["key"]: e for e in w.read_json(path / "registry.json", [])}
+    meters = [{"meter": {"id": name}} for name in w.METERS]
+    if command == "settings-preview":
+        doc = w.document(path)
+        return try_setting(doc, data, registry, w.load_facts([meters, data], w.facts_root()), now)
     if data:
         w.owner_only(path)
     with w.locked(path):
         doc = w.document(path)
-        facts = w.load_facts([doc["rows"], data], w.facts_root())
+        facts = w.load_facts([doc["rows"], meters, data], w.facts_root())
         prior = w.previous_answers(w.read_json(path / "when.answers.json"), doc, now)
         w.update_timers(doc, facts, now)
         if data:
@@ -306,7 +330,7 @@ def run_settings(command, path, now):
 
 def run(command):
     path, now = w.root(), w.clock()
-    if command in ("settings", "settings-apply"):
+    if command in ("settings", "settings-preview", "settings-apply"):
         return run_settings(command, path, now)
     data = json.load(sys.stdin) if command != "list" else None
     meters = [{"meter": {"id": name}} for name in w.METERS]

@@ -4,17 +4,26 @@ struct WhenChoice: Equatable {
     var id: String
     var name: String
     var help: String
+    var icon = "equal"
     static let appetite = [
-        WhenChoice(id:"less",name:"Less",help:"Use sparingly. Still available when needed."),
+        WhenChoice(id:"less",name:"Less",help:"Use sparingly. Still available when needed.",icon:"minus"),
         WhenChoice(id:"usual",name:"Usual",help:"Leave the choice to the agent."),
-        WhenChoice(id:"more",name:"More",help:"Prefer this when it fits the job.")
+        WhenChoice(id:"more",name:"More",help:"Prefer this when it fits the job.",icon:"plus")
     ]
+}
+
+/// The numbers a rule may answer with, where the setting is a number and not one of a few words.
+struct WhenNumber: Equatable {
+    var range: ClosedRange<Double>
+    var step: Double
+    var unit: String
 }
 
 struct WhenControl: View {
     @Binding var row: WhenRow
     let key: String
     let choices: [WhenChoice]
+    var number: WhenNumber?
     let engine: any WhenEngine
     let now: Date
     @State var editing: String?
@@ -46,9 +55,11 @@ struct WhenControl: View {
                     Spacer(minLength:0)
                     Menu {
                         additions { term in insert(term) }
-                        Divider()
-                        ForEach(starters) { rule in
-                            Button(title(rule.value)+" · "+rule.when.label) { row.rules.append(rule) }
+                        if choices == WhenChoice.appetite {
+                            Divider()
+                            ForEach(starters) { rule in
+                                Button(title(rule.value)+" · "+rule.when.label) { row.rules.append(rule) }
+                            }
                         }
                     } label: { Label("Add rule",systemImage:"plus") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(row.rules.count >= 16)
@@ -88,11 +99,14 @@ struct WhenControl: View {
         ]
     }
     func insert(_ term:WhenTerm) {
-        let rule = WhenRule(value:choices.last?.id ?? row.base,when:WhenTerm(all:[term]))
+        // a rule that answers what the row already says would change nothing, so it starts on another choice
+        let other = choices == WhenChoice.appetite ? "more" : choices.first { $0.id != row.base }?.id
+        let rule = WhenRule(value:other ?? row.base,when:WhenTerm(all:[term]))
         row.rules.append(rule)
         editing = rule.id+"-0"
     }
     @ViewBuilder func additions(_ add:@escaping (WhenTerm)->Void) -> some View {
+        if let a = engine.accounts.first { Button("Account") { add(WhenTerm(account:WhenAccount(match:a.id,name:a.name))) } }
         Button("Meter") { add(WhenTerm(meter:WhenMeter(lt:70))) }
         Button("Reset") { add(WhenTerm(reset:WhenReset())) }
         Button("Hours and days") { add(WhenTerm(schedule:WhenSchedule(hours:["08:00","20:00"]))) }
@@ -161,7 +175,7 @@ struct WhenControl: View {
         let ink = look.line("claude").color
         let asleep = [rule.snooze?.until,row.snooze?.until].compactMap { $0 }.filter { $0 > now }.max()
         let fits = on && winner.map { i > $0 } == true && asleep == nil &&
-            WhenPreview(readings:readings).preview(WhenRow(base:row.base,rules:[rule]),at:now).first?.answer.winner == rule.id
+            WhenPreview(readings:readings,account:engine.account).preview(WhenRow(base:row.base,rules:[rule]),at:now).first?.answer.winner == rule.id
         return HStack(alignment:.top,spacing:sc(6)) {
             ZStack {
                 Circle().fill(look.cardFill.color)
@@ -180,8 +194,13 @@ struct WhenControl: View {
             VStack(alignment:.leading,spacing:sc(3)) {
                 HStack(spacing:sc(3)) {
                     let choice = Binding<String>(get:{ref.wrappedValue.value},set:{ref.wrappedValue.value = $0})
-                    FormChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.id == "less" ? "minus" : $0.id == "more" ? "plus" : "equal") },value:choice)
-                        .help(Text("Value when this rule wins. "+(choices.first { $0.id == rule.value }?.help ?? "")))
+                    if let number {
+                        FormDial(key:id+"-answer",title:"Answer",value:Binding(get:{Double(choice.wrappedValue) ?? 0},set:{choice.wrappedValue = PolicyValue.number($0).cli}),
+                                 range:number.range,step:number.step,unit:number.unit,integral:true,helpText:"Value when this rule wins")
+                    } else {
+                        FormChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.icon) },value:choice)
+                            .help(Text("Value when this rule wins. "+(choices.first { $0.id == rule.value }?.help ?? "")))
+                    }
                     KitToggle(isOn:Binding(get:{on},set:{enable(rule,$0)})).accessibilityLabel("Rule \(i+1)")
                         .help("Keep this rule when switched off")
                     Spacer(minLength:0)
@@ -254,7 +273,7 @@ struct WhenControl: View {
                     ref.wrappedValue = next
                     warning = nil
                 })
-                WhenField(term:field,key:token(rule.id,path),readings:readings,now:now)
+                WhenField(term:field,key:token(rule.id,path),readings:readings,accounts:engine.accounts,now:now)
                 HStack {
                     if path.count == 2 {
                         Menu("Add to group") {
@@ -345,6 +364,9 @@ struct TermMark:View {
     @Environment(\.look) var look
     var body:some View {
         let ink = look.line("claude").color
+        if term.account != nil {
+            Image(systemName:"person.crop.circle").font(.sbIcon(11)).foregroundStyle(ink).accessibilityHidden(true)
+        } else {
         Canvas { c,s in
             if let schedule = term.schedule, schedule.hours == nil {
                 for i in 0..<7 {
@@ -366,5 +388,6 @@ struct TermMark:View {
                 c.fill(Path(CGRect(x:min(s.width-2,f*s.width),y:0,width:2,height:s.height)),with:.color(ink))
             }
         }.frame(width:sc(28),height:sc(10)).accessibilityHidden(true)
+        }
     }
 }

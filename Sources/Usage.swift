@@ -328,6 +328,10 @@ struct UsageTabView: View {
             } rows: {
                 claudeSections
             }
+            .onAppear { SettingRules.shared.reload() }
+            // a switch changes the plain value, and a minute can change who is signed in
+            .onChange(of: policy.items) { _, _ in SettingRules.shared.reload() }
+            .onChange(of: policy.now) { _, _ in SettingRules.shared.reload() }
         case .codex:
             KitBoardPage {
                 UsageMeter(tab: "codex", source: "codex", windows: usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf,
@@ -372,10 +376,12 @@ struct UsageTabView: View {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_7d", mark: .symbol("eye"), divider: false)
                     KitFold(isOn("ops.usage_watch_7d")) {
-                        KitRule()
-                        ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
-                        KitRule()
-                        ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
+                        Group {
+                            KitRule()
+                            ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
+                            KitRule()
+                            ZoneSlider(id: "claude-danger", label: "Danger at", value: $usage.dangerPct, aspect: .stop)
+                        }.kitRowDecor(tail: AnyView(RuledRow.blank))
                         policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
                     }
                 }
@@ -557,7 +563,8 @@ struct UsageTabView: View {
         if let item = pol(key) {
             VStack(spacing: 0) {
                 if divider { KitRule() }
-                PolicyRowView(item: renamed(item), store: policy).kitRowDecor(mark: mark, indent: indent)
+                if part == .claude { RuledRow(item: renamed(item), policy: policy, mark: mark, indent: indent) }
+                else { PolicyRowView(item: renamed(item), store: policy).kitRowDecor(mark: mark, indent: indent) }
             }
         }
     }
