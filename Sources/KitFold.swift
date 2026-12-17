@@ -75,6 +75,7 @@ final class FoldMemory: ObservableObject {
 
     /// Sections that start folded: long or rare, and a fold still shows their count and worst lamp.
     static let defaults: Set<String> = [
+        "pace::Usual pace", "pace::Past weeks",
         "agents::Gates", "agents::Git and PRs","plugins::Plugins off", "plugins::In projects",
         "rules::Scoped rules", "rules::Hook scripts",
         "library::Knowledge", "library::Personas", "library::Parked skills", "library::Scripts",

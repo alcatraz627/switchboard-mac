@@ -348,7 +348,7 @@ struct StatusBadge: Identifiable {
     var name = ""
     var state = ""
     var detail = ""
-    /// How many wait on the owner, set on the approvals badge; the Now page's big figure reads it.
+    /// Number of pushes and asks shown on the Approvals link.
     var count = 0
 
     /// What the badge says at a moment; a countdown badge reads the time left then.
@@ -441,6 +441,8 @@ struct QuickCard: View {
     @ObservedObject var timers: TimerStore = .shared
     @ObservedObject var controls: ControlsStore
     @ObservedObject var sessions: SessionsStore = .shared
+    @ObservedObject var history: NowHistory = .shared
+    var previewEvents: [NowItem]? = nil
     let openTab: (String) -> Void
     /// Opens a tab with its search filled in, so the row a badge names is in view.
     var openSearch: (String, String) -> Void = { _, _ in }
@@ -452,8 +454,9 @@ struct QuickCard: View {
     @State private var hubFailed: String?
     /// Which header control the keyboard is on; at most one, so at most one ring.
     @FocusState private var focus: String?
-    /// The Now board shows every row instead of folding the rest behind "+N more".
+    /// The optional Status list can expand without changing the five-item board.
     @State private var boardOpen = false
+    @State private var showStatus = false
     @Environment(\.look) private var look
 
     /// A headless frame draws the card at its content's own height, to measure what the fixed height should be.
@@ -605,55 +608,96 @@ struct QuickCard: View {
     }
 
     // ── Now ─────────────────────────────────────────────────────────────────
-    /// The signal head and the count of what waits, then the board: one line per thing that needs
-    /// the owner, then shortcuts to the tabs used most. The week sits in the foot.
     private var home: some View {
         let tabs = quickLaunchTabs.filter { !policy.hiddenTabs.contains($0.id) }.prefix(6)
-        // the approvals badge is the big figure above, so the board holds the rest
         let all = state.badges.filter { $0.id != "approvals" }
         let split = QuickMetrics.boardSplit(count: all.count, open: boardOpen)
         return VStack(alignment: .leading, spacing: sc(6)) {
-            if policy.hoverItems.contains(.approvals), (state.badges.first { $0.id == "approvals" }?.count ?? 0) > 0 { focal }
-            KitFoldSection(title: "Board", count: all.isEmpty ? nil : all.count) {
-                if all.isEmpty {
-                    empty("Nothing needs you")
-                } else {
-                    KitCard(board: true) {
+            TimelineView(.periodic(from: .now, by: timers.running.isEmpty ? 10 : 1)) { tick in
+                let items = nowItems(at: tick.date)
+                KitFoldSection(title: "Board", count: items.isEmpty ? nil : items.count, lamp: items.first?.aspect) {
+                    if items.isEmpty { empty(state.badges.contains { [.waiting, .error, .warn].contains($0.kind) } ? "Nothing new" : "All quiet") }
+                    else {
                         VStack(spacing: 0) {
-                            ForEach(Array(all.prefix(split.shown).enumerated()), id: \.element.id) { i, b in
-                                if i > 0 { KitRule() }
-                                boardRow(b)
-                            }
-                            if all.count > QuickMetrics.boardLines {
-                                KitRule()
-                                KitBoardRow(lamp: .idle, name: boardOpen ? "Show fewer" : "+\(split.hidden) more",
-                                            slot: { chevron(boardOpen ? "chevron.up" : "chevron.down") })
-                                    .mark(Image(systemName: "ellipsis").font(.sbIcon(10)).foregroundStyle(.secondary))
-                                    // it opens more rows of the board, so it moves as a section does
-                                    .onTap { withAnimation(Motion.slow) { boardOpen.toggle() } }
-                                    .slotShown().rowHelp(boardOpen ? "Fold the board back" : "Show every row of the board")
-                            }
+                            ForEach(items) { item in notice(item, now: tick.date) }
                         }
                     }
                 }
             }
             links(Array(tabs))
+            HStack {
+                if !all.isEmpty {
+                    Button { showStatus.toggle() } label: {
+                        Label("Status", systemImage: showStatus ? "chevron.up" : "chevron.down")
+                    }.help("Show ongoing conditions, reminders and running timers")
+                }
+                Spacer()
+                if let n = state.badges.first(where: { $0.id == "approvals" })?.count, n > 0 {
+                    Button { state.page = .approvals } label: {
+                        Label("Approvals · \(n)", systemImage: "hand.raised")
+                    }.help("Open waiting approvals")
+                }
+            }.buttonStyle(.plain).font(PT.caption).foregroundStyle(.secondary)
+            if showStatus {
+                ForEach(all.prefix(split.shown)) { b in boardRow(b) }
+                if all.count > QuickMetrics.boardLines {
+                    Button(boardOpen ? "Show fewer" : "Show \(split.hidden) more") { boardOpen.toggle() }
+                        .buttonStyle(.link).font(PT.caption)
+                }
+            }
         }
     }
 
-    /// What waits on the owner, large: a signal head, the count on flap tiles, and the way to Approvals.
-    private var focal: some View {
-        let n = state.badges.first { $0.id == "approvals" }?.count ?? 0
-        return KitFocal(mark: .head(n > 0 ? .caution : .clear), figure: .flap(n), word: "WAITING", tall: true) {
-            Button { state.page = .approvals } label: {
-                HStack(spacing: 3) {
-                    Text("Approvals").font(.sb(12))
-                    Image(systemName: "chevron.right").font(.sbIcon(8, weight: .semibold))
-                }
-                .foregroundStyle(.secondary).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Open Approvals")
+    private func nowItems(at now: Date) -> [NowItem] {
+        if let previewEvents { return NowItem.top(previewEvents, at: now) }
+        let chosen = policy.hoverItems
+        var items = history.events.values.filter {
+            guard case let .row(tab, _) = $0.target else { return false }
+            if tab == "controls" && Visibility.sectionHidden("controls", "Bluetooth") { return false }
+            return chosen.contains(tab == "runtime" ? .services : .problems)
         }
+        if chosen.contains(.timers) {
+            items += timers.running.map { .timer(id: $0.id, title: $0.label, end: $0.fireAt) }
+        }
+        if sessions.failure == nil, let scan = sessions.lastScan, now.timeIntervalSince(scan) < 90 {
+            items += sessions.sessions.compactMap(NowItem.session)
+        }
+        for source in Self.limitSources(claude: usage.claude, codex: usage.codex) {
+            guard let date = source.asOf(usage) else { continue }
+            for window in source.windows {
+                if let item = history.limit(window, read: date, now: now) { items.append(item) }
+            }
+        }
+        return NowItem.top(items.filter {
+            if case let .row(tab, _) = $0.target { return !policy.hiddenTabs.contains(tab) }
+            return true
+        }, at: now)
+    }
+
+    private func notice(_ item: NowItem, now: Date) -> some View {
+        let age = Int(now.timeIntervalSince(item.at) / 60)
+        let word = item.rank == .timer ? clock(item.expires.timeIntervalSince(now)) :
+            item.word + (age > 0 && item.rank != .limit && item.rank != .reset ? " · \(age)m ago" : "")
+        func open() {
+            switch item.target {
+            case let .row(tab, key):
+                if tab == "runtime" || tab == "schedules" {
+                    policy.queries[tab] = item.name
+                    policy.queries[tab + "::scope"] = "all"
+                }
+                openReveal(tab, key)
+            case let .session(id):
+                if let s = sessions.sessions.first(where: { $0.id == id }) {
+                    SessionActions.openTranscript(s) { hubFailed = $0 }
+                }
+            }
+        }
+        return KitBoardRow(lamp: item.aspect, name: item.name, state: word,
+                           tint: item.aspect == .idle || item.aspect == .clear ? nil : item.aspect,
+                           slot: { chevron("chevron.right") })
+            .onTap(open).slotShown().slotWidth(sc(16)).rowHelp(item.name + " · " + word)
+            .background(RoundedRectangle(cornerRadius: sc(8)).fill(look.word(.stop).color.opacity(item.rank == .failed ? 0.09 : 0)))
+            .onMiddleClick("now-" + item.id, space: state.space, open)
     }
 
     private func boardRow(_ b: StatusBadge) -> some View {
@@ -846,7 +890,7 @@ struct QuickCard: View {
             }
             .padding(.horizontal, sc(12)).frame(height: QuickMetrics.row)
         }
-        .onAppear { usage.loadClaude() }
+        .onAppear { if previewEvents == nil { usage.loadClaude() } }
     }
 
     /// One of the foot's waiting lines: a row, or "+N more" in the last when more wait.
@@ -1069,69 +1113,9 @@ struct QuickCard: View {
     }
 
     // ── Controls ────────────────────────────────────────────────────────────
-    /// Volume and brightness as sliders, Wi-Fi and Bluetooth as switches; the full set is the Controls tab.
     private var controlsPage: some View {
-        let nothing = controls.volume == nil && controls.brightness == nil && controls.wifiOn == nil && controls.btOn == nil
-        return VStack(alignment: .leading, spacing: sc(6)) {
-            if !nothing {
-                KitCard {
-                    VStack(spacing: 0) {
-                        if let v = controls.volume {
-                            levelRow(icon: controls.muted == true ? "speaker.slash.fill" : "speaker.wave.2.fill", name: "Volume", value: v,
-                                     text: controls.muted == true ? "muted" : "\(Int((v * 100).rounded()))%", dim: controls.muted == true) { controls.setVolume($0) }
-                        }
-                        if let b = controls.brightness {
-                            if controls.volume != nil { KitRule() }
-                            levelRow(icon: "sun.max.fill", name: "Display", value: b, text: "\(Int((b * 100).rounded()))%") { controls.setBrightness($0) }
-                        }
-                        if let on = controls.wifiOn {
-                            if controls.volume != nil || controls.brightness != nil { KitRule() }
-                            switchItem(on ? "wifi" : "wifi.slash", "Wi-Fi", on, busy: controls.busy.contains("wifi")) { new in
-                                if !new && !confirmOff("Turn Wi-Fi off?", "Everything on this Mac that uses the network loses it, including remote sessions.") { return }
-                                controls.setWiFi(new)
-                            }
-                        }
-                        if let on = controls.btOn {
-                            if controls.volume != nil || controls.brightness != nil || controls.wifiOn != nil { KitRule() }
-                            switchItem("dot.radiowaves.left.and.right", "Bluetooth", on, busy: controls.busy.contains("bluetooth")) { new in
-                                if !new && !confirmOff("Turn Bluetooth off?", "A Bluetooth keyboard, mouse or headphones disconnect at once.") { return }
-                                controls.setBluetooth(new)
-                            }
-                        }
-                    }
-                }
-            } else if controls.loaded {
-                empty("This Mac reports no volume, brightness, Wi-Fi or Bluetooth control to switch.")
-            } else {
-                ReadingStatus(state: .loading)
-            }
-        }
-        .onAppear { controls.load(devices: false) }
-    }
-
-    private func switchItem(_ icon: String, _ title: String, _ on: Bool, busy: Bool = false, set: @escaping (Bool) -> Void) -> some View {
-        // the card is narrow, so the switch takes only the room it needs and the name keeps the rest
-        KitRow(mark: .symbol(icon), name: title, state: KitState(on ? "On" : "Off", dim: !on),
-               control: { KitToggle(isOn: Binding(get: { on }, set: set), disabled: busy) })
-            .controlWidth(sw(44))
-    }
-
-    /// The same question the Controls tab asks before switching something off that cuts a connection.
-    private func confirmOff(_ title: String, _ detail: String) -> Bool {
-        let a = NSAlert()
-        a.messageText = title; a.informativeText = detail; a.alertStyle = .warning
-        a.addButton(withTitle: "Turn off"); a.addButton(withTitle: "Cancel")
-        Front.activate()
-        return a.runModal() == .alertFirstButtonReturn
-    }
-
-    private func levelRow(icon: String, name: String, value: Float, text: String, dim: Bool = false,
-                          set: @escaping (Float) -> Void) -> some View {
-        KitRow(mark: .symbol(icon), name: name, state: KitState(text, dim: dim), control: {
-            KitSlider(value: Binding(get: { Double(value) }, set: { set(Float($0)) }))
-                .scrollSteps("q-level-" + icon, inContent: true, card: state.space, stepper: .slider()) { st in set(sliderStep(value, by: -st)) }
-        })
-        .controlWidth(sw(100))
+        ControlCards(controls: controls, card: state.space)
+            .onAppear { if !Front.quiet { controls.load(devices: controls.mac.devices != nil) } }
     }
 
     // ── Local models ────────────────────────────────────────────────────────
@@ -1369,12 +1353,215 @@ struct BulbLevel: View {
     let name: String, key: String
     var card: String?
     var off: String?
+    var map = false
 
     var body: some View {
         KitLevelBar(name: name, icon: bulb.on ? "lightbulb.fill" : "lightbulb", level: Double(bulb.dimming), on: bulb.on && bulb.reachable,
                     word: bulb.reachable ? off ?? "Off" : "Not answering", enabled: bulb.reachable, key: key, card: card,
+                    height: map ? 36 : 30,
+                    hint: map ? "\(bulb.title) · Click to switch, drag or scroll to dim. Ordered by name, not distance." : "Click on or off, drag or scroll to dim",
+                    face: map ? { value, lit in AnyView(BulbLens(bulb: bulb, level: value, lit: lit)) } : nil,
                     toggle: { if !lights.busy.contains(bulb.mac) { lights.set(bulb, ["state=\(bulb.on ? "off" : "on")"]) } },
                     // dragging a light that is off turns it on at that level
-                    set: { v in lights.set(bulb, (bulb.on ? [] : ["state=on"]) + ["dimming=\(Int(v))"]) })
+                    set: { v in lights.set(bulb, (bulb.on ? [] : ["state=on"]) + ["dimming=\(Int(v))"]) },
+                    input: lights.adjustment(bulb.mac))
     }
+}
+
+/// An item has a destination and a deadline. A refresh of the same condition never renews it.
+struct NowItem: Identifiable, Equatable {
+    enum Rank: Int { case failed, down, waiting, limit, timer, disconnected, recovered, finished, reset }
+    enum Destination: Equatable { case row(String, String), session(String) }
+    let id: String
+    let name: String
+    let word: String
+    let rank: Rank
+    let at: Date
+    let expires: Date
+    let target: Destination
+
+    var aspect: Aspect {
+        switch rank {
+        case .failed, .down: return .stop
+        case .waiting, .limit, .disconnected: return .caution
+        case .recovered, .finished, .reset: return .clear
+        case .timer: return .idle
+        }
+    }
+
+    static func top(_ items: [Self], at now: Date) -> [Self] {
+        var seen = Set<String>()
+        return Array(items.filter { $0.at <= now && now < $0.expires }.sorted {
+            if $0.rank != $1.rank { return $0.rank.rawValue < $1.rank.rawValue }
+            if $0.at != $1.at { return $0.rank == .timer ? $0.at < $1.at : $0.at > $1.at }
+            return $0.id < $1.id
+        }.filter { seen.insert($0.id).inserted }.prefix(5))
+    }
+
+    static func timer(id: String, title: String, end: Date) -> Self {
+        Self(id: "timer-" + id, name: title.isEmpty ? "Timer" : title, word: "Due", rank: .timer,
+             at: end.addingTimeInterval(-120), expires: end, target: .row("timers", "timer-" + id))
+    }
+
+    static func session(_ s: LiveSession) -> Self? {
+        guard let date = s.since, !s.title.isEmpty, s.attention == .needsYou ||
+                (s.attention == .idle && !s.lastReply.isEmpty) else { return nil }
+        let waiting = s.attention == .needsYou
+        return Self(id: "session-" + s.id, name: s.title, word: waiting ? "Waiting for you" : "Replied",
+                    rank: waiting ? .waiting : .finished, at: date, expires: date.addingTimeInterval(waiting ? 900 : 300),
+                    target: .session(s.id))
+    }
+
+    static func limit(_ window: UsageWindow, tab: String, threshold: Int, read: Date, now: Date) -> Self? {
+        guard let end = window.resetsAt, read <= now, now.timeIntervalSince(read) < 900,
+              end > now, window.pct >= threshold else { return nil }
+        let reset = end.timeIntervalSince(now) <= 600
+        let name = (tab == "codex" ? "Codex " : "Claude ") + window.label.lowercased()
+        let word = reset ? "Resets in \(Int(ceil(end.timeIntervalSince(now)/60)))m" : "\(window.pct)% used"
+        return Self(id: "limit-" + window.id, name: name, word: word, rank: reset ? .reset : .limit,
+                    at: reset ? end.addingTimeInterval(-600) : read, expires: end, target: .row(tab, "meter-" + tab))
+    }
+}
+
+/// Keep the last observation even after its notice expires. Missing evidence never means recovery.
+final class NowHistory: ObservableObject {
+    static let shared = NowHistory()
+    private var bad: [String: Bool] = [:]
+    @Published private(set) var events: [String: NowItem] = [:]
+
+    private var crossings: [String: NowItem] = [:]
+
+    func observeLimits(usage: UsageStore, policy: PolicyStore, now: Date) {
+        let meter = UsageTabView(part: .claude, usage: usage, policy: policy)
+        for source in QuickCard.limitSources(claude: usage.claude, codex: usage.codex) {
+            guard let read = source.asOf(usage) else { continue }
+            for window in source.windows {
+                let thresholds = meter.thresholds(for: window)
+                let threshold = thresholds.posts.first(where: { $0.hold })?.pct ?? thresholds.danger
+                let item = NowItem.limit(window, tab: source.name == "Claude" ? "usage" : "codex",
+                                         threshold: max(1, threshold - 3), read: read, now: now)
+                if window.pct < max(1, threshold - 3) { crossings[window.id] = nil }
+                if let item, crossings[window.id]?.expires != item.expires { crossings[window.id] = item }
+            }
+        }
+        objectWillChange.send()
+    }
+
+    func limit(_ w: UsageWindow, read: Date, now: Date) -> NowItem? {
+        guard let first = crossings[w.id], first.expires == w.resetsAt,
+              case .row(let tab, _) = first.target,
+              let item = NowItem.limit(w, tab: tab, threshold: 1, read: read, now: now),
+              item.rank == .reset || now.timeIntervalSince(first.at) < 900 else { return nil }
+        return item
+    }
+
+    func observe(_ rows: [SystemRow], tab: String, at now: Date) {
+        var next = events.filter { $0.value.expires > now }
+        var present = Set<String>()
+        for row in rows {
+            guard let key = row.key else { continue }
+            let id = tab + "/" + key
+            let job = tab == "schedules"
+            let device = tab == "controls"
+            let fault: Bool
+            if device { fault = !row.isOn }
+            else if job {
+                guard !row.struck, let failing = row.phone["failing"] as? Bool else { continue }
+                fault = failing
+            } else {
+                guard row.phone["always_on"] as? Bool == true,
+                      row.phone["running"] as? Bool == true || row.phone["down"] as? Bool == true else { continue }
+                fault = row.phone["down"] as? Bool == true
+            }
+            present.insert(id)
+            let old = bad.updateValue(fault, forKey: id)
+            let dated = job && fault ? row.failedAt : nil
+            if let date = dated {
+                guard date <= now && now.timeIntervalSince(date) < 900 else { next[id] = nil; continue }
+            } else {
+                guard let old, old != fault else { continue }
+            }
+            if !fault && job { next[id] = nil; continue }
+            let at = dated ?? now
+            next[id] = NowItem(id: id, name: row.label,
+                               word: fault ? (job ? "Failed" : device ? "Disconnected" : "Down") : "Back",
+                               rank: fault ? (job ? .failed : device ? .disconnected : .down) : .recovered,
+                               at: at, expires: at.addingTimeInterval(fault && !device ? 900 : 300),
+                               target: .row(tab, key))
+        }
+        let prefix = tab + "/"
+        bad = bad.filter { !$0.key.hasPrefix(prefix) || present.contains($0.key) }
+        next = next.filter { !$0.key.hasPrefix(prefix) || present.contains($0.key) }
+        if events != next { events = next }
+    }
+
+    func devices(_ mac: MacControls, at now: Date) {
+        let rows = mac.bluetooth == true ? (mac.devices ?? []).map {
+            SystemRow(label: $0.name, state: $0.connected ? .on(menuGreen) : .off, note: "", key: "ctl-bt-" + $0.id)
+        } : []
+        observe(rows, tab: "controls", at: now)
+    }
+}
+
+func probeNow() -> [String] {
+    let now = Date(timeIntervalSince1970: 10000)
+    var lines = [String]()
+    func check(_ title: String, _ ok: Bool) { lines.append((ok ? "ok   " : "FAIL ") + title) }
+    let history = NowHistory()
+    func sample(_ fault: Bool, _ offset: Double, _ job: Bool = false, _ date: Date? = nil) {
+        var row = SystemRow(label: "Backup", state: .ok, note: "", key: "run-1")
+        row.phone = ["always_on": true, "running": !fault, "down": fault, "failing": fault]
+        row.failedAt = date
+        history.observe([row], tab: job ? "schedules" : "runtime", at: now.addingTimeInterval(offset))
+    }
+    sample(true, 0)
+    check("a standing outage is quiet", history.events.isEmpty)
+    sample(false, 1)
+    check("recovery points to the service", history.events.values.first?.rank == .recovered && history.events.values.first?.target == .row("runtime", "run-1"))
+    sample(true, 2)
+    sample(true, 300)
+    check("a new outage replaces recovery once", history.events.count == 1 && history.events.values.first?.at == now.addingTimeInterval(2))
+    sample(true, 902)
+    check("polling cannot extend an outage", history.events.isEmpty)
+    history.observe([], tab: "runtime", at: now)
+    check("an absent row does not imply recovery", history.events.isEmpty)
+    sample(true, 0, true, now.addingTimeInterval(-901))
+    check("old failure stays out", history.events.isEmpty)
+    sample(true, 0, true, now)
+    check("dated failure on first sight", history.events.values.first?.target == .row("schedules", "run-1"))
+    sample(false, 2, true)
+    check("successful run removes failure", history.events.isEmpty)
+    var mac = MacControls.sample
+    history.devices(mac, at: now)
+    mac.devices?[0].connected = false
+    history.devices(mac, at: now)
+    check("device loss has the original address", history.events.values.first?.target == .row("controls", "ctl-bt-one"))
+    mac.bluetooth = false
+    history.devices(mac, at: now)
+    check("switching Bluetooth off clears devices", history.events.isEmpty)
+    sample(false, 0, true)
+    sample(true, 5, true)
+    check("undated jobs require a transition", history.events.values.first?.rank == .failed)
+    history.observe([], tab: "schedules", at: now)
+    sample(true, 6, true)
+    check("an initial undated failure is quiet", history.events.isEmpty)
+    let timers = (1...7).reversed().map { NowItem.timer(id: "\($0)", title: "Tea", end: now.addingTimeInterval(Double($0*20))) }
+    sample(false, 0)
+    sample(true, 1)
+    let mixed = Array(history.events.values) + timers
+    check("an outage displaces the fifth timer", NowItem.top(mixed, at: now.addingTimeInterval(1)).map(\.rank) == [.down, .timer, .timer, .timer, .timer])
+    check("nearest five distinct timers win", NowItem.top(timers + timers, at: now).map(\.id) == (1...5).map { "timer-\($0)" })
+    check("timer edges", NowItem.top(timers, at: now.addingTimeInterval(-101)).isEmpty &&
+          NowItem.top(timers, at: now.addingTimeInterval(-100)).count == 1 && NowItem.top(timers, at: now.addingTimeInterval(140)).isEmpty)
+    func limit(_ pct: Int, _ left: Double, age: Double = 0) -> NowItem? {
+        NowItem.limit(.init(id: "seven_day", label: "Week", pct: pct, resetsAt: now.addingTimeInterval(left)),
+                      tab: "usage", threshold: 87, read: now.addingTimeInterval(-age), now: now)
+    }
+    check("near limit changes to reset only when close", limit(87, 601)?.rank == .limit && limit(87, 600)?.rank == .reset)
+    check("expired or stale limits and routine resets are quiet", limit(90, 0) == nil && limit(90, 30, age: 900) == nil && limit(10, 30) == nil)
+    let scan = Data(#"{"live":[{"session_id":"a","name":"Notes","attention":"needs_you","status_since":"1970-01-01T02:46:40Z"},{"session_id":"b","name":"Build","attention":"idle","last_reply":"Ready","status_since":"1970-01-01T02:46:40Z"},{"session_id":"c","attention":"working"}]}"#.utf8)
+    let replies = (SessionScan.parse(scan) ?? []).compactMap(NowItem.session)
+    check("a wait outranks the timer and a reply", NowItem.top(replies + timers, at: now).first?.target == .session("a") && replies.count == 2)
+    check("a reply disappears after five minutes and a wait after fifteen", NowItem.top(replies, at: now.addingTimeInterval(300)).count == 1 && NowItem.top(replies, at: now.addingTimeInterval(900)).isEmpty)
+    return lines
 }

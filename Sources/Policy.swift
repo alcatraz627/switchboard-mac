@@ -184,21 +184,30 @@ enum PolicyCLI {
     static func forgetSent() { sentLock.lock(); sentCalls = []; sentLock.unlock() }
 
     /// Runs pol.sh with a hard time cap. Returns stdout, stderr and the exit code.
-    static func run(_ args: [String], timeout: TimeInterval = 5) -> (out: String, err: String, code: Int32) {
+    static func run(_ args: [String], timeout: TimeInterval = 5, input: Data? = nil) -> (out: String, err: String, code: Int32) {
         if recording { sentLock.lock(); sentCalls.append(args); sentLock.unlock() }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script] + args
+        let board = args.first == "when-board"
+        p.executableURL = URL(fileURLWithPath: board ? "/usr/bin/python3" : "/bin/bash")
+        p.arguments = board ? ["-B", AppPaths.lib("when_board.py"), (script as NSString).deletingLastPathComponent] + Array(args.dropFirst()) : [script] + args
         var env = ProcessInfo.processInfo.environment
-        for k in agentMarkers { env.removeValue(forKey: k) }
+        if !board && args.first != "pace-apply" { for k in agentMarkers { env.removeValue(forKey: k) } }
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + (env["PATH"] ?? "")
         for (k, v) in extraEnv { env[k] = v }
         p.environment = env
         let out = Pipe(), err = Pipe()
+        let source = Pipe()
+        if input != nil { p.standardInput = source }
         p.standardOutput = out
         p.standardError = err
         guard (try? p.run()) != nil else { return ("", "could not start pol.sh", 127) }
 
+        if let input {
+            DispatchQueue.global().async {
+                try? source.fileHandleForWriting.write(contentsOf: input)
+                try? source.fileHandleForWriting.close()
+            }
+        }
         // Drain both pipes off this thread so a large reply cannot deadlock.
         var o = Data(), e = Data()
         let group = DispatchGroup()
@@ -269,6 +278,8 @@ struct SystemRow: Identifiable {
     var key: String? = nil
     /// Something is wrong with what the row shows; a folded section holding it keeps a warning lamp.
     var broken = false
+    /// Only a dated scheduler failure can be recent on the first read.
+    var failedAt: Date? = nil
     /// Rows that open inside the card when this row is clicked, in place of a
     /// native menu.
     var children: [SystemRow] = []
@@ -291,6 +302,9 @@ struct SystemRow: Identifiable {
     var startsOpen = false
     /// Extra fields only the phone's --json reads (a meter's percent, a bulb's brightness).
     var phone: [String: Any] = [:]
+    /// Presence is independent of membership on the csync list.
+    enum Presence: String { case online, away, invited, expired, unknown, approval }
+    var presence: Presence?
     /// The state word in place of the badge's "On", "Off" or count ("Listed", "Any device"); the badge's colour stays.
     var word: String? = nil
     /// A file or an address under the note, copied by a click on it.
@@ -366,6 +380,13 @@ extension SystemRow {
         }
         if let t = timer { s.append("t\(Int(t.until.timeIntervalSince1970))\(t.restoreOn)") }
         // The Schedules clock can move while the row still says the same thing.
+        if let failedAt { s.append("failed\(failedAt.timeIntervalSince1970)") }
+        if let down = phone["down"] as? Bool { s.append("down\(down)") }
+        if let presence {
+            s.append(presence.rawValue)
+            s.append(phone["os"] as? String ?? "")
+            s.append(phone["linked"] as? Bool == true ? "linked" : "outside")
+        }
         if let next = phone["next_run"] as? Int { s.append("next\(next)") }
         if let c = choices { s.append(c.joined(separator: "\u{1}") + "@\(selected)") }
         s.append(action == nil ? "" : "a")
@@ -412,6 +433,9 @@ final class PolicyStore: ObservableObject {
         willSet { if newValue != scope { flushHeld() } }
     }
     @Published private(set) var items: [PolicyItem] = []
+    #if WHEN_FIXTURES
+    func loadWhenItems(_ items:[PolicyItem]) { self.items = items }
+    #endif
     @Published private(set) var projects: [String] = []
     @Published private(set) var error: String?
     /// A read of the store is running. The rows shown meanwhile may belong to another scope.

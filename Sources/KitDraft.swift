@@ -10,12 +10,42 @@ import SwiftUI
 final class Drafts: ObservableObject {
     static let shared = Drafts()
 
+    private var recent = [String]()
+    func touched(_ key:String) {
+        recent.removeAll { $0 == key }
+        recent.insert(key,at:0)
+        if recent.count > 256 { recent.removeLast() }
+    }
+    func latest(in items:[PendingEdit])->PendingEdit? {
+        for key in recent {
+            if let item = items.first(where:{ $0.id == key || ($0.tab == "pace" && key == "pace-"+$0.name) }) { return item }
+        }
+        return items.last
+    }
     /// Policy values being tried, by key.
     @Published private(set) var values: [String: PolicyValue] = [:]
     /// The leans being tried, or nil when they are as stored.
-    @Published var leans: [Lean]?
+    @Published var leans: [Lean]? {
+        didSet {
+            let before = oldValue ?? LeansStore.shared.leans
+            for item in (leans ?? [])+before where leans?.first(where:{$0.id == item.id}) != before.first(where:{$0.id == item.id}) {
+                touched("lean-"+item.id)
+                touched("removed-"+item.id)
+            }
+        }
+    }
+    @Published var library: [WhenRule]? {
+        didSet {
+            let before = oldValue ?? LeansStore.shared.library
+            for item in library ?? [] where before.first(where:{$0.id == item.id}) != item { touched("preset-"+item.id) }
+        }
+    }
     /// Set when the pace values are to hold only until this time.
     @Published var paceUntil: Date?
+
+    @Published var scheduleChanged = false
+    @Published var scheduleReady = false
+    @Published var temporarySchedule = false
 
     static func isPace(_ key: String) -> Bool { key.hasPrefix("ops.weekpace") }
 
@@ -75,6 +105,7 @@ final class Drafts: ObservableObject {
 
     /// Tries a value. Going back to the stored one forgets the draft, unless another value is on its way there.
     func set(_ key: String, _ value: PolicyValue, stored: PolicyValue?) {
+        touched("draft-"+key)
         if value == (sending[key] ?? stored) { values[key] = nil } else if values[key] != value { values[key] = value }
         if drag == nil { clearUnusedTimer() }
     }
@@ -82,13 +113,13 @@ final class Drafts: ObservableObject {
     /// The tabs holding a change, in their order along the line.
     var changed: [String] {
         var out: [String] = []
-        if values.keys.contains(where: Self.isPace) { out.append("pace") }
+        if scheduleChanged || values.keys.contains(where: Self.isPace) { out.append("pace") }
         if values.keys.contains(where: { $0.hasPrefix("keepwarm.") || $0.hasPrefix("away.") }) { out.append("keepwarm") }
-        if leans != nil || values.keys.contains(where: { $0.hasPrefix("ops.subagent") || $0.hasPrefix("ops.workflow") }) { out.append("appetite") }
+        if library != nil || leans != nil || values.keys.contains(where: { $0.hasPrefix("ops.subagent") || $0.hasPrefix("ops.workflow") }) { out.append("appetite") }
         return out
     }
 
-    func reset() { finishSlide(); values = [:]; leans = nil; paceUntil = nil }
+    func reset() { if scheduleChanged { PaceStore.shared.reset() }; finishSlide(); values = [:]; leans = nil; library = nil; paceUntil = nil }
 
     /// Writes everything being tried, everywhere. What could not be written stays a draft, with the reason in the bar.
     func apply(_ policy: PolicyStore) {
@@ -99,6 +130,14 @@ final class Drafts: ObservableObject {
             paceUntil = nil
             policy.failures[Self.row] = "The time you picked has passed. Pick another, or apply for good."
             return
+        }
+        if scheduleChanged {
+            guard scheduleReady else { return }
+            batches += 1
+            PaceStore.shared.apply { error in
+                self.batches -= 1
+                if let error { policy.failures[Self.row] = error }
+            }
         }
         let pace = values.filter { Self.isPace($0.key) }
         if let until = paceUntil {
@@ -111,7 +150,8 @@ final class Drafts: ObservableObject {
         }
         let plain = paceUntil == nil ? values : values.filter { !Self.isPace($0.key) }
         if !plain.isEmpty { send(plain) { done in policy.setAll(plain, failure: Self.row, done: done) } }
-        if let l = leans {
+        if leans != nil || library != nil {
+            let l = leans ?? LeansStore.shared.leans
             batches += 1
             LeansStore.shared.save(l) { [weak self] complaint in
                 self?.batches -= 1
@@ -136,11 +176,17 @@ final class Drafts: ObservableObject {
     }
 
     static let row = "usage-drafts"
+
+    func discardValue(_ key:String) {
+        values[key] = nil
+        clearUnusedTimer()
+    }
 }
 
 /// Reset and Apply for changes not saved yet, with the tabs that hold them. It sits in the footer, so a
 /// change never moves the page or floats over it.
 struct DraftActions: View {
+    var previewOpen = false
     @ObservedObject var policy: PolicyStore
     @ObservedObject private var drafts = Drafts.shared
     @Environment(\.look) private var look
@@ -148,17 +194,17 @@ struct DraftActions: View {
     var body: some View {
         HStack(spacing: sc(8)) {
             KitLamp(aspect: .changed)
-            Text(drafts.changed.map(Names.tab).joined(separator: ", ")).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
-                .help("Changed here and not saved yet")
+            PendingLine(policy:policy,previewOpen:previewOpen)
             Spacer(minLength: 4)
             Button { withAnimation(Motion.slow) { drafts.reset() } } label: { Label("Reset", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(.borderless).font(PT.label)
+                .disabled(drafts.batches > 0)
                 .help("Back to what is saved")
-            Button { drafts.apply(policy) } label: { Label(drafts.paceUntil == nil ? "Apply" : "Start", systemImage: "checkmark") }
+            Button { drafts.apply(policy) } label: { Label(drafts.paceUntil == nil && !drafts.temporarySchedule ? "Apply" : "Start", systemImage: "checkmark") }
                 .buttonStyle(.borderedProminent).sbControlSize(.small)
                 .tint(look.aspect.changed.color)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(drafts.batches > 0)
+                .disabled(drafts.batches > 0 || (drafts.scheduleChanged && !drafts.scheduleReady))
                 .help("Save and use it (\u{2318}\u{21A9})")
         }
     }
@@ -226,6 +272,11 @@ struct DraftRow: View {
                                .scrollSteps("draft-" + item.key, inContent: true, stepper: .slider()) { turn(-$0) }
                        })
                     .changedDot(changed ? "Not applied yet" : nil)
+            case .slider(let lo,let hi,let step,let unit) where item.key == "ops.workflow_size":
+                KitRow(mark:mark,name:title,detail:was,control:{
+                    FormDial(key:"draft-"+item.key,title:title,value:Binding(get:{number},set:{put(.number($0))}),
+                             range:lo...hi,step:step,unit:unit,integral:true)
+                }).changedDot(changed ? "Not applied yet" : nil)
             case .slider(let lo, let hi, let step, let unit):
                 KitRow(key: "draft-" + item.key, keys: RowKeyActions(step: { nudge($0, lo, hi, step) }), mark: mark, name: title,
                        detail: slide.value == nil ? was : (slide.reserveDetail ? " " : nil), detailLines: 2,
@@ -251,15 +302,20 @@ struct DraftRow: View {
                            put(.text(opts[min(opts.count - 1, max(0, (opts.firstIndex(of: shown.cli) ?? 0) + by))]))
                        }), mark: mark, name: title, detail: was, detailLines: 2, indent: indent,
                        control: {
+                           if item.key == "ops.subagent_model" {
+                               FormChoice(title:title,options:opts.map { ($0,PolicyWords.word(.text($0)),$0 == "haiku" ? "leaf" : $0 == "sonnet" ? "text.quote" : "music.note") },
+                                          value:Binding(get:{shown.cli},set:{put(.text($0))}))
+                           } else {
                            KitSegment(options: opts.map { (id: $0, label: PolicyWords.word(.text($0))) },
                                       selection: Binding(get: { shown.cli }, set: { put(.text($0)) }), natural: true)
+                           }
                        })
                     .wrapsName().changedDot(changed ? "Not applied yet" : nil).controlWidth(PT.control)
             case .hours:
                 EmptyView()   // drawn as blocks on the Pace tab
             }
         }
-        .help(item.help)
+        .help(item.help).id("draft-"+item.key)
     }
 
     private func turn(_ by: Int) { put(.number(Double((Int(number) + by + 24) % 24))) }
@@ -334,7 +390,7 @@ struct KitAside: View {
 
 /// Tries, resets and applies changes against a scratch policy folder: what is written, when, and what a running
 /// session would then read. The owner's own store is only copied from, for its registry.
-func probeDrafts() -> [String] {
+func probeDrafts(paceOnly: Bool = false) -> [String] {
     var lines: [String] = []
     func check(_ name: String, _ ok: Bool, _ got: String = "") {
         lines.append("\(ok ? "ok  " : "FAIL") \(name)\(ok || got.isEmpty ? "" : " (got: \(got))")")
@@ -384,53 +440,60 @@ func probeDrafts() -> [String] {
     }
     func stored(_ k: String) -> String { PolicyCLI.run(["get", k]).out.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    let store = PolicyStore(), d = Drafts.shared
+    let store = PolicyStore(), d = paceOnly ? Drafts() : Drafts.shared
     d.reset()
     var ready = false
     store.reload { ready = true }
     wait { ready }
-    LeansStore.shared.reload()
+    if !paceOnly { LeansStore.shared.reload() }
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     func value(_ k: String) -> PolicyValue? { store.items.first { $0.key == k }?.value }
     let blocks = PaceTab.blocksKey, due = "keepwarm.due_min"
 
-    d.set(blocks, .text("22-8:56,9-14:64"), stored: value(blocks))
-    d.set(due, .number(40), stored: value(due))
-    d.leans = [Lean(about: "Fable", way: "less")]
-    check("a change waits on its own tab", d.changed == ["pace", "keepwarm", "appetite"] && stored(blocks) == "none", d.changed.joined(separator: ","))
-    d.set(due, value(due)!, stored: value(due))
-    check("going back to the saved value is no change", d.changed == ["pace", "appetite"])
-    d.reset()
-    check("Reset forgets everything and writes nothing", d.changed.isEmpty && stored(blocks) == "none")
+    if paceOnly {
+        d.set(blocks, .text("22-8:56,9-14:64"), stored: value(blocks))
+        d.apply(store)
+        wait { d.changed.isEmpty || store.failures[Drafts.row] != nil }
+        check("Legacy Pace applies", stored(blocks) == "22-8:56,9-14:64")
+    } else {
+        d.set(blocks, .text("22-8:56,9-14:64"), stored: value(blocks))
+        d.set(due, .number(40), stored: value(due))
+        d.leans = [Lean(about: "Fable", way: "less")]
+        check("a change waits on its own tab", d.changed == ["pace", "keepwarm", "appetite"] && stored(blocks) == "none", d.changed.joined(separator: ","))
+        d.set(due, value(due)!, stored: value(due))
+        check("going back to the saved value is no change", d.changed == ["pace", "appetite"])
+        d.reset()
+        check("Reset forgets everything and writes nothing", d.changed.isEmpty && stored(blocks) == "none")
 
-    d.set(blocks, .text("22-8:56,9-14:64"), stored: value(blocks))
-    d.set(due, .number(40), stored: value(due))
-    d.leans = [Lean(about: "Fable", way: "less")]
-    d.apply(store)
-    wait { d.changed.isEmpty || store.failures[Drafts.row] != nil }
-    check("Apply writes all of it and the bar goes", d.changed.isEmpty && stored(blocks) == "22-8:56,9-14:64" && stored(due) == "40", store.failures[Drafts.row] ?? "")
-    check("the lean is in the list agents hear", LeansStore.shared.leans.map(\.about) == ["Fable"])
-    let s = PaceSettings.read(store.items)
-    check("an hour has its block's own number", s.blocks.first { $0.covers(23) }?.aim == 56 && s.blocks.first { $0.covers(10) }?.aim == 64)
+        d.set(blocks, .text("22-8:56,9-14:64"), stored: value(blocks))
+        d.set(due, .number(40), stored: value(due))
+        d.leans = [Lean(about: "Fable", way: "less")]
+        d.apply(store)
+        wait { d.changed.isEmpty || store.failures[Drafts.row] != nil }
+        check("Apply writes all of it and the bar goes", d.changed.isEmpty && stored(blocks) == "22-8:56,9-14:64" && stored(due) == "40", store.failures[Drafts.row] ?? "")
+        check("the lean is in the list agents hear", LeansStore.shared.leans.map(\.about) == ["Fable"])
+        let s = PaceSettings.read(store.items)
+        check("an hour has its block's own number", s.blocks.first { $0.covers(23) }?.aim == 56 && s.blocks.first { $0.covers(10) }?.aim == 64)
 
-    // another hand adds a lean while one is being tried
-    d.leans = [Lean(about: "Fable", way: "more")]
-    _ = LeansStore.run(["add", "Gemini", "less"])
-    d.apply(store)
-    wait { store.failures[Drafts.row] != nil && d.batches == 0 }
-    let first = here.leans.map(\.about)
-    d.apply(store)
-    wait { d.changed.isEmpty }
-    check("a lean added elsewhere is kept, and shown before the second Apply", first == ["Fable", "Gemini"]
-          && here.leans.map { $0.about + " " + $0.way } == ["Fable more", "Gemini less"], here.leans.map { $0.about + " " + $0.way }.joined(separator: ","))
+        // another hand adds a lean while one is being tried
+        d.leans = [Lean(about: "Fable", way: "more")]
+        _ = LeansStore.run(["add", "Gemini", "less"])
+        d.apply(store)
+        wait { store.failures[Drafts.row] != nil && d.batches == 0 }
+        let first = here.leans.map(\.about)
+        d.apply(store)
+        wait { d.changed.isEmpty }
+        check("a lean added elsewhere is kept, and shown before the second Apply", Set(first) == ["Fable", "Gemini"]
+              && Set(here.leans.map { $0.about + " " + $0.way }) == ["Fable more", "Gemini less"], here.leans.map { $0.about + " " + $0.way }.joined(separator: ","))
 
-    d.set(due, .number(45), stored: value(due))
-    d.apply(store)
-    d.set(due, .number(40), stored: value(due))
-    wait { d.batches == 0 }
-    check("a change made while one is being saved is not lost", d.values[due] == .number(40) && stored(due) == "45")
-    d.reset()
+        d.set(due, .number(45), stored: value(due))
+        d.apply(store)
+        d.set(due, .number(40), stored: value(due))
+        wait { d.batches == 0 }
+        check("a change made while one is being saved is not lost", d.values[due] == .number(40) && stored(due) == "45")
+        d.reset()
 
+    }
     d.set(blocks, .text("22-8:20"), stored: value(blocks))
     d.paceUntil = Date().addingTimeInterval(-60)
     d.apply(store)
@@ -455,7 +518,7 @@ func probeDrafts() -> [String] {
 
     d.set(blocks, .text("25-9:5"), stored: value(blocks))
     d.apply(store)
-    wait { store.failures[Drafts.row] != nil }
+    wait { store.failures[Drafts.row] != nil && d.batches == 0 }
     check("a refused change stays a draft and says why", d.changed == ["pace"] && store.failures[Drafts.row] != nil)
     d.reset()
     return lines

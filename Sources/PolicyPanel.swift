@@ -301,7 +301,7 @@ struct PolicyPanel: View {
                         BoardResults(tab: current.id).padding(.horizontal, PT.gap).padding(.top, 4)
                     }
                 }
-            if Visibility.space(of: page.id) == "claude" { DraftBar(actions: false, policy: store) }
+            DraftBar(actions: false, policy: store)
             KitRule()
             HintLine()
             KitRule()
@@ -522,7 +522,7 @@ struct PolicyPanel: View {
     /// What a key just did shows on the hint line above, and the tab's own explanation is in its tooltip.
     private var footer: some View {
         Group {
-            if Visibility.space(of: current.id) == "claude", !drafts.changed.isEmpty { DraftActions(policy: store).transition(.opacity) }
+            if !drafts.changed.isEmpty { DraftActions(policy: store).transition(.opacity) }
             else {
                 ReadProgress(current: current, store: store, heights: heights, content: restingFooter)
                     .id(current.id).transition(.opacity)
@@ -746,6 +746,7 @@ struct SystemTabView: View {
     /// Which of the store's group lists this tab draws with the shared rows.
     enum Source: Equatable { case machine, remote, tailscale, approvals, catalog(String) }
     var source: Source = .machine
+    @State private var pointedDevice: String?
 
     /// Machine groups that live on another tab now, by that tab's id. The
     /// snapshot still builds them; only where they are drawn changes.
@@ -864,6 +865,7 @@ struct SystemTabView: View {
         }
         // a tab's first read lands as its sections arrive; later reads change values in place
         .animation(Motion.slow, value: sections.isEmpty)
+        .environment(\.pointedDevice, $pointedDevice)
         .onReceive(store.catalogChanges) { tabs in
             if tabs.contains(tabID), arrival?.active != false { version = store.catalogVersions[tabID] ?? 0 }
         }
@@ -961,6 +963,7 @@ struct Card<Content: View>: View {
 // ── A system row: the dropdown Switchboard's row, as a panel row ───────────
 
 struct SystemRowView: View, Equatable {
+    @Environment(\.pointedDevice) private var pointedDevice
     let row: SystemRow
     /// What a click does goes through the store; nothing the row draws is read from it, so a change to
     /// the store never redraws a row. The one thing it draws from the store, the clock, is `clock`.
@@ -1066,7 +1069,12 @@ struct SystemRowView: View, Equatable {
                     if opens { withAnimation(Motion.slow) { expanded.toggle() } }
                     else { clickAction?() }
                 }
-                .help(row.tip)
+                .help(row.presence == nil ? (healthy ? row.note + "\n" + row.tip : row.tip) : WebNode(row).help)
+                .background {
+                    if row.presence != nil && pointedDevice.wrappedValue == row.id {
+                        RoundedRectangle(cornerRadius: look.radius.card).fill(look.line("around").color.opacity(0.18))
+                    }
+                }
             if let b = asking, case .ask(let placeholder, _) = b.kind {
                 HStack(spacing: 6) {
                     TextField(placeholder, text: $askDraft)
@@ -1092,6 +1100,13 @@ struct SystemRowView: View, Equatable {
         }
         .revealFlash(row.key)
         .id(row.key ?? row.label)
+        .background {
+            if row.key == "tail-unused" {
+                Color.clear.onReceive(Reveal.shared.$key) { key in
+                    if row.children.contains(where: { $0.key == key }) { expanded = true }
+                }
+            }
+        }
         // A switch reports nothing back; the next probe showing it in the asked
         // position is the confirmation.
         .onChange(of: row.isOn) { now in
@@ -1124,13 +1139,15 @@ struct SystemRowView: View, Equatable {
     /// and a slot of small buttons that shows on hover or when the keyboard is on the row.
     private var line: some View {
         let timerActive = row.timer != nil && row.timerKey != nil
-        let detail = timerActive || row.note.isEmpty ? nil : Names.rowNote(row.note)
+        let brief = (row.presence == .online || row.presence == .away)
+            && (row.id.hasPrefix("host-") ? row.presence == .online : ["online","offline","yours · online","yours · offline"].contains(row.note))
+        let detail = timerActive || row.note.isEmpty || brief || (healthy && row.key == "remote-health") ? nil : Names.rowNote(row.note)
         let pendingSince = pendingFlip?.since ?? (busyButton != nil ? busySince : nil)
         let failed = failure.map { f in
             KitFailure(message: f, retry: row.isSwitch ? { flip(to: !row.isOn) } : nil, dismiss: { failure = nil })
         }
         var r = KitRow(key: "sys-" + (row.key ?? row.label) + "-\(Int(indent))", keys: keyActions,
-                       mark: row.icon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
+                       mark: deviceIcon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
                        detail: detail, detailLines: row.noteLines, state: stateWord, note: timerNote,
                        failure: failed, pending: pendingSince, indent: indent > 0,
                        control: { controlView }, slot: { slotButtons })
@@ -1159,6 +1176,7 @@ struct SystemRowView: View, Equatable {
 
     /// A button that carries a decision or a labelled word stays in view; the rest wait for the pointer.
     private var slotStaysVisible: Bool {
+        if row.presence != nil { return true }
         if row.buttons.contains(where: { $0.words || $0.label == "Approve" || $0.label == "Deny" }) { return true }
         // a row with nothing else to act on keeps its buttons in view
         return stateWord == nil && !hasControlColumn && !opens && row.menu == nil
@@ -1177,10 +1195,25 @@ struct SystemRowView: View, Equatable {
                         cancel: { store.cancelSystemTimer(key) })
     }
 
-    /// The row's state as one word in its signal colour; a row may name its own word.
+    private var healthy: Bool {
+        switch row.key {
+        case "tail-state": return row.word == "Running"
+        case "tail-rules", "tail-list": return row.word == "On"
+        case "remote-health": if case .ok = row.state { return true }
+        default: break
+        }
+        return false
+    }
+
     private var stateWord: KitState? {
         guard var word = baseStateWord else { return nil }
         if let own = row.word { word.text = own }
+        if healthy {
+            word.signal = AnyView(KitLamp(aspect: .clear))
+        } else if let presence = row.presence, presence != .approval {
+            word.text = WebNode(row).help
+            word.signal = AnyView(deviceSignal(presence))
+        }
         return word
     }
 
@@ -1250,6 +1283,31 @@ struct SystemRowView: View, Equatable {
     }
 
     /// What the slot holds: the timer, the row's buttons, its link and its one action.
+    private var deviceIcon: String? {
+        guard let presence = row.presence, presence != .approval else { return row.icon }
+        return WebNode.icon(os: row.phone["os"] as? String ?? "")
+    }
+
+    private func deviceSignal(_ presence: SystemRow.Presence) -> some View {
+        HStack(spacing: sc(4)) {
+            if let linked = row.phone["linked"] as? Bool, row.id.hasPrefix("tail-dev-") {
+                Image(systemName: linked ? "checkmark.shield.fill" : "shield")
+                    .font(.sbIcon(12))
+                    .foregroundStyle(linked ? look.line("around").color : look.faint.color)
+                    .help(linked ? "On csync’s list" : "Outside csync’s list")
+            }
+            switch presence {
+            case .online, .away:
+                KitLamp(aspect: presence == .online ? .clear : .idle, hold: presence == .away)
+            case .approval, .invited:
+                Image(systemName: "hourglass.circle.fill").foregroundStyle(look.word(.caution).color)
+            case .expired, .unknown:
+                Image(systemName: presence == .expired ? "exclamationmark.circle" : "questionmark.circle")
+                    .foregroundStyle(look.word(.caution).color)
+            }
+        }
+    }
+
     private var slotButtons: some View {
         HStack(spacing: sc(4)) {
             if let key = row.timerKey { timerMenu(key) }
@@ -1748,6 +1806,7 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     /// The app in front when a key opened the panel; Escape hands the keyboard back to it.
     private var cameFrom: NSRunningApplication?
     private var pageWatch: AnyCancellable?
+    private var nowWatches = Set<AnyCancellable>()
     private var hookWatch: AnyCancellable?
     private var countWatch: AnyCancellable?
     /// A Now page pinned to the desktop shares the hover card's badges; they refresh while it is up.
@@ -1763,6 +1822,8 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
     /// Fill the Now page's badges.
     func refreshQuick() {
         SessionsStore.shared.refreshIfOlder(than: 30)
+        if quick.page == .home { usage.loadCodexCache() }
+        if quick.page == .controls || (quick.page == .home && controls.listRequested) { controls.load(devices: false) }
         quick.badges = statusBadges()
     }
 
@@ -1821,6 +1882,19 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         item.autosaveName = "switchboard"
         store.liveDirs = liveDirs
         store.requestSystemRefresh = requestSystemRefresh
+        usage.$claudeAsOf.combineLatest(usage.$codexAsOf, usage.$claude, usage.$codex)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }
+                NowHistory.shared.observeLimits(usage: self.usage, policy: self.store, now: Date())
+            }.store(in: &nowWatches)
+        store.$systemGroups.sink { groups in
+            NowHistory.shared.observe(groups.flatMap(\.rows), tab: "runtime", at: Date())
+        }.store(in: &nowWatches)
+        store.catalogChanges.filter { $0.contains("schedules") }.sink { [weak store] _ in
+            let groups = store?.catalogs["schedules"] ?? []
+            NowHistory.shared.observe(groups.filter { $0.status == nil }.flatMap(\.rows), tab: "schedules", at: Date())
+        }.store(in: &nowWatches)
+        controls.$mac.sink { NowHistory.shared.devices($0, at: Date()) }.store(in: &nowWatches)
         hookWatch = store.catalogChanges.filter { $0.contains("rules") }
             .map { [store] _ in Problem.hooks(in: store) }
             .prepend(Problem.hooks(in: store)).removeDuplicates().dropFirst()
@@ -2279,6 +2353,9 @@ final class PolicyStatusController: NSObject, NSPopoverDelegate {
         // a row inside a folded section opens that section for this visit, without changing what the owner folded
         if tab == "approvals" { store.queries[tab] = "" }
         let sections = (store.catalogs[tab] ?? []) + store.systemGroups + store.remoteGroups + store.tailscaleGroups + store.needGroups
+        if tab == "controls", key.hasPrefix("ctl-bt-") {
+            FoldMemory.shared.reveal(FoldMemory.key(tab, "Radios"))
+        }
         if let title = FoldMemory.section(holding: key, in: sections) ?? store.items.first(where: { $0.key == key })?.group {
             FoldMemory.shared.reveal(FoldMemory.key(tab, ShapeMac.home(tab, title)))
         }

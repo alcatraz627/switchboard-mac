@@ -3,7 +3,7 @@
 // model; under it, each thing can be leaned to less or more, with a sentence of the owner's own and a
 // time it applies. Agents hear the leans and decide for themselves: nothing here blocks anything.
 //
-// The list is ~/.claude/policy/leans.json, read and written only through ~/.claude/scripts/pol/leans.py.
+// The legacy list goes through leans.py. With When enabled, the board uses the shared rule document.
 // It starts empty. The rows offered below are places to lean, and one is stored only once it is moved.
 
 import SwiftUI
@@ -12,14 +12,17 @@ struct Lean: Equatable, Identifiable {
     enum When: Equatable { case always, above(meter: String, pct: Int), until(Date) }
     /// The id the store gave it; nil for one not saved yet.
     var stored: String?
+    var target: String?
     var about: String
     var way = "usual"
     var words = ""
     var when = When.always
+    var rules: [WhenRule] = []
+    var pause: WhenPause?
 
     var id: String { about.lowercased() }
     /// Nothing said: an offered row in this state is not kept.
-    var isPlain: Bool { way == "usual" && words.isEmpty && when == .always }
+    var isPlain: Bool { way == "usual" && words.isEmpty && when == .always && rules.isEmpty }
 
     init(about: String, way: String = "usual") { self.about = about; self.way = way }
 
@@ -95,6 +98,16 @@ final class LeansStore: ObservableObject {
     @Published private(set) var leans: [Lean] = []
     /// Why the list could not be read, if it could not.
     @Published private(set) var failure: String?
+    /// Whether the choices have been read once. Until then the page shows none, since "Usual" would be a guess.
+    #if WHEN_FIXTURES
+    @Published private(set) var known = true
+    #else
+    @Published private(set) var known = false
+    #endif
+    var board: (any WhenBoard)? = ProcessInfo.processInfo.environment["GCC_WHEN"] == "0" ? nil : EngineBoard()
+    @Published private(set) var library = WhenLibrary.shipped
+    private var revision = 0
+    var engine: any WhenEngine { if let board { return board }; return WhenPreview() }
     private let queue = DispatchQueue(label: "leans.store", qos: .userInitiated)
 
     /// The owner's own surface, so the child carries none of the marks of an agent's shell.
@@ -115,6 +128,7 @@ final class LeansStore: ObservableObject {
     private func take(_ rows: [Lean]?) {
         let why = rows == nil ? "The leans could not be read." : nil
         if failure != why { failure = why }
+        if rows != nil, !known { known = true }
         guard let rows, rows != leans else { return }
         if let d = Drafts.shared.leans {
             let moved = Lean.rebase(d, from: leans, onto: rows)
@@ -123,7 +137,23 @@ final class LeansStore: ObservableObject {
         leans = rows
     }
 
+    private func receive(_ doc:WhenDocument?) {
+        if let doc {
+            revision = doc.revision
+            (board as? EngineBoard)?.accept(doc)
+            library = doc.library ?? WhenLibrary.shipped
+        }
+        take(doc?.rows.map(\.lean))
+    }
+
     func reload() {
+        if let board {
+            queue.async {
+                let result = try? board.load()
+                DispatchQueue.main.async { self.receive(result) }
+            }
+            return
+        }
         if CommandLine.arguments.contains("--snapshot") { take(Self.read()); return }
         queue.async { let rows = Self.read(); DispatchQueue.main.async { self.take(rows) } }
     }
@@ -131,6 +161,37 @@ final class LeansStore: ObservableObject {
     /// Makes the saved list equal to `new`, against what is stored at that moment. `done` gets the first complaint, or nil.
     func save(_ new: [Lean], _ done: @escaping (String?) -> Void) {
         let seen = leans
+        guard new.count <= 20, new.allSatisfy({ $0.rules.count <= 16 && $0.rules.allSatisfy { $0.when.valid } }) else {
+            done("Check your hours, reset offsets and row count.")
+            return
+        }
+        if let board {
+            let doc = WhenDocument(revision:revision,rows:new.map(WhenDocument.Entry.init),library:Drafts.shared.library ?? library,
+                                   legacy_stamp:(board as? EngineBoard)?.stamp)
+            queue.async {
+                let result = Result { try board.save(doc) }
+                var latest: WhenDocument?
+                if case .failure(let error as EngineBoard.Refusal) = result, error.stale { latest = try? board.load() }
+                DispatchQueue.main.async {
+                    guard case .success(let saved) = result else {
+                        // someone else changed them: their change is shown, the draft is laid over it, and Apply works again
+                        if let latest { self.receive(latest); done("Changed elsewhere. Now shown here. Apply again.") }
+                        else if case .failure(let error as EngineBoard.Refusal) = result { done(error.message) }
+                        else { done("Could not save rules. Reload and check your changes.") }
+                        return
+                    }
+                    if Drafts.shared.leans == new { Drafts.shared.leans = nil }
+                    if Drafts.shared.library == saved.library { Drafts.shared.library = nil }
+                    self.receive(saved)
+                    done(nil)
+                }
+            }
+            return
+        }
+        guard Drafts.shared.library == nil, !new.contains(where:{ !$0.rules.isEmpty || $0.pause != nil }) else {
+            done("Rule storage unavailable. Your changes are still here.")
+            return
+        }
         queue.async {
             var complaint: String?
             if Self.read() != seen { complaint = "Someone else changed the leans. They are shown now; apply again." }
@@ -178,6 +239,9 @@ struct HandedOver: Equatable {
 final class HandedOverStore: ObservableObject {
     static let shared = HandedOverStore()
     @Published private(set) var value: HandedOver?
+    #if WHEN_FIXTURES
+    func demo(_ data:HandedOver?) { value = data }
+    #endif
     private var at = Date.distantPast
 
     private static func load() -> HandedOver? { (try? String(contentsOfFile: HandedOver.path, encoding: .utf8)).flatMap(HandedOver.read) }
@@ -291,6 +355,12 @@ struct AppetiteTab: View {
     private static let claude = [("Fable", "book"), ("Opus", "music.quarternote.3"), ("Sonnet", "text.quote"), ("Haiku", "leaf")].map { Offer(about: $0.0, name: $0.0, icon: $0.1) }
     private static let others = [Offer(about: "Codex", name: "Codex", icon: "terminal"), Offer(about: "Codex astra", name: "Codex astra", icon: "terminal.fill"),
                                  Offer(about: "Gemini", name: "Gemini", icon: "diamond"), Offer(about: "local models", name: "Local models", icon: "desktopcomputer")]
+    static func destination(_ about:String) -> (name:String,section:String) {
+        for (section,offers) in [("How they work",work),("Claude models",claude),("Other models",others)] {
+            if let offer = offers.first(where:{ $0.about.lowercased() == about.lowercased() }) { return (offer.name,section) }
+        }
+        return (about,"Yours")
+    }
     private static let offered = Set((work + claude + others).map { $0.about.lowercased() })
 
     private var leans: [Lean] { drafts.leans ?? store.leans }
@@ -305,23 +375,42 @@ struct AppetiteTab: View {
     }
     private func put(_ all: [Lean]) { drafts.leans = all == store.leans ? nil : all }
 
+    private func resolved(_ l:Lean) -> Lean {
+        guard !l.rules.isEmpty || (store.board != nil && l.when != .always) else { return l }
+        var value = l
+        value.way = store.engine.preview(l.plan,at:policy.now).first?.answer.value ?? l.plan.base
+        return value
+    }
+
     var body: some View {
         KitBoardPage {
-            if let w = week.value { HandedOverBoard(week: w, way: { lean($0).way }) }
+            if let w = week.value { HandedOverBoard(week: w, way: { resolved(lean($0)).way }) }
         } rows: {
             if let f = store.failure { ReadingStatus(state: .failed(f), retry: { store.reload() }).padding(.horizontal, 4) }
-            heard
-            group("How they work", "person.2", Self.work, defaults: true)
-            group("Claude models", "sparkles", Self.claude)
-            group("Other models", "cpu", Self.others)
-            yours
+            else if !store.known { ReadingStatus(state: .loading).padding(.horizontal, 4) }
+            if store.known || drafts.leans != nil {
+                heard
+                group("How they work", "person.2", Self.work, defaults: true)
+                group("Claude models", "sparkles", Self.claude)
+                group("Other models", "cpu", Self.others)
+                yours
+            }
         }
+        #if !WHEN_FIXTURES
         .onAppear { store.reload(); week.reload() }
+        .onChange(of:policy.now) { _,_ in if store.board != nil { store.reload() } }
+        #endif
+        .onReceive(Reveal.shared.$key) { key in
+            if let key, key.hasPrefix("preset-") {
+                FoldMemory.shared.reveal("appetite::Claude models")
+                open = "Fable"
+            }
+        }
     }
 
     /// What every session is told, one line per lean.
     private var heard: some View {
-        let on = leans.filter { $0.way != "usual" }
+        let on = leans.map(resolved).filter { $0.way != "usual" }
         let less = on.filter { $0.way == "less" }, more = on.filter { $0.way == "more" }
         let words = on.isEmpty ? "Agents choose as usual"
             : "Agents hear " + [less.isEmpty ? nil : "\(less.count) less", more.isEmpty ? nil : "\(more.count) more"].compactMap { $0 }.joined(separator: ", ")
@@ -331,7 +420,10 @@ struct AppetiteTab: View {
     }
 
     private func group(_ title: String, _ icon: String, _ offers: [Offer], defaults: Bool = false) -> some View {
-        let moved = offers.filter { lean($0.about).way != "usual" }.map { "\(lean($0.about).way) \($0.name)" }
+        let moved = offers.compactMap { o -> String? in
+            let w = resolved(lean(o.about)).way
+            return w == "usual" ? nil : w+" "+o.name
+        }
         return KitFoldSection(title: title, icon: icon, words: moved.isEmpty ? "as usual" : moved.joined(separator: ", ")) {
             KitCard {
                 VStack(spacing: 0) {
@@ -357,7 +449,8 @@ struct AppetiteTab: View {
                 .buttonStyle(.borderless)
                 .keyRow("appetite-add", RowKeyActions(primary: { adding = true; typing = true }))
         }) {
-            if adding || !mine.isEmpty {
+            let removed = store.leans.filter { item in !Self.offered.contains(item.id) && !mine.contains { $0.id == item.id } }
+            if adding || !mine.isEmpty || !removed.isEmpty {
                 KitCard {
                     VStack(spacing: 0) {
                         if adding {
@@ -367,6 +460,13 @@ struct AppetiteTab: View {
                                     .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                             }
                             .padding(.horizontal, sc(12)).frame(height: sc(34))
+                        }
+                        ForEach(removed) { item in
+                            HStack {
+                                Text(item.about).strikethrough()
+                                Spacer()
+                                Button("Undo removal") { drafts.restoreLean(item.id) }.buttonStyle(.borderless)
+                            }.font(PT.caption).padding(sc(8)).id("removed-"+item.id)
                         }
                         ForEach(Array(mine.enumerated()), id: \.element.id) { i, l in
                             if i > 0 || adding { KitRule() }
@@ -391,41 +491,45 @@ struct AppetiteTab: View {
 
     // ── One row ──
 
-    private func row(_ about: String, _ name: String, _ icon: String, mine: Bool = false) -> some View {
-        let l = lean(about), on = open == about
+    func row(_ about: String, _ name: String, _ icon: String, mine: Bool = false, expanded: Bool = false) -> some View {
+        let l = lean(about), on = expanded || open == about
         let ways = ["less", "usual", "more"]
-        let toggle = { withAnimation(Motion.slow) { open = on ? nil : about } }
+        let answer = l.rules.isEmpty ? nil : store.engine.preview(l.plan,at:policy.now).first?.answer
+        let current = answer?.value ?? l.way
+        let toggle = { withAnimation(Motion.slow) { open = open == about ? nil : about } }
         let was = store.leans.first { $0.id == l.id } ?? Lean(about: about)
-        let changed = l.way != was.way || l.words != was.words || l.when != was.when
+        let changed = l != was
         let keys = RowKeyActions(primary: toggle, step: { by in
             edit(about) { $0.way = ways[min(2, max(0, (ways.firstIndex(of: $0.way) ?? 1) + by))] }
-        }, isOpen: { on }, setOpen: { _ in toggle() })
+        }, isOpen: { open == about }, setOpen: { want in open = want ? about : nil })
         return VStack(spacing: 0) {
+            let reason = answer.map { [$0.reason.hasPrefix("Until ") ? "" : $0.reason.replacingOccurrences(of:" week ",with:" "),$0.next.map { "until "+whenTime($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ") }
             KitRow(key: "lean-" + l.id, keys: keys,
-                   mark: l.way == "less" ? .lamp(.caution) : l.way == "more" ? .lamp(.clear) : .symbol(icon),
-                   name: name, detail: l.subtitle, detailLines: 2,
+                   mark: .symbol(icon),
+                   name: name, detail: reason ?? l.subtitle, detailLines: 2,
                    control: {
-                       KitSegment(options: ways.map { (id: $0, label: $0.capitalized) },
-                                  selection: Binding(get: { l.way }, set: { w in withAnimation(Motion.fast) { edit(about) { $0.way = w } } }), natural: true)
+                       LeanScale(key:l.id,answer:current,value:Binding(get:{lean(about).way},set:{ w in edit(about) { $0.way = w } }))
                    })
-                .controlWidth(PT.control)
+                .controlWidth(sw(138))
+                .slotMinWidth(0)
                 .changedDot(changed ? "Not applied yet" : nil)
                 .trailing(Button(action: toggle) {
                     Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(on ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
                 }.buttonStyle(KitPressStyle()).help("Say why, or when"))
-            KitFold(on) {
+                .help(Text([name,answer?.text,l.subtitle,"Default when no rule matches"].compactMap { $0 }.joined(separator:" · ")))
+            if on {
                 KitRule()
-                editor(l, about, mine)
+                editor(l, about, mine).transition(Motion.arrive)
             }
-        }
+        }.id("lean-"+l.id)
     }
 
     private func kind(_ w: Lean.When) -> String {
         switch w { case .always: return "always"; case .above: return "above"; case .until: return "until" }
     }
 
-    @ViewBuilder private func editor(_ l: Lean, _ about: String, _ mine: Bool) -> some View {
+    @ViewBuilder func editor(_ l: Lean, _ about: String, _ mine: Bool) -> some View {
         HStack(spacing: sc(8)) {
             Image(systemName: "quote.opening").font(.sbIcon(10)).foregroundStyle(look.faint.color).frame(width: si(16))
             TextField("In your words", text: Binding(get: { l.words }, set: { t in edit(about) { $0.words = String(t.prefix(240)) } }), axis: .vertical)
@@ -433,14 +537,21 @@ struct AppetiteTab: View {
         }
         .padding(.horizontal, sc(24)).padding(.vertical, sc(8))
         KitRule()
+        WhenControl(row:Binding(get:{lean(about).plan},set:{ next in edit(about) { $0.replace(next) } }),
+                    key:"when-"+l.id,choices:WhenChoice.appetite,engine:store.engine,now:policy.now,
+                    libraryOpen:Reveal.shared.key?.hasPrefix("preset-") == true)
+        if store.board == nil && !l.rules.isEmpty {
+            Text("Preview only. Enable When to save rules.").font(PT.caption).foregroundStyle(.secondary)
+        }
+        if l.rules.isEmpty && store.board == nil {
         KitRow(key: "lean-when-" + l.id, mark: .symbol("clock"), name: "Applies", indent: true, control: {
             HStack(spacing: sc(6)) {
-                KitSegment(options: [("always", "Always"), ("above", "Above"), ("until", "Until")],
-                           selection: Binding(get: { kind(l.when) }, set: { w in
+                FormChoice(title:"Applies",options:[("always","Always","infinity"),("above","Above","greaterthan"),("until","Until","clock")],
+                           value: Binding(get: { kind(l.when) }, set: { w in
                                withAnimation(Motion.slow) {
                                    edit(about) { $0.when = w == "above" ? .above(meter: "week", pct: 80) : w == "until" ? .until(Date().addingTimeInterval(86400)) : .always }
                                }
-                           }), natural: true)
+                           }))
                 if case .until(let d) = l.when {
                     WhenButton(title: "Applies until", presets: WhenPreset.long, initial: d, onPick: { t, _ in edit(about) { $0.when = .until(t) } }) {
                         Image(systemName: "calendar.badge.clock").font(.sbIcon(12)).foregroundStyle(.secondary)
@@ -451,6 +562,7 @@ struct AppetiteTab: View {
         })
         .controlWidth(PT.control)
         if case .above(let m, let p) = l.when { above(l, about, m, p) }
+        }
         if mine || !l.isPlain {
             KitRule()
             HStack {
@@ -464,16 +576,56 @@ struct AppetiteTab: View {
 
     private func above(_ l: Lean, _ about: String, _ meter: String, _ pct: Int) -> some View {
         func put(_ v: Int) { edit(about) { $0.when = .above(meter: meter, pct: min(95, max(10, v))) } }
-        return KitRow(key: "lean-above-" + l.id, keys: RowKeyActions(step: { by in put(pct + by * 5) }),
-                      name: Lean.meters.first { $0.id == meter }?.name ?? meter, state: KitState("\(pct)%"), indent: true, control: {
-                          Slider(value: Binding(get: { Double(pct) }, set: { put(Int(($0 / 5).rounded() * 5)) }), in: 10...95)
-                              .sbControlSize(.mini).tint(look.line(lineSpace).color)
-                              .scrollSteps("lean-above-" + l.id, inContent: true, stepper: .slider()) { put(pct - $0 * 5) }
+        return KitRow(mark:.symbol("gauge.with.dots.needle.33percent"),
+                      name:Lean.meters.first { $0.id == meter }?.name ?? meter,indent:true,control:{
+                        FormDial(key:"lean-above-"+l.id,title:"Above",value:Binding(get:{Double(pct)},set:{put(Int(($0/5).rounded())*5)}),range:10...95,step:5,unit:"%",integral:true)
                       })
             .trailing(Menu {
                 ForEach(Lean.meters, id: \.id) { k in Button(k.name) { edit(about) { $0.when = .above(meter: k.id, pct: pct) } } }
             } label: { Image(systemName: "gauge.with.dots.needle.33percent") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Which meter"))
+    }
+}
+
+/// One hit area handles dragging across the three preferences.
+private struct LeanScale: View {
+    let key: String
+    let answer:String
+    @Binding var value: String
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+    var body: some View {
+        let options = WhenChoice.appetite
+        let width = sw(46)
+        let selected = value
+        let tint = look.line(space).color
+        return Canvas { context, size in
+            for (i,choice) in options.enumerated() {
+                let rect = CGRect(x:CGFloat(i)*width,y:0,width:width,height:size.height)
+                let active = answer == choice.id
+                if active {
+                    context.fill(Path(roundedRect:rect,cornerRadius:sc(6)),with:.color(tint.opacity(0.25)))
+                } else if selected == choice.id {
+                    context.stroke(Path(roundedRect:rect.insetBy(dx:1,dy:1),cornerRadius:sc(6)),with:.color(tint),lineWidth:1)
+                }
+                let text = Text(choice.name).font(PT.caption).fontWeight(active ? .semibold : .regular)
+                    .foregroundColor(active ? .primary : .secondary)
+                context.draw(text,at:CGPoint(x:rect.midX,y:rect.midY))
+            }
+        }.frame(width:width*3,height:sc(21)).contentShape(Rectangle())
+            .help("Now "+answer.capitalized+" · Usual setting "+value.capitalized+". Click to change the usual setting. Use sparingly, leave unchanged or prefer when suitable.")
+            .gesture(DragGesture(minimumDistance:0).onChanged { event in
+                let next = options[min(2,max(0,Int(event.location.x/width)))].id
+                if next != value { value = next }
+            })
+            .scrollSteps("lean-scale-"+key,inContent:true,stepper:.slider()) { by in
+                value = options[min(2,max(0,(options.firstIndex { $0.id == value } ?? 1)-by))].id
+            }
+            .accessibilityElement(children:.ignore).accessibilityLabel("Preference").accessibilityValue("Now "+answer.capitalized+", usual setting "+value.capitalized)
+            .accessibilityAdjustableAction { direction in
+                let index = options.firstIndex { $0.id == value } ?? 1
+                value = options[min(2,max(0,index+(direction == .increment ? 1 : -1)))].id
+            }
     }
 }
 

@@ -59,7 +59,45 @@ def scan(root: pathlib.Path) -> list[str]:
     return bad
 
 
+def device_controls(root: pathlib.Path) -> list[str]:
+    """Keep both Undo buttons and the actions behind the three pictures."""
+    bad = []
+    access = (root / "AccessTab.swift").read_text()
+    remote = (root / "App.swift").read_text().split("private func hostMenu(", 1)[-1].split("func panelTailscaleGroups(", 1)[0]
+    lights = (root / "Lights.swift").read_text()
+    for source, names in [
+        (access, ["Read again", "Everything", "Nothing", "Take out", "Let in", "Undo"]),
+        (remote, ["Fix", "Screenshot", "Shell", "More", "Teardown", "Forget", "Invite"]),
+    ]:
+        for name in names:
+            count = 2 if name in ("Take out", "Undo") else 1
+            if source.count(f'RowButton(label: "{name}"') < count:
+                bad.append(f'Missing device action ({count} expected) {name}')
+    if 'RowButton(label: on ? "Close" : "Open"' not in access:
+        bad.append('Missing per-app Open or Close')
+    for title in ["chat with csync-assist", "info", "logs", "recipes", "run a command",
+                  "send a file", "fetch a file", "show a message on it", "open an app on it"]:
+        if f'("Copy: {title}",' not in remote:
+            bad.append(f'Missing Remote copy action {title}')
+    for title in ["Keep connected across reboots", "Stop keeping connected"]:
+        if f'("{title}",' not in remote:
+            bad.append(f'Missing Remote action {title}')
+    for control in ['Button("All off")', 'Button("All on")', 'Button { lights.discover()',
+                    'Button { showColour.toggle()', 'Button("Rename")', 'Button("White")',
+                    'Button(s.1)', 'Button(s.0 +', 'Button { lights.set(bulb, ["rgb=',
+                    'Toggle("", isOn:', 'BulbLevel(bulb:', 'ReorderStack(items: lights.bulbs',
+                    'Slider(value: $hue', 'Slider(value: Binding(get: { editing ? warm',
+                    'retry: { lights.retry(bulb)', 'dismiss: { lights.failures', 'retry: lights.error']:
+        if control not in lights:
+            bad.append(f'Missing Lights control {control}')
+    return bad
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--device-controls']:
+        found = device_controls(pathlib.Path(__file__).resolve().parent.parent / 'Sources')
+        print('\n'.join(found) if found else 'Tailscale, Remote and Lights controls present')
+        sys.exit(1 if found else 0)
     root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent / 'Sources')
     found = scan(root)
     print('\n'.join(found) if found else 'every control is short')

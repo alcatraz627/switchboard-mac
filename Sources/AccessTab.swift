@@ -74,7 +74,9 @@ enum AccessTab {
         default: (word, tint) = ("Not answering", bad)
         }
         let note = state == "running" ? me.map { str($0, "title") } ?? "" : plainErrorText(str(ts, "detail"), fallback: "")
-        return row("Tailscale", key: "tail-state", word: word, tint: tint, note: note, tip: "Names, devices and presence come from here")
+        var r = row("Tailscale", key: "tail-state", word: word, tint: tint, note: note, tip: "Names, devices and presence come from here")
+        if state == "needs-approval" { r.presence = .approval }
+        return r
     }
 
     private static func csyncRow(_ cs: [String: Any]) -> SystemRow {
@@ -236,6 +238,7 @@ enum AccessTab {
         var r = row(title, key: "tail-dev-" + node, word: listed ? "Listed" : "Not listed", tint: listed ? good : nil,
                     note: ownerNote(d), tip: listed ? "On csync's list: can open its pages" : "Not on csync's list")
         r.phone = ["device": !flag(d, "unused"), "os": str(d, "os"), "online": flag(d, "online"), "linked": listed]
+        r.presence = d["online"] == nil ? .unknown : flag(d, "online") ? .online : flag(d, "expired") ? .expired : .away
         r.children = (allowed(d, a, apps: apps, change).map { [$0] } ?? []) + details(d, apps: apps)
         if listed {
             r.buttons = [RowButton(label: "Take out", kind: .run { run(["set", node, "off"]) }, help: "Take it off csync's list",
@@ -264,6 +267,7 @@ enum AccessTab {
             let node = str(u, "node"), name = str(u, "name").isEmpty ? node : str(u, "name")
             var r = row(name, key: "tail-dev-" + node, word: "Listed", tint: good,
                         note: running ? "Not in this tailnet" : "Name saved in csync", tip: "On csync's list")
+            r.presence = .unknown
             r.buttons = [RowButton(label: "Take out", kind: .run { run(["set", node, "off"]) }, help: "Take it off csync's list",
                                    icon: "minus.circle", words: true, doing: "take \(name) off the list")]
             rows.append(r)

@@ -63,7 +63,7 @@ extension SystemRow {
         var r = SystemRow(label: label ?? self.label, state: state ?? self.state, note: note ?? self.note)
         r.enabled = enabled; r.tip = tip; r.link = link; r.action = action; r.menu = menu; r.labelIsName = labelIsName
         r.choices = choices; r.selected = selected; r.onChoose = onChoose; r.timer = timer; r.timerKey = timerKey
-        r.key = key; r.broken = broken; r.children = children; r.buttonLabel = buttonLabel; r.noteLines = noteLines
+        r.key = key; r.broken = broken; r.failedAt = failedAt; r.children = children; r.buttonLabel = buttonLabel; r.noteLines = noteLines
         r.buttons = buttons; r.showsBadge = showsBadge; r.struck = struck; r.icon = icon; r.startsOpen = startsOpen
         r.phone = phone; r.copies = copies
         return r
@@ -764,6 +764,7 @@ enum WhatRuns {
         row.struck = r.state == .disabled
         row.broken = broke
         if let n = r.next { row.phone["next_run"] = Int(n.timeIntervalSince1970) }
+        if broke, let run = r.lastRun, !run.ok { row.failedAt = run.0 }
         row.phone["failing"] = broke
         row.phone["schedule"] = words
         if let l = r.lastRun {

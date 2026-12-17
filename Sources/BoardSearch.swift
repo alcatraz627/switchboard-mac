@@ -10,7 +10,7 @@ struct BoardField: View {
     @ObservedObject private var notes = NotesNav.forSpace(ScrollTargets.space)
     @FocusState private var focused: Bool
     private var value: String { tab == "notes" ? notes.query : store.queries[tab] ?? "" }
-    private var prompt: String { "Search here or go to…" }
+    private var prompt: String { "Search or go to" }
 
     private func begin() {
         if reg.palette != .all { reg.open(.all) }

@@ -342,6 +342,8 @@ extension Names {
 /// A row's state word. A figure is the big condensed number a level reads as.
 struct KitState {
     var text: String
+    /// Keep the word for help and change detection when the state is a signal.
+    var signal: AnyView?
     var aspect: Aspect?
     var dim = false
     var figure = false
@@ -628,7 +630,8 @@ struct KitRow<Control: View, Slot: View>: View {
             let style: Color = s.aspect.map { look.word($0).color } ?? (s.dim ? Color.secondary : Color.primary)
             let word = Text(s.text).font(s.figure ? PT.figure(17) : PT.label.monospacedDigit())
                 .foregroundStyle(style).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            if let action = s.action { Button(action: action) { word }.buttonStyle(.plain) } else { word }
+            if let signal = s.signal { signal.help(s.text).accessibilityLabel(s.text) }
+            else if let action = s.action { Button(action: action) { word }.buttonStyle(.plain) } else { word }
         } else {
             Color.clear.frame(width: 0, height: 0)
         }
@@ -703,8 +706,8 @@ struct KitToggle: View {
     @Environment(\.lineSpace) private var lineSpace
 
     var body: some View {
-        Toggle("", isOn: isOn).toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-            .tint(look.line(lineSpace).color).disabled(disabled).allowsHitTesting(!locked)
+        Toggle("", isOn: isOn).toggleStyle(RailSwitch()).labelsHidden()
+            .disabled(disabled || locked).allowsHitTesting(!locked)
     }
 }
 

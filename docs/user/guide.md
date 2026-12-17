@@ -69,7 +69,7 @@ Rest the pointer on the menu bar icon and a small card opens under it. It stays 
 | Page | What it shows |
 |---|---|
 | Sessions | Every Claude Code session open on this Mac, first in the order. A strip says how many need you (yellow), are working (green) and are idle (grey), what they have cost so far, and how long ago the list was read. The session that has waited on you longest gets a card with Claude's last words in full. Every other session is one line, grouped Needs you, Working, Idle: click it to read its transcript, or use its three icons to bring its terminal forward, copy its folder, or copy its ipc id. Hover a line for its branch, model, context, tokens, cost, memory, last prompt and focus file. Hub, at the bottom, opens the session hub's board, where past sessions live. A session needs you once Claude finishes its turn; one left unanswered for over an hour counts as idle. The icon in the menu bar shows how many sessions are open |
-| Now | Six shortcuts that open Permissions, Hooks, Notes, Timers, Controls and Machine, and under them one row of badges, one for each thing that needs you. A badge opens its tab with the search filled in, so the row it names is in view. With nothing to show it says "Nothing needs you" |
+| Now | Up to five things of note, the most urgent first: a job that just failed, a service that went down, a session waiting for you, a meter near its stop, a timer about to end, a device that dropped. Each leaves by itself after a few minutes or when it is over, and a click goes to its row. With none it says "All quiet", or "Nothing new" while an older problem still stands under Status. Below are six shortcuts and Status, which holds the badges |
 | Limits | Claude 5h, Claude 7d and Codex 7d, each with its icon, its percentage and its reset time. The per-model and reserve windows stay on the Claude and Codex tabs |
 | Approvals | The pushes and asks waiting on you, with Approve and Cancel |
 | Bulbs | The lights that are on as rows, the others as small chips you click to switch on |
@@ -236,9 +236,11 @@ Codex. The numbers come from a cache kept by the Codex usage gate (`~/.claude/ad
 
 Answers: how fast should the week be used, hour by hour?
 
-The chart runs from six hours ago to most of a day ahead. The line is the weekly meter, solid where it was read and dotted where the present rate takes it. The shaded blocks are the hours with a "done by" of their own: agents slow down in the amber band below it and are told to stop at the red line. Nothing is blocked.
+The chart shows the whole week, or a day or a few days of it. The green line is the weekly meter, solid where it was read and dotted where the present rate takes it. The amber line is the aim and the red dashes are where agents are told to stop. They start slowing a little before the aim. Nothing is blocked. Move along the chart to read any hour: its aim, where slowing starts, the stop, and which rule set them.
 
-Drag either end of a block, or click it to open its row and step its hours and its number. Add puts a block in the longest free stretch. Two blocks never share an hour. "In blocks" leaves the other hours alone; "Always" covers them too. "Slow down over" sets how early slowing starts, and "Rise per day" lets the number grow through the week, in which case a block says what it comes to today.
+Your earlier hours appear as "Imported pace" and work exactly as they did. "Edit a copy" opens them as a list of rules you can change; the original stays in the menu at the top left.
+
+Each rule is a card that names its hours and what it does. Click one to change its days, its hours and its number. "Add condition" opens dates and limits. The rule at the top of the list acts last, so it has the final say. A rule can be switched off and kept. "Use until" applies a schedule for a while and then goes back by itself. "Past weeks" replays an earlier week against the schedule on screen.
 
 ### Keep-warm
 
@@ -250,11 +252,17 @@ Each line on the board is a real idle session: the pings still ahead of it, and 
 
 Answers: what would I like agents to use more or less of?
 
-The board counts the last seven days of sub-agents by model. Under it, set anything to Less, Usual or More. The chevron opens a line for your own words and when it applies: always, while a meter is above a level, or until a time. Add takes anything else you name. Agents hear these when a session starts and again when they change, and decide for themselves. Nothing is stored until you move something.
+The board counts the last seven days of sub-agents by model. Under it, set anything to Less, Usual or More. Add takes anything else you name. Agents hear these when a session starts and again when they change, and decide for themselves.
+
+Open a row to give it rules. A rule has a choice and the conditions it needs: hours and days, a Claude or Codex meter above or below a level, time left before a reset, or an end time. The first rule that fits wins, and with none the row keeps its plain choice. The row then says what applies now and until when, and a strip shows the next seven days as they would go at today's readings. A rule can be switched off, snoozed, copied and put in another order. One that has ended stays in the list, switched off, so you can use it again.
+
+The library holds a dozen ready rules, all off. Use one on a row, change it, and save it back or as your own.
+
+Rules take effect from your first Apply. Until then every setting reads its plain value.
 
 ### Apply and Reset
 
-Changes on Pace, Keep-warm and Appetite move the picture only. A bar at the foot then says which tabs hold a change, with Apply (⌘↩) and Reset. It stays while you look at another tab or close the panel. On Pace, "Until" picks a time for the values to last; the bar then says Start, the old values come back at that time, and "End now" brings them back early.
+Changes on Pace, Keep-warm and Appetite move the picture only. A bar at the foot then says what would change ("Codex: Usual → More, +3"); click it to see each change and drop any of them. Apply (⌘↩) saves and Reset puts everything back. It stays while you look at another tab or close the panel. On Pace, "Use until" picks a time for the schedule to last; the old one comes back at that time, and "End now" brings it back early.
 
 ### MCP
 
@@ -479,11 +487,15 @@ Each section reads its own source: the port ledger tool, pm2, the local-models s
 
 Answers: how do I change sound, screen brightness, Wi-Fi and Bluetooth without hunting for four menu bar icons?
 
-Four sections, each talking to macOS directly with nothing to install. The tiles above them show the sound and screen levels and which radios are on; a click on Sound mutes it.
+Four tiles switch Wi-Fi, Bluetooth, who can send you files over AirDrop, and Light or Dark. The sections under them talk to macOS directly, with nothing to install. The same controls are on the hover card.
 
-Sound shows the current output and its volume, with a mute button (when the output reports muting), a menu of outputs to switch to, and a volume slider. An output whose volume apps cannot set, such as some HDMI displays and docks, shows "volume set on the device" and no slider. If a change fails, the red line says why ("This output does not take a volume from apps.").
+A level fills its row: drag to a percentage, or scroll to move by five. A click on a sound row mutes it, on a screen dims and restores it, and on the keyboard turns its light off and back on.
 
-Display shows the built-in screen's brightness with a slider that follows your finger, never below 2 percent. It appears only when the built-in display can be read, so it is absent with the lid closed or on a Mac with no built-in screen. External displays are not controlled.
+Sound has a menu and a level for the output and for the microphone. An output whose volume apps cannot set, such as some HDMI displays and docks, shows no level. If a change fails, the row keeps the real value and says why.
+
+Display lists every screen. One whose brightness macOS can set has a level, never below 2 percent; any other says to use the buttons on the display. The keyboard's light has a level when macOS lists it.
+
+AirDrop's Off, Contacts and Everyone appear only when macOS answers for them, and letting more people send asks first. Otherwise the tile opens AirDrop in System Settings. Light or Dark asks once for permission to control System Events.
 
 Wi-Fi shows a switch and the network name. Turning it off asks first: "Turn Wi-Fi off? Everything on this Mac that uses the network loses it, including remote sessions." Turning it on does not ask. The switch reads the result back after a moment and reports "Wi-Fi is still on" if it did not take.
 
@@ -502,7 +514,7 @@ Home controls Philips WiZ smart bulbs on your home network. It talks to them dir
 
 The header has "All off" and "All on", shown when at least one bulb answers, and they act on the bulbs that are reachable. A status line says when the scan ran; it turns amber after ten minutes. If a scan fails and there are bulbs from before, they stay with an amber "couldn't refresh"; with none, a red line says "Could not look for bulbs". With none found, the card says "No bulbs answered on this network."
 
-The line of lamps shows every bulb in the colour it is showing, stronger as it is brighter; a click switches it. A dashed ring is a bulb that is not answering.
+The picture puts every bulb on a ring around this Mac, in the colour it is showing and with its brightness inside; a click switches it. A dashed ring is a bulb that is not answering.
 
 Each bulb row shows a lamp icon (yellow when on), its name, and a second line: "80% · Warm White", "80% · #FF9500" or "80% · 2700K" while on, "off", or "not answering" when it cannot be reached (the row then dims and its controls are disabled). Click the name to rename it; Enter saves, Escape cancels. Names live on this Mac in `wiz-names.json` in the state folder, keyed by the bulb's address, so an unreachable bulb can still be renamed. The controls are:
 
@@ -521,6 +533,8 @@ A change shows at once. If the bulb does not answer, the row goes back and says 
 Answers: what are my other machines doing?
 
 Remote drives other Macs through csync, a separate tool. The tab is hidden unless csync is installed (in `~/Code/Claude/csync/bin/csync` or `~/.local/bin/csync`). Every action is a csync command run as you, and csync records it in its own log. The footer says so.
+
+The picture shows this Mac with its other machines around it, joined by a solid line while one is online.
 
 Console shows one row, "Console health", the result of `csync doctor`: "relay, Tailscale and Funnel all good", or a red count with the names of failing checks. It opens to each check with its detail, failing ones first. When something fails, a Fix button runs `csync doctor --fix`. It does not ask.
 
@@ -545,7 +559,7 @@ The tab reads Tailscale for your devices and the listening ports for the apps, a
 
 Checks has three rows. Tailscale shows Running, Stopped, Needs login, Not installed or Not answering. Tailscale's rules shows On, Open to all, or Not read, and when they were last read; its arrow reads them again. csync's list shows On, Only logs, Off, Out of sync, or Refusing all. In Only logs and Off the list refuses no device, and each page it guards reads Your rules. Out of sync means the running csync agent loaded a different list than the file holds. Refusing all means the list cannot be read, or is empty, in enforce mode.
 
-The line at the top shows this Mac and its devices: a lamp is lit while one is online, and a dashed ring is a device that is not on csync's list. Devices lists each one Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so. Open a row for the pages it can reach through csync and its address, which a click copies.
+The picture at the top puts this Mac in the middle. Devices on csync's list sit on the inner ring and the others outside it, and a green dot is one that is online. Devices lists each one Tailscale knows, yours first, with who owns it and whether it is online. Listed means the device is on csync's list. A device offline for months, or with an expired key, folds into Unused for months. Funnel relays are left out, and a device shared in from another tailnet says so. Open a row for the pages it can reach through csync and its address, which a click copies.
 
 | Button | What it does | Asks first |
 |---|---|---|

@@ -73,6 +73,7 @@ final class TabAim: ObservableObject {
 final class Arrival: ObservableObject {
     // A kept host is still alive outside the window. Only its own return should wake it.
     let resumed = PassthroughSubject<Void, Never>()
+    let webArrival = PassthroughSubject<String, Never>()
     var active = true {
         didSet {
             if active && !oldValue {
@@ -113,6 +114,13 @@ final class Arrival: ObservableObject {
     private var waiting: [(turn: Turn, inside: ObjectIdentifier?, rows: Int)] = []
     private var spent = 0
     private var ticking = false
+    private var nextGroupAfter = DispatchTime.now()
+
+    func didLayout() {
+        // A timer set while building the first row can be overdue by the end of layout.
+        // Leave the main queue free once before starting the next group.
+        if preparing && ticking { nextGroupAfter = .now() + 0.001 }
+    }
 
     /// A place in the queue for `rows` rows. A group inside another comes straight after it, so rows arrive top to bottom.
     func turn(rows: Int, inside: Turn? = nil) -> Turn {
@@ -413,6 +421,7 @@ struct TabStage: NSViewRepresentable {
             if host.frame != bounds { host.frame = bounds }
             if host.superview == nil { addSubview(host) }
             MainWatch.mark("show page: \(tab)")
+            let from = open
             if let open {
                 kept[open]?.rootView.arrival.active = false
                 kept[open]?.removeFromSuperview()
@@ -426,6 +435,10 @@ struct TabStage: NSViewRepresentable {
             heights.didShow(tab)
             recent.removeAll { $0 == tab }
             recent.append(tab)
+            if let from, tab == "remote" || tab == "tailscale" {
+                host.rootView.arrival.webArrival.send(from)
+                if !Motion.reduced, from == "remote" || from == "tailscale" { return }
+            }
             guard !first, !Motion.reduced else { return }
             // the fade is drawn by the window server, so it costs the app nothing
             host.wantsLayer = true

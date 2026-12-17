@@ -51,14 +51,12 @@ enum ShapeTabs {
         return tiles.count > 1 ? TabShape(focal: { AnyView(KitTiles(tiles: tiles)) }) : TabShape()
     }
 
-    /// Remote and Tailscale: the devices as stations on this Mac's line.
-    static func devices(_ tab: String, _ groups: [SystemGroup]) -> TabShape {
-        let rows = groups.flatMap(\.rows).filter { $0.phone["device"] as? Bool == true }
-        guard !rows.isEmpty else { return TabShape() }
-        return TabShape(focal: { AnyView(KitDeviceLine(devices: rows.map { r in
-            KitDeviceLine.Device(id: r.id, name: r.label, icon: KitDeviceLine.icon(os: r.phone["os"] as? String ?? ""),
-                                 online: r.phone["online"] as? Bool ?? false, linked: r.phone["linked"] as? Bool ?? true,
-                                 help: r.note, action: { Reveal.shared.show(r.id) })
-        })) })
+    static func devices(_ tab: String, _ store: PolicyStore) -> TabShape {
+        let groups = tab == "remote" ? store.remoteGroups : store.tailscaleGroups
+        guard groups.contains(where: { !$0.rows.isEmpty }) else { return TabShape() }
+        return TabShape(focal: {
+            let approval = groups.first?.rows.contains { $0.presence == .approval } ?? false
+            return AnyView(DeviceWeb(tab: tab, nodes: WebNode.devices(groups), store: store, approval: approval))
+        })
     }
 }

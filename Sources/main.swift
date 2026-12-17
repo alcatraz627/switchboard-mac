@@ -9,7 +9,7 @@
 //                           [--fold-open "tab::Section|..."] [--fold-shut "tab::Section|..."]   (any snapshot flag: sections open or folded for the picture only)
 //   --snapshot-kit <out.png> [--light]   every shared row, lamp, card and control on one page
 //   --probe-timers          exercise the timed-flip engine on Keep Awake
-//   --probe-controls        write volume, mute and brightness back to themselves
+//   --snapshot-controls <directory>    paired fixture captures in light and dark\n//   --probe-controls        exercise Controls against stand-ins only
 //   --probe-approve         approve a planted push in a scratch folder, never ~/.claude
 //   --probe-shell           tell a clean, failed, hung and missing command apart
 //   --probe-snapshot        one snapshot per burst of requests; a wait gets a fresh one
@@ -21,6 +21,19 @@ import AppKit
 import Foundation
 import SwiftUI
 
+#if WHEN_FIXTURES
+NSApplication.shared.setActivationPolicy(.prohibited)
+guard CommandLine.arguments.contains("--when-fixtures") else { exit(2) }
+try runWhenFixtures()
+exit(0)
+#endif
+#if PACE_FIXTURES
+if CommandLine.arguments.contains("--pace-fixtures") {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    try runPaceFixtures()
+    exit(0)
+}
+#endif
 let app = NSApplication.shared
 // menu bar only, no Dock icon; a test run can never be the app in front, which macOS otherwise allows at launch
 app.setActivationPolicy(Front.quiet ? .prohibited : .accessory)
@@ -159,6 +172,24 @@ if args.contains("--probe-transcript") {
     print(report)
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
+if args.contains("--probe-web") {
+    let lines = probeWeb() + probeLevelBar()
+    print(lines.joined(separator: "\n"))
+    exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
+}
+if args.contains("--probe-now") {
+    let lines = probeNow()
+    print(lines.joined(separator: "\n"))
+    exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
+}
+if args.contains("--probe-controls-read") {
+    let mac = MacControls.read(false)
+    print("sound", mac.output.devices.count, mac.input.devices.count, "levels", mac.output.level != nil, mac.input.level != nil,
+          "mute", mac.output.muted != nil, mac.input.muted != nil)
+    print("displays", mac.levels.filter { !$0.keyboard }.map { $0.value != nil }, "keyboards", mac.levels.filter(\.keyboard).count,
+          "wifi", mac.wifi != nil, "bluetooth", mac.bluetooth != nil, "AirDrop", mac.air != nil, "appearance", mac.dark != nil)
+    exit(0)
+}
 if args.contains("--probe-controls") {
     let report = probeControls()
     print(report)
@@ -183,6 +214,100 @@ func snapshotPanel<V: View>(_ v: V, to out: String, dark: Bool) -> Bool {
     let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
     host.cacheDisplay(in: host.bounds, to: rep)
     return (try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))) != nil
+}
+// All data and actions on the review pages are local to this run, including failed writes.
+if let out = argAfter("--snapshot-controls") {
+    let pages = ["panel", "card", "airdrop", "drag", "unsupported", "failure", "now-five", "now-one", "now-none"]
+    for page in pages {
+        var frames = [NSBitmapImageRep]()
+        for light in [true, false] {
+            frames.append(controlFrame(page, light: light))
+        }
+        let width = frames[0].pixelsWide
+        let height = frames[0].pixelsHigh
+        guard frames[1].pixelsHigh == height, frames[1].pixelsWide == width,
+              let pair = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height*2,
+                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                          colorSpaceName: .deviceRGB, bytesPerRow: width*4, bitsPerPixel: 32) else { exit(1) }
+        for i in 0..<2 {
+            let frame = frames[i]
+            for y in 0..<height {
+                memcpy(pair.bitmapData! + (i * height + y) * pair.bytesPerRow,
+                       frame.bitmapData! + y * frame.bytesPerRow, width * 4)
+            }
+        }
+        pair.size = NSSize(width: CGFloat(width)/2, height: CGFloat(height))
+        guard let data = pair.representation(using: .png, properties: [:]) else { exit(1) }
+        try data.write(to: URL(fileURLWithPath: out).appendingPathComponent(page + ".png"))
+        print(page, width, height*2)
+    }
+    exit(0)
+}
+
+func controlFrame(_ page: String, light: Bool) -> NSBitmapImageRep {
+    let policy = PolicyStore(), usage = UsageStore(), lights = LightsStore()
+    let state = QuickState()
+    state.pages = [.sessions, .home, .limits, .approvals, .bulbs, .notes, .timers, .controls]
+    let controls = ControlsStore(read: { _ in .sample }, write: { _ in false })
+    if page == "failure" { controls.change(.volume(.output, 1, 0.8)) }
+    let now = Date()
+    func sample(_ name: String, _ rank: NowItem.Rank, _ word: String, _ age: Double, _ tab: String) -> NowItem {
+        NowItem(id: name, name: name, word: word, rank: rank, at: now.addingTimeInterval(-age),
+                expires: now.addingTimeInterval(240), target: .row(tab, name))
+    }
+    let events: [NowItem] = [
+        sample("Nightly backup", .failed, "Failed", 130, "schedules"),
+        sample("Session hub", .down, "Down", 65, "runtime"),
+        sample("Notes sync", .waiting, "Waiting for you", 30, "sessions"),
+        sample("Claude week", .limit, "89% used", 0, "usage"),
+        .timer(id: "tea", title: "Tea", end: now.addingTimeInterval(85))
+    ]
+    let view: AnyView
+    if page.hasPrefix("now") || page == "card" {
+        state.page = page == "card" ? .controls : .home
+        let rows = page == "now-five" ? events : page == "now-one" ? [events[0]] : []
+        view = AnyView(QuickCard(state: state, policy: policy, usage: usage, lights: lights, notes: NotesStore.shared,
+                                 controls: controls, previewEvents: rows, openTab: { _ in }, pin: { _ in }))
+    } else if page == "panel" {
+        view = AnyView(ControlsTabView(controls: controls).frame(width: sw(424)))
+    } else {
+        view = AnyView(ControlCards(controls: controls, card: state.space, airOpen: page == "airdrop")
+            .padding(sc(10)).frame(width: sw(320)).environment(\.lineSpace, Visibility.space(of: "controls") ?? ""))
+    }
+    let host = NSHostingView(rootView: ScaledRoot { view.background(Color(nsColor: .windowBackgroundColor)) })
+    let appearance = NSAppearance(named: light ? .aqua : .darkAqua)!
+    host.appearance = appearance
+    host.frame = NSRect(origin: .zero, size: host.fittingSize)
+    let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    win.appearance = appearance
+    win.contentView = host
+    host.layoutSubtreeIfNeeded()
+    if page == "drag" {
+        guard dragFirstLevel(in: host) else { print("No level bar"); exit(1) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        host.layoutSubtreeIfNeeded()
+    }
+    var area = host.bounds
+    if page == "airdrop" { area.size.height = min(area.height, sc(103)) }
+    if page == "failure" { area.size.height = min(area.height, sc(184)) }
+    if page == "drag" { area.size.height = min(area.height, sc(153)) }
+    if page == "now-five" { area.size.height = min(area.height, sc(242)) }
+    if page == "now-one" { area.size.height = min(area.height, sc(138)) }
+    if page == "now-none" { area.size.height = min(area.height, sc(126)) }
+    if page == "unsupported" {
+        area.origin.y += sc(205)
+        area.size.height = min(area.height, sc(162))
+    }
+    if !host.isFlipped { area.origin.y = host.bounds.height - area.maxY }
+    area = area.intersection(host.bounds)
+    let size = area.size
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width))*2, pixelsHigh: Int(ceil(size.height))*2,
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { exit(1) }
+    rep.size = size
+    host.cacheDisplay(in: area, to: rep)
+    guard !win.isVisible else { exit(1) }
+    return rep
 }
 if let out = argAfter("--snapshot-when") {
     // --with-templates adds the shared timer templates a reminder's picker offers
@@ -244,7 +369,7 @@ if args.contains("--time-tabs") {
     exit(0)
 }
 if args.contains("--probe-quick") {
-    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns() + probePace() + probePermissions() + probeDayClock() + probeLevelBar() + probeAppetite() + probeDrafts()).joined(separator: "\n")
+    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns() + probePace() + probePermissions() + probeDayClock() + probeLevelBar() + probeNow() + probeAppetite() + probeDrafts()).joined(separator: "\n")
     print(r)
     exit(r.contains("FAIL") ? 1 : 0)
 }
@@ -380,6 +505,13 @@ if let out = argAfter("--snapshot") {
     // Tabs that draw Machine groups, their own or ones moved to them, need the probe.
     let usesSystem = tab == "system" || tab == "remote" || tab == "tailscale" || tab == "localmodels" || SystemTabView.groupHome.values.contains(tab)
     let fresh = usesSystem ? delegate.panelSystemGroupsFresh() : []
+    // these two ask the rules engine, so the picture waits for its answer
+    func wait(_ ready: () -> Bool) {
+        let until = Date().addingTimeInterval(12)
+        while !ready() && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+    if tab == "appetite" { LeansStore.shared.reload(); wait { LeansStore.shared.known || LeansStore.shared.failure != nil } }
+    if tab == "pace" { PaceStore.shared.refresh(now: Date()); wait { PaceStore.shared.output != nil || PaceStore.shared.error != nil } }
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,
                                  system: tab == "remote" || tab == "tailscale" ? [] : fresh,
                                  remote: tab == "remote" ? delegate.panelRemoteGroups() : [],

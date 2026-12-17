@@ -28,6 +28,7 @@ for f in Resources/lib/*.py hooks/*.py; do check "$f compiles" python3 -m py_com
 
 section "words"
 check "every button is four words or fewer and every tooltip eight (tests/ui_words.py)" python3 tests/ui_words.py
+check "Tailscale, Remote and Lights keep their buttons" python3 tests/ui_words.py --device-controls
 
 section "swift"
 SRCS=()
@@ -63,7 +64,9 @@ if /usr/bin/swiftc -O "${SRCS[@]}" -o "$BIN" > "$WORK/compile.log" 2>&1; then
     bad "Notes and Timers by keyboard: $(grep -c '^FAIL' "$WORK/drive.log") step(s) failed, log $WORK/drive.log"
     grep '^FAIL' "$WORK/drive.log" | sed 's/^/       /'
   fi
+  check "Mac controls read back changes and show refusals (stand-ins)" "$BIN" --probe-controls
   check "scrolling turns one quick page per push, wraps, and ignores inertia" "$BIN" --probe-quick
+  check "device and bulb positions, long labels and the shared brightness controls" "$BIN" --probe-web
   for p in home limits approvals bulbs notes timers controls models; do
     check "the $p quick page renders" env SWITCHBOARD_STATE="$WORK/notes-state" "$BIN" --snapshot-quick "$WORK/quick-$p.png" --page "$p"
   done

@@ -388,6 +388,8 @@ struct UsageTabView: View {
                 }
             }
         }
+        .revealFlash(part == .codex ? "meter-codex" : "meter-usage")
+        .id(part == .codex ? "meter-codex" : "meter-usage")
         .overlay(alignment: .topTrailing) {
             readingTools(asOf: asOf, busySince: busySince, link: link, refresh: refresh, refreshLabel: refreshLabel).padding(sc(8))
         }

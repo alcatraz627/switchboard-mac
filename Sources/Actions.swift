@@ -322,7 +322,7 @@ struct PaletteView: View {
         switch reg.palette {
         case .goTo: return "Go to…"
         case .keys: return "Keys here…"
-        default: return "Do or go to…"
+        default: return "Do or go to"
         }
     }
 

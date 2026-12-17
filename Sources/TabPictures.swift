@@ -7,40 +7,13 @@ import SwiftUI
 
 // ── Lights ──────────────────────────────────────────────────────────────────
 
-/// A lamp per bulb, lit in the bulb's own colour and as strong as it is bright. A click switches it.
 struct BulbLine: View {
     @ObservedObject var lights: LightsStore
-    @Environment(\.look) private var look
 
     var body: some View {
-        KitCard(board: true) {
-            HStack(alignment: .top, spacing: 0) { ForEach(lights.bulbs.prefix(8)) { lamp($0) } }
-                .padding(.vertical, sc(10)).padding(.horizontal, sc(6))
-        }
+        DeviceWeb(tab: "home", nodes: lights.bulbs.map(WebNode.init), lights: lights)
     }
 
-    private func lamp(_ b: Bulb) -> some View {
-        let lit = b.on && b.reachable, c = Self.color(b)
-        return Button { lights.set(b, ["state=\(b.on ? "off" : "on")"]) } label: {
-            VStack(spacing: sc(5)) {
-                ZStack {
-                    if lit { Circle().fill(c.opacity(0.1 + 0.25 * Double(b.dimming) / 100)).frame(width: si(34), height: si(34)) }
-                    Circle().fill(lit ? c.opacity(0.35 + 0.65 * Double(b.dimming) / 100) : .clear).frame(width: si(22), height: si(22))
-                    Circle().strokeBorder(lit ? c : look.faint.color.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: b.reachable ? [] : [3, 3]))
-                        .frame(width: si(22), height: si(22))
-                }
-                .frame(height: sc(36))
-                Text(b.title).font(.sb(10)).foregroundStyle(lit ? .primary : .secondary).lineLimit(1).minimumScaleFactor(0.8)
-                Text(lit ? "\(b.dimming)%" : b.reachable ? "Off" : "Away").font(.sb(9.5)).monospacedDigit().foregroundStyle(look.faint.color)
-                    .contentTransition(.numericText())
-            }
-            .frame(maxWidth: .infinity).contentShape(Rectangle())
-        }
-        .buttonStyle(KitPressStyle())
-        .allowsHitTesting(b.reachable && !lights.busy.contains(b.mac))
-        .help(b.reachable ? "Turn \(b.title) \(b.on ? "off" : "on")" : "\(b.title) is not answering")
-        .animation(Motion.slow, value: b)
-    }
 
     /// The colour a bulb is showing. White runs from candle to daylight; a scene has no one colour, so it takes the white.
     static func color(_ b: Bulb) -> Color {
@@ -52,37 +25,71 @@ struct BulbLine: View {
 
 // ── Controls ────────────────────────────────────────────────────────────────
 
-/// How loud, how bright, and which radios are on.
+/// The four switches are shared by the hover card and the full tab.
 struct ControlsTiles: View {
     @ObservedObject var controls: ControlsStore
+    var compact: Bool
+    var card: String?
+    var airOpen: Bool
+    let openAir: () -> Void
+    let request: (ControlChange) -> Void
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
 
     var body: some View {
-        let t = tiles
-        if t.count > 1 { KitTiles(tiles: t) }
+        let mac = controls.mac
+        HStack(spacing: sc(5)) {
+            if !Visibility.sectionHidden("controls", "Wi-Fi") {
+                tile("Wi-Fi", mac.wifi == false ? "wifi.slash" : "wifi", mac.wifi,
+                     mac.wifi == true ? mac.ssid ?? "On" : nil, "wifi", "Switch Wi-Fi") {
+                    if let on = controls.mac.wifi { request(.wifi(!on)) }
+                }
+            }
+            if !Visibility.sectionHidden("controls", "Bluetooth") {
+                tile("Bluetooth", "dot.radiowaves.left.and.right", mac.bluetooth,
+                     mac.devices.map { "\($0.filter(\.connected).count) linked" }, "bluetooth", "Switch Bluetooth") {
+                    if let on = controls.mac.bluetooth { request(.bluetooth(!on)) }
+                }
+            }
+            tile("AirDrop", "airplayaudio", (mac.air ?? mac.airSaved).map { $0 != .off } ?? false,
+                 (mac.air ?? mac.airSaved)?.title ?? "Settings", "air", "Choose who can send files to this Mac", openAir)
+            tile("Appearance", mac.dark == true ? "moon.fill" : "sun.max", mac.dark,
+                 mac.dark.map { $0 ? "Dark" : "Light" }, "dark", "Switch between Light and Dark using System Events") {
+                if let dark = controls.mac.dark { request(.dark(!dark)) }
+            }
+        }
     }
 
-    private func percent(_ v: Float) -> String { "\(Int((v * 100).rounded()))%" }
-
-    private var tiles: [KitTile] {
-        func shown(_ s: String) -> Bool { !Visibility.sectionHidden("controls", s) }
-        var out: [KitTile] = []
-        if shown("Sound"), let v = controls.volume {
-            let muted = controls.muted == true
-            out.append(KitTile(title: muted ? "Muted" : "Sound", icon: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", figure: percent(v), share: muted ? 0 : Double(v),
-                               help: controls.muted == nil ? "" : muted ? "Unmute" : "Mute", action: controls.muted == nil ? nil : { controls.toggleMute() }))
+    private func tile(_ title: String, _ icon: String, _ on: Bool?, _ detail: String?, _ key: String,
+                      _ help: String, _ act: @escaping () -> Void) -> some View {
+        let busy = controls.busy.contains(key)
+        let state = busy ? "Changing" : detail ?? (on == true ? "On" : on == false ? "Off" : "Unknown")
+        let color = look.line(lineSpace).color
+        let active = on == true || (key == "air" && airOpen)
+        let enabled = !busy && on != nil
+        return Button(action: act) {
+            VStack(spacing: sc(3)) {
+                Image(systemName: icon).font(.sbIcon(compact ? 14 : 17)).foregroundStyle(active ? color : look.faint.color)
+                    .frame(height: si(compact ? 16 : 20))
+                Text(title).font(.sb(compact ? 10.5 : 12, weight: .medium)).minimumScaleFactor(0.83)
+                HStack(spacing: 2) {
+                    Text(state).font(PT.caption).truncationMode(.middle)
+                    if key == "air" { Image(systemName: airOpen ? "chevron.up" : "chevron.down").font(.sbIcon(8)) }
+                }.foregroundStyle(.secondary)
+            }.lineLimit(1).padding(.vertical, sc(compact ? 5 : 8)).padding(.horizontal, sc(2))
+             .frame(maxWidth: .infinity).background(RoundedRectangle(cornerRadius: look.radius.card)
+                 .fill(active ? color.opacity(0.15) : look.boardFill.color))
+             .contentShape(Rectangle())
         }
-        if shown("Display"), let b = controls.brightness {
-            out.append(KitTile(title: "Display", icon: "sun.max.fill", figure: percent(b), share: Double(b)))
+        .buttonStyle(KitPressStyle()).disabled(!enabled)
+        .choiceSteps("tile-" + key, card) { by in
+            guard enabled else { return }
+            if key == "air" {
+                if airOpen != (by > 0) { openAir() }
+            } else if on != (by > 0) { act() }
         }
-        if shown("Wi-Fi"), let on = controls.wifiOn {
-            out.append(KitTile(title: "Wi-Fi", icon: on ? "wifi" : "wifi.slash", figure: on ? "On" : "Off", lamp: on ? .clear : .idle))
-        }
-        if shown("Bluetooth"), let on = controls.btOn {
-            let n = controls.btDevices.filter(\.connected).count
-            out.append(KitTile(title: "Bluetooth", icon: "dot.radiowaves.left.and.right", figure: on ? (controls.btListed ? "\(n)" : "On") : "Off", lamp: on ? .clear : .idle,
-                               help: on && controls.btListed ? "\(n) connected" : ""))
-        }
-        return out
+        .help(help + " · " + state + (key == "air" ? ". Drag or scroll to open or close." : ". Drag right or scroll up for on, left or down for off."))
+        .keyRow("ctl-" + key, RowKeyActions(primary: act), name: title)
     }
 }
 

@@ -51,8 +51,7 @@ enum TabShapes {
         case "plugins", "rules", "library": return ShapeTabs.shelf(tab, store: store)
         case "ledger", "queue": return ShapeTabs.counts(tab, store: store)
         case "system": return ShapeTabs.machine(store: store)
-        case "remote": return ShapeTabs.devices(tab, store.remoteGroups)
-        case "tailscale": return ShapeTabs.devices(tab, store.tailscaleGroups)
+        case "remote", "tailscale": return ShapeTabs.devices(tab, store)
         default: return TabShape()
         }
     }

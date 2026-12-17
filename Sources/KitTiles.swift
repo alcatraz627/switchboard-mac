@@ -3,6 +3,7 @@
 // state, a line of devices, and the next day of runs. Each follows the rows its tab already read.
 
 import SwiftUI
+import Combine
 
 /// One kind of thing on a tab: its icon, how many, and how much of it is up.
 struct KitTile: Identifiable {
@@ -121,18 +122,30 @@ struct KitSplit: View {
     }
 }
 
-/// This Mac and what it is joined to: a station per device, lit while it is online, with solid track
-/// to the ones let in and a gap before the ones that are not.
-struct KitDeviceLine: View {
-    struct Device: Identifiable {
-        let id: String, name: String, icon: String
-        let online: Bool, linked: Bool
-        var help = ""
-        var action: (() -> Void)?
+/// Only display data crosses between the two pages. A click always uses the current page's row key.
+struct WebNode: Identifiable {
+    let id: String, name: String, icon: String, help: String
+    let linked: Bool, presence: SystemRow.Presence
+    var bulb: Bulb?
+
+    init(_ b: Bulb) {
+        id = b.id
+        name = b.title
+        icon = "lightbulb"
+        help = "\(name) · Ordered by name, not distance"
+        linked = true
+        presence = b.reachable ? .online : .unknown
+        bulb = b
     }
-    let devices: [Device]
-    @Environment(\.look) private var look
-    @Environment(\.lineSpace) private var lineSpace
+
+    init(_ row: SystemRow) {
+        id = row.id
+        name = row.label
+        icon = Self.icon(os: row.phone["os"] as? String ?? "")
+        linked = row.phone["linked"] as? Bool ?? (row.word == "Listed")
+        presence = row.presence ?? .unknown
+        help = ([name, row.word ?? "", row.note, row.tip]).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
 
     static func icon(os: String) -> String {
         switch os.lowercased() {
@@ -140,55 +153,312 @@ struct KitDeviceLine: View {
         case "ios": return "iphone"
         case "android": return "candybarphone"
         case "windows": return "pc"
+        case "": return "desktopcomputer"
         default: return "server.rack"
         }
     }
 
+    static func devices(_ groups: [SystemGroup]) -> [WebNode] {
+        groups.flatMap(\.rows).flatMap { $0.key == "tail-unused" ? $0.children : [$0] }
+            .filter { $0.presence != nil && $0.presence != .approval }.map(WebNode.init)
+    }
+}
+
+/// Lay out in points at Small. Split each ring at twelve and six, then pack names down
+/// each side. A name starts beyond every lens on its line, including the outer ring.
+struct WebLayout {
+    struct Place: Identifiable {
+        let node: WebNode
+        let point: CGPoint
+        let size: CGFloat
+        var label = CGRect.zero
+        var id: String { node.id }
+        var hit: CGRect { CGRect(x: point.x-size/2, y: point.y-size/2, width: size, height: size) }
+    }
+
+    let height: CGFloat
+    let inner: CGFloat
+    var center: CGPoint { CGPoint(x: 200, y: height/2) }
+    private(set) var places = [Place]()
+
+    init(_ nodes: [WebNode]) {
+        let bulbs = nodes.first?.bulb != nil
+        let sorted = nodes.sorted { a, b in
+            a.name == b.name ? a.id < b.id : a.name < b.name
+        }
+        let close = sorted.filter(\.linked), far = sorted.filter { !$0.linked }
+        inner = bulbs ? (nodes.count > 10 ? 122 : 98) : min(84, 61 + CGFloat(max(0, close.count-6))*2)
+        height = nodes.isEmpty ? 84 : max(bulbs ? inner*2+50 : 268, CGFloat((nodes.count+2)/2)*21+18)
+        let origin = center
+        for ring in [close, far] where !ring.isEmpty {
+            let linked = ring[0].linked
+            let rx: CGFloat = linked ? inner : 116
+            let ry = bulbs ? rx : rx + max(0, (height-268)/2) * (linked ? 0.72 : 1)
+            let half = (ring.count+1)/2
+            let step = CGFloat.pi / CGFloat(half)
+            let size: CGFloat = min(bulbs ? 36 : linked ? 28 : 22, 2 * rx * sin(step/2) * 0.67)
+            for (i, node) in ring.enumerated() {
+                let side: CGFloat = i < half ? 1 : -1
+                let count = i < half ? half : ring.count-half
+                let index = i < half ? i : ring.count-i-1
+                let a = (CGFloat(index)+0.5) * .pi / CGFloat(count)
+                // A two-point variation stays fixed across launches, scans and brightness changes.
+                let offset = bulbs ? CGFloat(node.id.utf8.reduce(0) { ($0*31+Int($1)) % 5 } - 2) : 0
+                let p = CGPoint(x: origin.x + side * (rx+offset) * sin(a), y: origin.y - (ry+offset) * cos(a))
+                places.append(Place(node: node, point: p, size: size))
+            }
+        }
+        for right in [false,true] {
+            let indices = places.indices.filter { (places[$0].point.x > origin.x) == right }
+                .sorted { places[$0].point.y < places[$1].point.y }
+            var next: CGFloat = 11
+            for (rank, i) in indices.enumerated() {
+                let p = places[i]
+                let last = height-11-CGFloat(indices.count-rank-1)*21
+                let y = min(last, max(next, p.point.y))
+                next = y+21
+                var edge = max(32, abs(p.point.x-origin.x)+p.size/2)
+                for j in indices where abs(places[j].point.y-y) < places[j].size/2+10 {
+                    edge = max(edge, abs(places[j].point.x-origin.x)+places[j].size/2)
+                }
+                edge += 6
+                places[i].label = CGRect(x: right ? origin.x+edge : 2, y: y-9, width: 198-edge, height: 18)
+            }
+        }
+    }
+}
+
+private struct WebPointKey: EnvironmentKey { static let defaultValue = Binding<String?>.constant(nil) }
+extension EnvironmentValues {
+    var pointedDevice: Binding<String?> {
+        get { self[WebPointKey.self] }
+        set { self[WebPointKey.self] = newValue }
+    }
+}
+
+struct DeviceWeb: View {
+    let tab: String, nodes: [WebNode]
+    var lights: LightsStore?
+    var store: PolicyStore?
+    var approval = false
+    @Environment(\.pointedDevice) private var pointed
+    @Environment(\.arrival) private var arrival
+    @Environment(\.look) private var look
+    @State private var previous: WebLayout?
+    @State private var progress: Double = 1
+
     var body: some View {
-        let c = look.line(lineSpace).color
-        KitCard(board: true) {
-            HStack(alignment: .top, spacing: 0) {
-                station("This Mac", "macbook", c, online: true, linked: true, help: "", action: nil, first: true)
-                ForEach(devices.prefix(6)) { d in
-                    station(d.name, d.icon, c, online: d.online, linked: d.linked, help: d.help, action: d.action, first: false)
+        let layout = WebLayout(nodes)
+        let selected = pointed.wrappedValue
+        GeometryReader { g in
+            let scale = min(g.size.width / 400, g.size.height / layout.height)
+            ZStack(alignment: .topLeading) {
+                if lights != nil || layout.places.contains(where: { $0.node.linked }) {
+                    track(layout, scale: scale)
+                        .position(x: 200*scale, y: layout.center.y*scale)
+                }
+                Morph([progress]) { ctx, _, values in
+                    ctx.scaleBy(x: scale, y: scale)
+                    draw(&ctx, layout, selected, values.first ?? 1)
+                }
+                ForEach(layout.places) { place in
+                    target(place)
+                        .frame(width: place.size*scale, height: place.size*scale)
+                        .position(x: place.point.x*scale, y: place.point.y*scale)
+                }
+                if approval {
+                    Button { go("tail-state", section: "Checks") } label: {
+                        Color.clear.frame(width: 52*scale, height: 52*scale).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("This Mac needs approval")
+                        .accessibilityLabel("This Mac needs approval")
+                        .position(x: 200*scale, y: layout.center.y*scale)
                 }
             }
-            .padding(.vertical, sc(10)).padding(.horizontal, sc(6))
+            .frame(width: 400*scale, height: layout.height*scale)
+            .position(x: g.size.width/2, y: g.size.height/2)
+        }
+        .frame(height: sw(layout.height))
+        .onReceive(arrival?.webArrival ?? PassthroughSubject<String, Never>()) { from in
+            pointed.wrappedValue = nil
+            guard let store, !Motion.reduced, from != tab, ["remote","tailscale"].contains(from) else { return }
+            let other = WebNode.devices(from == "remote" ? store.remoteGroups : store.tailscaleGroups)
+            guard !other.isEmpty else { return }
+            previous = WebLayout(other)
+            progress = 0
+            DispatchQueue.main.async {
+                withAnimation(Motion.slow) { progress = 1 }
+            }
         }
     }
 
-    private func station(_ name: String, _ icon: String, _ c: Color, online: Bool, linked: Bool, help: String,
-                         action: (() -> Void)?, first: Bool) -> some View {
-        let last = !first && (devices.prefix(6).last?.name == name)
-        return Button { action?() } label: {
-            VStack(spacing: sc(5)) {
-                ZStack {
-                    // the line from the station before, then on to the next
-                    HStack(spacing: sc(30)) {
-                        track(c, linked).opacity(first ? 0 : 1)
-                        track(c, true).opacity(last || devices.isEmpty ? 0 : 1)
-                    }
-                    Circle().fill(online && linked ? c.opacity(0.22) : .clear).frame(width: si(28), height: si(28))
-                    Circle().strokeBorder(linked ? c : look.faint.color.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: linked ? [] : [3, 3]))
-                        .frame(width: si(28), height: si(28))
-                    Image(systemName: icon).font(.sbIcon(12)).foregroundStyle(online ? AnyShapeStyle(.primary) : AnyShapeStyle(look.faint.color))
-                }
-                .overlay(alignment: .center) {
-                    KitLamp(aspect: online ? .clear : .idle).offset(x: sc(11), y: -sc(11))
-                }
-                .frame(height: sc(30))
-                Text(name).font(.sb(10)).foregroundStyle(online ? .primary : .secondary)
-                    // a name of one word shrinks to fit; one of several takes a second line
-                    .lineLimit(name.contains(where: { " -".contains($0) }) ? 2 : 1).minimumScaleFactor(0.7).multilineTextAlignment(.center).padding(.horizontal, 1)
-                    .frame(height: sc(26), alignment: .top)
-            }
-            .frame(maxWidth: .infinity).contentShape(Rectangle())
-        }
-        .buttonStyle(KitPressStyle()).allowsHitTesting(action != nil).help(help)
+    private func go(_ id: String, section: String) {
+        FoldMemory.shared.reveal(FoldMemory.key(tab, section))
+        arrival?.finish()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.fastTime) { Reveal.shared.show(id) }
     }
 
-    private func track(_ c: Color, _ solid: Bool) -> some View {
-        Capsule().fill(solid ? c.opacity(0.6) : look.faint.color.opacity(0.25)).frame(height: 2).frame(maxWidth: .infinity)
+    /// The track sits behind the animated drawing. Its soft edge is a stack of static strokes.
+    private func track(_ layout: WebLayout, scale: CGFloat) -> some View {
+        let line = look.line("around").color
+        let radius = layout.inner
+        let ry = radius + (lights != nil ? 0 : max(0, (layout.height-268)/2)*0.72)
+        return ZStack {
+            if lights != nil {
+                Ellipse().stroke(line.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2,4]))
+            } else {
+                Ellipse().stroke(line.opacity(0.04), lineWidth: 22*scale)
+                Ellipse().stroke(line.opacity(0.07), lineWidth: 12*scale)
+                Ellipse().stroke(line.opacity(0.12), lineWidth: 6*scale)
+                Ellipse().stroke(line.opacity(0.56), lineWidth: scale)
+            }
+        }.frame(width: 2*radius*scale, height: 2*ry*scale)
+    }
+
+    @ViewBuilder private func target(_ place: WebLayout.Place) -> some View {
+        let node = place.node
+        if let b = node.bulb, let lights {
+            BulbLevel(bulb: b, lights: lights, name: b.title, key: "web-" + b.mac, map: true)
+                .frame(width: sc(36), height: sc(36))
+                .scaleEffect(min(1, place.size/36))
+                .allowsHitTesting(b.reachable && !lights.busy.contains(b.mac))
+        } else {
+            Button { go(node.id, section: tab == "remote" ? "Hosts" : "Devices") } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(node.help).accessibilityLabel(node.help)
+            .onHover { inside in
+                if inside { pointed.wrappedValue = node.id }
+                else if pointed.wrappedValue == node.id { pointed.wrappedValue = nil }
+            }
+        }
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, _ layout: WebLayout, _ selected: String?, _ progress: Double) {
+        let line = look.line("around").color
+        let origin = layout.center
+        let lamps = lights != nil
+        let old = progress < 1 ? previous : nil
+        let t = old == nil ? 1 : CGFloat(progress)
+        func circle(_ p: CGPoint, _ radius: CGFloat) -> Path {
+            Path(ellipseIn: CGRect(x: p.x-radius, y: p.y-radius, width: radius*2, height: radius*2))
+        }
+        func link(_ a: CGPoint, _ b: CGPoint, _ color: Color, width: CGFloat = 1, dashed: Bool = false) {
+            var path = Path()
+            path.move(to: a)
+            path.addLine(to: b)
+            ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, dash: dashed ? [3,4] : []))
+        }
+        func symbol(_ icon: String, _ point: CGPoint, _ size: CGFloat, _ color: Color) {
+            ctx.draw(Text(Image(systemName: icon)).font(.system(size: size, weight: .medium)).foregroundColor(color), at: point)
+        }
+
+        func label(_ p: WebLayout.Place, _ alpha: Double) {
+            guard alpha > 0 else { return }
+            let right = p.point.x > origin.x, rect = p.label
+            let end = CGPoint(x: right ? rect.minX : rect.maxX, y: rect.midY)
+            let hot = p.id == selected
+            if abs(end.x-p.point.x) > p.size/2+10 || abs(end.y-p.point.y) > 5 {
+                let start = CGPoint(x: p.point.x + (right ? 1 : -1) * p.size/2, y: p.point.y)
+                link(start, end, line.opacity((hot ? 0.9 : 0.35)*alpha), width: 0.75)
+            }
+            let font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            var name = p.node.name.replacingOccurrences(of: "\n", with: " ")
+            if (name as NSString).size(withAttributes: [.font:font]).width > rect.width-2 {
+                name = String(name.prefix(16))
+                while !name.isEmpty && ((name+"…") as NSString).size(withAttributes: [.font:font]).width > rect.width-2 {
+                    name.removeLast()
+                }
+                name += "…"
+            }
+            let ink: Color = hot ? line : p.node.linked && p.node.presence == .online ? .primary : .secondary
+            var clipped = ctx
+            clipped.clip(to: Path(rect))
+            clipped.draw(Text(name).font(.system(size: 11, weight: .medium)).foregroundColor(ink.opacity(alpha)),
+                         at: end, anchor: right ? .leading : .trailing)
+        }
+
+        var marks = [(WebLayout.Place, CGPoint, Double)]()
+        if let old {
+            // The feeds have different IDs. Never associate two ambiguous names or reuse an action.
+            let from = Dictionary(grouping: old.places, by: { $0.node.name.lowercased() })
+            let to = Dictionary(grouping: layout.places, by: { $0.node.name.lowercased() })
+            for p in old.places {
+                let k = p.node.name.lowercased()
+                if from[k]?.count != 1 || to[k]?.count != 1 { marks.append((p,p.point,1-progress)) }
+                label(p, max(0,1-progress*4))
+            }
+            for p in layout.places {
+                let k = p.node.name.lowercased()
+                if let a = from[k], a.count == 1, to[k]?.count == 1 {
+                    let q = a[0].point
+                    marks.append((p,CGPoint(x: q.x+(p.point.x-q.x)*t, y: q.y+(p.point.y-q.y)*t),1))
+                } else { marks.append((p,p.point,progress)) }
+            }
+        } else { marks = layout.places.map { ($0,$0.point,1) } }
+        for p in layout.places { label(p, max(0,progress*4-3)) }
+        if !lamps {
+            for (p,q,a) in marks {
+                let hot = selected == p.id
+                link(origin, q, line.opacity(a * (hot ? 1 : p.node.linked ? 0.58 : 0.42)), width: hot ? 2 : 1, dashed: !p.node.linked && !hot)
+            }
+            for (p,q,a) in marks {
+                let n = p.node, hot = selected == p.id
+                let r = p.size/2-1
+                let color = hot || n.linked ? line : look.aspect.idle.color
+                ctx.fill(circle(q,r), with: .color(Color(nsColor:.windowBackgroundColor).opacity(a)))
+                ctx.fill(circle(q,r), with: .color(color.opacity((hot ? 0.33 : n.linked ? 0.14 : 0.05)*a)))
+                ctx.stroke(circle(q,r), with: .color(color.opacity(a)), lineWidth: hot ? 2.5 : 1)
+                symbol(n.icon,q,r*0.92,Color.primary.opacity(a * (hot || n.linked ? 0.92 : 0.57)))
+                let dot = CGPoint(x:q.x+r*0.76, y:q.y-r*0.76)
+                ctx.fill(circle(dot,5), with: .color(Color(nsColor:.windowBackgroundColor).opacity(a)))
+                switch n.presence {
+                case .online: ctx.fill(circle(dot,3.8), with: .color(look.aspect.clear.color.opacity(a)))
+                case .away: ctx.stroke(circle(dot,3.2), with: .color(look.aspect.idle.color.opacity(a)), lineWidth: 1.6)
+                case .unknown: symbol("questionmark.circle.fill",dot,9,.secondary.opacity(a))
+                case .expired: symbol("exclamationmark.circle.fill",dot,9,look.aspect.caution.color.opacity(a))
+                case .invited, .approval: symbol("hourglass.circle.fill",dot,10,look.aspect.caution.color.opacity(a))
+                }
+            }
+        }
+        ctx.fill(circle(origin,25), with: .color(Color(nsColor:.windowBackgroundColor)))
+        ctx.fill(circle(origin,25), with: .color(line.opacity(0.12)))
+        ctx.stroke(circle(origin,25), with: .color(line.opacity(0.8)), lineWidth: 1.5)
+        symbol("laptopcomputer", CGPoint(x:200,y:origin.y-5), 20, .primary)
+        ctx.draw(Text("This Mac").font(.system(size:9,weight:.medium)), at: CGPoint(x:200,y:origin.y+10))
+        if approval { symbol("person.crop.circle.badge.clock", CGPoint(x:226,y:origin.y-20), 18, look.word(.caution).color) }
+    }
+}
+
+struct BulbLens: View {
+    let bulb: Bulb, level: Double, lit: Bool
+    @Environment(\.look) private var look
+    var body: some View {
+        let c = BulbLine.color(bulb)
+        ZStack {
+            if lit {
+                Circle().fill(RadialGradient(colors: [c.opacity(0.35+level/160),c.opacity(0)],
+                                             center: .center, startRadius: 8, endRadius: 26))
+                    .frame(width: sc(52), height: sc(52))
+            }
+            Circle().fill(Color(nsColor: .windowBackgroundColor))
+                .overlay(Circle().fill(lit ? c.opacity(0.42+level/180) : look.boardFill.color))
+                .overlay(Circle().strokeBorder(look.faint.color.opacity(0.7),
+                        style: StrokeStyle(lineWidth: 1, dash: bulb.reachable ? [] : [3,3])))
+                .frame(width: sc(32), height: sc(32))
+            if lit {
+                Text("\(Int(level))%").font(.sb(10, weight: .semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.78).frame(width: sc(30))
+                    .foregroundStyle(ink)
+            } else {
+                Image(systemName: bulb.reachable ? "lightbulb" : "wifi.slash").font(.sbIcon(13)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: sc(36), height: sc(36))
+    }
+
+    private var ink: Color {
+        if let c = bulb.rgb, 299*c.r+587*c.g+114*c.b < 125000 { return .white }
+        return .black
     }
 }
 

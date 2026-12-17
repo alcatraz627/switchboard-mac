@@ -1,0 +1,246 @@
+"""Read, preview and apply Appetite as a single revision through the When engine."""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+import when as w
+
+
+def appetite(row):
+    return row["target"].startswith("appetite.") and row.get("scope", "global") == "global"
+
+
+def pause(timer):
+    if timer:
+        result = {"until": w.deadline(timer, {}, 0)}
+        if "reset" in timer:
+            result["reset"] = timer["reset"]["id"]
+        return result
+
+
+def display_rule(rule, preset=None):
+    result = {k: rule[k] for k in ("id", "value", "name", "ended_at") if k in rule}
+    result["enabled"] = rule.get("enabled", True)
+    if preset:
+        result["preset"] = preset
+    if rule.get("snooze"):
+        result["snooze"] = pause(rule["snooze"])
+    condition = copy.deepcopy(rule.get("when") or {})
+    if not condition.keys() & {"all", "any"}:
+        condition = {"all": [condition] if condition else []}
+    def normalize(term):
+        if "reset" in term:
+            term["reset"] = {"test": "before", "edge": "end", "offset_s": 0, **term["reset"]}
+        if "until" in term:
+            term["until"] = w.instant(term["until"])
+        if "meter" in term:
+            w.require("lte" not in term["meter"], "Edit inclusive upper bounds in When first")
+        w.require("from" not in term, "Edit absolute starts in When first")
+        for child in term.get("all", term.get("any", [])):
+            normalize(child)
+    normalize(condition)
+    if "end" in rule:
+        end = rule["end"]
+        if "reset" in end:
+            timer = {"reset": {"edge": "end", "test": "before", "offset_s": 0, **end["reset"],
+                               "bound": end.get("anchor", {}).get("reset_at", 0)}}
+        else:
+            timer = {"until": w.instant(end["until"])}
+        if "any" in condition:
+            condition = {"all": [condition]}
+        condition["all"].append(timer)
+    result["when"] = condition
+    return result
+
+
+def display(row, links):
+    result = dict(id=row["id"], target=row["target"], scope="global",
+                  about=row.get("about") or row["target"][9:], words=row.get("words", ""),
+                  base=row.get("base") or "usual", snooze=pause(row.get("snooze")))
+    result["rules"] = [display_rule(r, links.get(r["id"])) for r in row["rules"]]
+    return result
+
+
+def timer_for(value, facts, now):
+    if value.get("reset"):
+        return w.prepare_timer({"reset": {"id": value["reset"]}}, facts, now)
+    return w.prepare_timer({"until": value["until"]}, facts, now)
+
+
+def rule_for(source, target, facts, now, previous=None):
+    rule = {k: source[k] for k in ("id", "value", "enabled", "name") if k in source}
+    timers = []
+    def convert(term):
+        if "until" in term:
+            timers.append(term)
+            return None
+        if "bound" in term.get("reset", {}):
+            r = term["reset"]
+            timers.append({"reset": {"id": r["id"], "offset_s": r["offset_s"]}})
+            return None
+        for group in ("all", "any"):
+            if group in term:
+                items = [v for c in term[group] if (v := convert(c))]
+                return {group: items} if items else None
+        return term
+    conditions = convert(source["when"])
+    if conditions:
+        rule["when"] = conditions
+    w.require(len(timers) <= 1, "Keep one end time per rule")
+    if timers:
+        rule["end"] = timers[0]
+    w.prepare_rule(rule, target, {}, facts, now)
+    if not rule["enabled"] and source.get("ended_at") is not None:
+        rule["ended_at"] = source["ended_at"]
+    if previous and "end" in previous and timers and "reset" in timers[0]:
+        old = previous["end"]
+        if old.get("reset") == timers[0]["reset"] and old.get("anchor"):
+            if "ended_at" in previous and rule["enabled"]:
+                rule["end"] = w.arm(timers[0], facts, now, old["anchor"])
+            elif previous.get("enabled") or not rule["enabled"]:
+                rule["end"] = old
+    if source.get("snooze") and source["snooze"]["until"] > now:
+        rule["snooze"] = timer_for(source["snooze"], facts, now)
+    return rule
+
+
+def row_for(entry, facts, now, previous=None):
+    row = w.prepare_row({k: entry[k] for k in ("id", "target", "scope", "about", "words", "base")}, {})
+    w.require(appetite(row), "Choose a global Appetite setting")
+    old = {r["id"]: r for r in (previous or {}).get("rules", [])}
+    row["rules"] = [rule_for(r, row["target"], facts, now, old.get(r["id"])) for r in entry["rules"]]
+    w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
+              "Choose at most 16 distinct rules")
+    if entry.get("snooze") and entry["snooze"]["until"] > now:
+        row["snooze"] = timer_for(entry["snooze"], facts, now)
+    return row
+
+
+def project(row, facts, now, prior=None):
+    """Use today's reading as a what-if until the observed reset, then leave a gap."""
+    known = {k: v for k, v in facts.items() if w.observation(v, now)[1]}
+    end = now + 7 * w.DAY
+    at = now
+    slices = []
+    while at < end:
+        sample = {k: dict(v, at=at, good_until=end) for k, v in known.items()
+                  if v.get("resets_at") is not None and at < v["resets_at"]}
+        a = w.evaluate_row(row, facts if at == now else sample, at, prior if at == now else None)
+        stop = w.sooner(a["next_change"], end)
+        w.require(stop > at and len(slices) < 512, "Check the rule boundaries")
+        why = a["reason"].split(" and ")[0].replace(" at ", " ")
+        if why.startswith("Snoozed until"): why = "Snoozed"
+        answer = dict(value=a["value"], winner=a["rule"], stale=a["stale"], reason=why)
+        if slices and slices[-1]["answer"] == answer:
+            slices[-1]["end"] = stop
+        else:
+            slices.append(dict(start=at, end=stop, answer=answer))
+        at = stop
+    for part in slices[:-1]:
+        part["answer"]["next"] = part["end"]
+    return slices
+
+
+def read_board(doc, legacy, facts, at, prior):
+    managed = {r["target"]: r for r in doc["rows"] if appetite(r)}
+    rows = {**legacy, **managed}
+    ui = doc.get("appetite_ui", {})
+    entries, previews = [], []
+    for target, row in rows.items():
+        if target in ui.get("removed", []) and row.get("base") == "usual" and not row["rules"]:
+            continue
+        entries.append(display(row, ui.get("links", {}).get(row["id"], {})))
+        previews.append(project(row, facts, at, prior.get(row["id"])) if row["rules"] else [])
+    meters = {}
+    for key, fact in facts.items():
+        if w.observation(fact, at)[1]:
+            more = fact.get("more") or {}
+            meters[key] = dict(percent=more.get("raw_percent", fact.get("value")), reset=fact.get("resets_at"),
+                               start=more.get("previous_reset"))
+    return dict(version=1, revision=doc["revision"], rows=entries, library=ui.get("library"),
+                readings=meters, previews=previews, legacy_stamp=stamp(legacy))
+
+
+def stamp(legacy):
+    return hashlib.sha256(json.dumps(legacy,sort_keys=True).encode()).hexdigest()
+
+
+def apply(doc, data, legacy, facts, now):
+    if data["revision"] != doc["revision"] or data.get("legacy_stamp") != stamp(legacy):
+        raise w.Conflict("Rules changed. Reload before applying.")
+    other = [r for r in doc["rows"] if not appetite(r)]
+    old = {r["target"]: r for r in doc["rows"] if appetite(r)}
+    new = []
+    links = {}
+    for entry in data["rows"]:
+        target = entry["target"]
+        links[entry["id"]] = {r["id"]: r["preset"] for r in entry["rules"] if "preset" in r}
+        if target in old:
+            origin = doc.get("appetite_ui", {}).get("links", {}).get(entry["id"], {})
+            if display(old[target], origin) == {"snooze": None, **entry}:
+                new.append(old[target])
+                continue
+        if target in legacy and target not in old:
+            original = display(legacy[target], {})
+            if {k:v for k,v in original.items() if v is not None} == entry:
+                continue
+        if target in legacy:
+            w.require(entry["words"] == legacy[target].get("words",""),
+                      "Edit the original wording before adding an overlay")
+        new.append(row_for(entry, facts, now, old.get(target)))
+    removed = set(legacy) - {r["target"] for r in data["rows"]}
+    for target in removed:
+        new.append(dict(id=legacy[target]["id"], target=target, scope="global", base="usual",
+                        about=legacy[target]["about"], rules=[]))
+    w.require(len(new) <= 20 and len({r["target"] for r in new}) == len(new), "Check for duplicate topics or more than 20 rows")
+    doc["rows"] = other + new
+    w.require(len({r["id"] for r in doc["rows"]}) == len(doc["rows"]) <= 256, "Check for duplicate row IDs")
+    library = data.get("library")
+    for rule in library or []:
+        w.require(not rule["enabled"], "Templates must be off")
+        rule_for(rule,"appetite.template",facts,now)
+    doc["appetite_ui"] = dict(library=library, links=links, removed=sorted(removed))
+    doc["revision"] += 1
+
+
+def run(command):
+    path, now = w.root(), w.clock()
+    data = json.load(sys.stdin) if command != "list" else None
+    meters = [{"meter": {"id": name}} for name in w.METERS]
+    if command == "preview":
+        facts = w.load_facts([meters, data], w.facts_root())
+        return project(row_for(data, facts, now), facts, now)
+    if command == "apply":
+        w.owner_only(path)
+    with w.locked(path):
+        doc = w.document(path)
+        legacy = {r["target"]: r for r in w.legacy_rows(path, {}) if appetite(r)}
+        for row in legacy.values():
+            if len(row["rules"]) == 1 and "when" not in row["rules"][0]:
+                row["base"] = row["rules"][0]["value"]
+                row["rules"] = []
+        facts = w.load_facts([doc["rows"], meters, data], w.facts_root())
+        prior = w.previous_answers(w.read_json(path / "when.answers.json"), doc, now)
+        w.update_timers(doc, facts, now)
+        if command == "apply":
+            apply(doc, data, legacy, facts, now)
+            prior = {}
+            w.update_timers(doc, facts, now)
+        result = read_board(doc, legacy, facts, now, prior)
+        if command == "apply":
+            w.commit(path, doc, None, facts, now, True)
+        return result
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(run(sys.argv[2]), allow_nan=False))
+    except w.Invalid as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(3 if isinstance(error, w.Conflict) else 2)
+    except (KeyError, TypeError, ValueError, OSError):
+        print("Could not read or save the rule document.", file=sys.stderr)
+        sys.exit(2)

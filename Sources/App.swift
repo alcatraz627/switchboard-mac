@@ -1507,6 +1507,13 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             var r = SystemRow(label: name, state: status == "online" ? .on(menuGreen) : .off, note: note,
                               tip: [h["user"] as? String, (h["route"] as? String).map { "route \($0)" }].compactMap { $0 }.joined(separator: " · "))
             r.key = "host-" + name; r.labelIsName = true
+            switch status {
+            case "online": r.presence = .online
+            case "offline": r.presence = .away
+            case "invited": r.presence = .invited
+            case "expired": r.presence = .expired
+            default: r.presence = .unknown
+            }
             r.phone = ["device": true, "os": (os ?? "").split(separator: " ").first.map(String.init) ?? "", "online": status == "online", "linked": status == "online" || status == "offline"]
             for (k, icon, v) in [("User", "person", h["user"] as? String), ("Reached by", "point.topleft.down.to.point.bottomright.curvepath", h["route"] as? String),
                                  ("System", "cpu", os), ("Last here", "clock", seen)] {

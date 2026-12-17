@@ -127,6 +127,22 @@ enum LocalNetwork {
 }
 
 final class LightsStore: ObservableObject {
+    private var adjustments = [String: KitLevelBar.Input]()
+    private var record: ((String, [String]) -> Void)?
+
+    /// Offscreen input tests stop at the store. The helper never runs for these lights.
+    static func standIn(_ bulbs: [Bulb], record: @escaping (String, [String]) -> Void) -> LightsStore {
+        let store = LightsStore()
+        store.bulbs = bulbs
+        store.record = record
+        return store
+    }
+    func adjustment(_ id: String) -> KitLevelBar.Input {
+        if let existing = adjustments[id] { return existing }
+        let input = KitLevelBar.Input()
+        adjustments[id] = input
+        return input
+    }
     @Published private(set) var bulbs: [Bulb] = []
     @Published private(set) var discovering = false
     @Published private(set) var lastScan: Date?
@@ -146,6 +162,7 @@ final class LightsStore: ObservableObject {
     /// Scan the network. Cheap (one broadcast, 3 s of listening), so it runs
     /// on every open; the last list stays on screen meanwhile.
     func discover() {
+        guard record == nil else { return }
         guard !discovering else { return }
         discovering = true
         scanStarted = Date()
@@ -183,6 +200,8 @@ final class LightsStore: ObservableObject {
     /// Send one change to one bulb. The row shows the change at once; the
     /// bulb's own report replaces it, or the old state comes back on failure.
     func set(_ bulb: Bulb, _ pairs: [String]) {
+        if pairs.contains("state=off") { adjustments[bulb.mac]?.cancel() }
+        if let record { record(bulb.mac, pairs); return }
         guard let i = bulbs.firstIndex(where: { $0.mac == bulb.mac }) else { return }
         let before = bulbs[i]
         bulbs[i] = Self.applying(pairs, to: before)
@@ -437,7 +456,7 @@ struct BulbRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: bulb.on ? "lightbulb.fill" : "lightbulb")
-                    .foregroundStyle(bulb.on ? Color.yellow : Color.secondary)
+                    .foregroundStyle(bulb.on && bulb.reachable ? BulbLine.color(bulb) : Color.secondary)
                     .frame(width: si(16))
                 VStack(alignment: .leading, spacing: 1) {
                     if renaming {
@@ -455,11 +474,8 @@ struct BulbRow: View {
                             .onTapGesture { startRename() }
                             .help("Click to rename")
                     }
-                    // an off bulb says so beside its switch, so its line stays empty
-                    if !bulb.reachable || bulb.on {
-                        Text(bulb.reachable
-                             ? "\(bulb.dimming)% · \(bulb.modeText)"
-                             : (lights.bulbs.contains { $0.reachable } ? "not answering" : "not seen from here"))
+                    if !bulb.reachable || (bulb.on && !bulb.modeText.isEmpty) {
+                        Text(bulb.reachable ? bulb.modeText : (lights.bulbs.contains { $0.reachable } ? "No reply" : "Not seen from here"))
                             .font(SBStyle.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -494,12 +510,12 @@ struct BulbRow: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .disabled(!bulb.reachable)
                 if let since = lights.pendingSince[bulb.mac] { PendingMark(since: since) }
-                if bulb.reachable { SwitchWord(on: bulb.on) }
                 Toggle("", isOn: Binding(get: { bulb.on },
                                          set: { lights.set(bulb, ["state=\($0 ? "on" : "off")"]) }))
                     .toggleStyle(.switch).sbControlSize(.small).labelsHidden()
                     .disabled(!bulb.reachable)
                     .allowsHitTesting(!busy)
+                    .help(bulb.reachable ? (bulb.on ? "On" : "Off") : "No reply")
             }
             BulbLevel(bulb: bulb, lights: lights, name: "Brightness", key: "bulb-dim-" + bulb.mac).padding(.leading, 24)
             if bulb.on && bulb.reachable {

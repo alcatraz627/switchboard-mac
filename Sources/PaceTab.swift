@@ -1,0 +1,380 @@
+import SwiftUI
+
+struct PaceTab: View {
+    static let blocksKey = "ops.weekpace_blocks"
+    static let overrideRow = "usage-pace-override"
+    @ObservedObject var policy: PolicyStore
+    let now: Date
+    @ObservedObject var store = PaceStore.shared
+    @Environment(\.look) var look
+    @State private var showTrial = false
+    @State private var showDates = false
+
+    var plan: PacePlan { store.bank.plan }
+    var rules: [PaceRule] { plan.rules ?? [] }
+    var body: some View {
+        // the chart stays in sight while the rules under it are edited
+        KitBoardPage(gap:sc(9)) {
+            if let warning = store.saved?.warning { notice(warning) }
+            if let error = store.error {
+                notice("Last preview · "+error)
+                Button("Retry") { if store.saved == nil { store.resetLoad() } else { store.preview() } }
+            }
+            if store.saved != nil {
+                board.id("pace-board")
+            } else if store.error == nil { ProgressView("Reading Pace").controlSize(.small) }
+        } rows: {
+            if store.saved != nil {
+                if let old = plan.legacy { imported(old) }
+                else {
+                    if rules.isEmpty { usual }
+                    ruleList
+                    if !rules.isEmpty { usual }
+                }
+                history
+                timer
+            }
+        }.disabled(store.busy)
+            .onAppear { store.refresh(now:now) }
+            .onChange(of:now) { _, date in store.refresh(now:date) }
+    }
+    func notice(_ message:String) -> some View {
+        Label(message,systemImage:"exclamationmark.circle")
+            .font(PT.caption).foregroundStyle(look.word(.caution).color).fixedSize(horizontal:false,vertical:true)
+    }
+    var board: some View {
+        KitCard(board:true) {
+            VStack(spacing:0) {
+                VStack(spacing:sc(8)) {
+                    HStack(spacing:sc(6)) {
+                        menu
+                        if store.draft { Text("Draft").font(PT.caption).foregroundStyle(look.word(.changed).color) }
+                        Spacer(minLength:0)
+                        if let legacy = plan.legacy {
+                            Text(legacy.mode == "overnight" ? "In blocks" : legacy.mode.capitalized).font(PT.label)
+                        } else {
+                            FormChoice(title:"Mode",options:[("off","Off","pause"),("in_blocks","In blocks","clock"),("always","Always","infinity")],
+                                       value:Binding(get:{plan.mode ?? "off"},set:{ mode in store.edit { $0.mode = mode } }))
+                                .help("Always includes gaps. Off pauses weekly pressure.")
+                        }
+                    }
+                    rangeControls
+                    if let out = store.output { PacePlot(store:store,result:out) }
+                }.padding(.horizontal,sc(11)).padding(.vertical,sc(10))
+                if let out = store.output {
+                    KitRule()
+                    reading(out)
+                }
+            }
+        }
+    }
+    var menu: some View {
+        Menu {
+            ForEach(store.bank.schedules.keys.sorted(),id:\.self) { id in
+                Button(store.bank.schedules[id]?.name ?? "") {
+                    store.bank.active = id; store.open = nil; store.preview()
+                }
+            }
+            Divider()
+            Button("New schedule") {
+                FoldMemory.shared.reveal("pace::Usual pace")
+                store.select(PacePlan())
+            }
+            Button("Save copy") { store.select(plan.copyForEditing()) }
+            Button("Undo last apply") { store.undo() }.disabled(store.saved?.previous == nil)
+            Toggle("Show saved aim",isOn:Binding(get:{store.comparing},set:{ store.comparing = $0; store.preview() }))
+        } label: { Text(plan.name).font(PT.title).lineLimit(1) }
+        .menuStyle(.borderlessButton).help("Choose a schedule to try before applying.")
+    }
+    func pan(_ delta:Int) {
+        guard let out = store.output else { return }
+        let n = store.zoom == "Week" ? 7 : store.zoom == "Day" ? 1 : store.days
+        let t = store.calendar.date(byAdding:.day,value:delta*n,to:Date(timeIntervalSince1970:out.current.at))!.timeIntervalSince1970
+        store.cursor = t
+        store.preview()
+    }
+    var rangeControls: some View {
+        HStack(spacing:sc(6)) {
+            FormChoice(title:"Show",options:[("Day","Day","sun.max"),("Days","Days","square.stack"),("Week","Week","calendar")],
+                       value:Binding(get:{store.zoom},set:{store.zoom = $0; store.preview()}))
+                .help("Show dates or the full reset week.")
+            Spacer(minLength:0)
+            if let out = store.output {
+                Button { pan(-1) } label: { Image(systemName:"chevron.left") }.help("Previous dates")
+                Button(store.label(out.lo,"MMM d") + (store.zoom == "Day" ? "" : "–"+store.label(out.hi-1,"d"))) { showDates.toggle() }
+                    .help("Choose dates").popover(isPresented:$showDates) {
+                        VStack {
+                            let cursor = FormDate(key:"cursor",date:Binding(get:{Date(timeIntervalSince1970:out.current.at)},set:{
+                                store.cursor = $0.timeIntervalSince1970; store.preview()
+                            }),zone:store.zone)
+                            HStack { cursor; cursor.time }.help("Cursor")
+                            if store.zoom == "Days" {
+                                FormDial(key:"pace-days",title:"Days",value:Binding(get:{ Double(store.days) },set:{store.days = Int($0); store.preview()}),range:2...6,unit:"days",integral:true)
+                            }
+                        }.padding()
+                    }
+                Button { pan(1) } label: { Image(systemName:"chevron.right") }.help("Next dates")
+            }
+            Button("Now") { store.cursor = nil; store.trial = nil; store.replay = nil; store.preview() }
+                .help("Go to the current reading.")
+        }.font(PT.caption).buttonStyle(.borderless)
+    }
+    @ViewBuilder func reading(_ out:PaceOutput) -> some View {
+        let c = out.current
+        let word = ["ok":"Clear","quiet":"No rules cover these hours","unknown":"No reading","slow":"Slowing","over":"Past aim","stop":"Stop","off":"Pressure paused"][c.zone] ?? ""
+        VStack(spacing:sc(4)) {
+            HStack(spacing:sc(5)) {
+                KitLamp(aspect:c.zone == "stop" ? .stop : ["over","slow"].contains(c.zone) ? .caution : c.zone == "ok" ? .clear : .idle)
+                Text(store.label(c.at,"EEE HH:mm")).font(PT.label.bold())
+                Spacer(minLength:0)
+                Button((store.trial != nil ? "Trial " : (out.age ?? 0) > 1800 ? "At least " : c.at > out.now ? "Projected " : "") + (c.pct.map { paceFigure($0)+"%" } ?? "Try %")) { showTrial.toggle() }
+                    .buttonStyle(.borderless).help("Try another reading at the cursor.")
+                    .popover(isPresented:$showTrial) {
+                        HStack {
+                            FormDial(key:"trial",title:"Trial",value:Binding(get:{store.trial ?? c.pct ?? 0},set:{store.trial = $0; store.preview()}),range:0...100,unit:"%")
+                            Button("Clear") { store.trial = nil; store.preview() }
+                        }.padding()
+                    }
+                Text(word)
+                if c.active, let pressure = c.pressure { Text("· "+paceFigure(100*max(0,min(1,pressure)))+"% pressure") }
+            }.font(PT.caption).padding(.horizontal,sc(11)).padding(.top,sc(7))
+            if c.active || c.zone == "off" {
+                HStack(spacing:sc(5)) {
+                    mark("Slows",c.start,nil)
+                    Spacer(minLength:0)
+                    mark("Aim",c.aim,.caution)
+                    if c.active, let stop = c.limit {
+                        Text("↔ "+paceFigure(stop-c.aim)+" pt").font(PT.caption.bold())
+                            .padding(.horizontal,sc(6)).padding(.vertical,sc(3))
+                            .background(look.word(.caution).color.opacity(0.14),in:Capsule())
+                            .help("Room between the aim and Stop.")
+                        mark("Stop",stop,.stop)
+                    } else {
+                        Spacer()
+                        Text(c.active ? "Stop off" : "Preview only").font(PT.caption)
+                    }
+                }.padding(.horizontal,sc(11))
+            }
+            if c.name != plan.name { Text("Using "+c.name).font(PT.caption.bold()) }
+            if store.zone.secondsFromGMT(for:Date(timeIntervalSince1970:out.lo)) != store.zone.secondsFromGMT(for:Date(timeIntervalSince1970:out.hi-1)) {
+                Text(store.label(out.lo,"zzz Z")+" → "+store.label(out.hi-1,"zzz Z")).font(PT.caption)
+            }
+            if out.assumed { notice("No current meter. Assuming this reset week.") }
+            ForEach(c.warnings,id:\.self) { notice($0) }
+            if !c.trace.isEmpty {
+                KitAside(icon:"function",words:reason(c),lines:c.trace.enumerated().map { i,t in
+                    .init(name:"\(i+1). "+t.name,detail:paceFigure(t.before)+" → "+paceFigure(t.after)+"%"+(t.weight < 1 ? " · "+paceFigure(t.weight*100)+"% blend" : ""))
+                }).help("See what each rule changed.")
+            } else { Text(c.name+" · "+plan.zone).font(PT.caption).foregroundStyle(.secondary) }
+        }.padding(.bottom,sc(4))
+    }
+    func reason(_ c:PaceReading) -> String {
+        guard let t = c.trace.last, c.trace.count > 1 else { return "Usual pace · "+paceFigure(c.aim)+"%" }
+        if t.after == t.before { return t.name+" leaves the aim at "+paceFigure(t.after)+"%." }
+        return t.name + (t.after > t.before ? " adds " : " takes ") + paceFigure(abs(t.after-t.before))+" pt "+(t.after > t.before ? "to " : "from ")+paceFigure(t.before)+"%."
+    }
+    func mark(_ label:String,_ value:Double,_ aspect:Aspect?) -> some View {
+        HStack(spacing:sc(4)) {
+            Text(label).font(PT.caption).foregroundStyle(.secondary)
+            Text(paceFigure(value)+"%").font(PT.figure(18)).foregroundStyle(aspect.map { look.word($0).color } ?? Color.primary)
+        }.help(label == "Stop" ? "Ask agents to stop at a safe point." : label == "Aim" ? "Weekly usage to finish by." : "Reminders start here.")
+    }
+    func imported(_ old:LegacyPace) -> some View {
+        KitCard {
+            KitRow(name:"Imported pace",detail:plan.zone+" · "+old.blocks,detailLines:3,control:{
+                Button("Edit a copy") { store.select(plan.copyForEditing()) }
+            }).controlWidth(98)
+            KitRule()
+            Text("This keeps the original hours and rounding. A copy caps Stop at 100% and starts without the daily step or timers. Compare the saved aim before applying.")
+                .font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).padding(sc(10))
+        }
+    }
+    var ruleList: some View {
+        KitFoldSection(title:"Rules",icon:"list.number",count:rules.count,trailing:{
+            Button {
+                var rule = PaceRule()
+                let at = store.output?.current.at ?? now.timeIntervalSince1970
+                rule.when.hours = [store.label(at,"HH:00"), store.label(at+10800,"HH:00")]
+                FoldMemory.shared.reveal("pace::Rules")
+                store.open = rule.id
+                store.edit { $0.rules?.insert(rule,at:0) }
+            } label: { Label("Add rule",systemImage:"plus") }
+            .font(PT.caption).buttonStyle(.borderless).disabled(rules.count >= 64).help("Add a rule at the cursor.")
+        }) {
+            if !rules.isEmpty {
+                KitCard {
+                    ForEach(Array(rules.enumerated()),id:\.element.id) { i,rule in
+                        if i > 0 { KitRule() }
+                        row(rule,i).revealFlash("pace-"+rule.id).id("pace-"+rule.id)
+                    }
+                }
+            }
+        }
+    }
+    func row(_ rule:PaceRule,_ i:Int) -> some View {
+        let expanded = store.open == rule.id
+        let toggle: () -> Void = { store.open = expanded ? nil : rule.id }
+        let detail = rule.when.summary+(rule.slowdown?.width.map { " · Slow "+paceFigure($0)+" pt" } ?? "")
+        return VStack(spacing:0) {
+            Button(action:toggle) {
+                KitRow(key:"pace-"+rule.id,keys:RowKeyActions(primary:toggle,isOpen:{expanded},setOpen:{ if $0 != expanded { toggle() } }),
+                       mark:.symbol(i < 50 ? "\(i+1).circle" : "number.circle"),name:rule.name,detail:detail,detailLines:2,
+                       state:KitState(rule.effect,dim:!rule.enabled))
+                    .dimmedName(!rule.enabled)
+                    .trailing(Image(systemName:expanded ? "chevron.down" : "chevron.right").font(.sbIcon(9)).foregroundStyle(.secondary))
+            }.buttonStyle(KitPressStyle()).help("Higher rules get the last say.")
+            KitFold(expanded) {
+                KitRule()
+                PaceRuleEditor(rule:Binding(get:{store.bank.plan.rules?.first(where:{$0.id == rule.id}) ?? rule},set:{ next in
+                    store.edit { if let j = $0.rules?.firstIndex(where:{$0.id == rule.id}) { $0.rules?[j] = next } }
+                }),store:store)
+            }
+        }
+    }
+    func bind<T>(_ key:WritableKeyPath<PacePlan,T>) -> Binding<T> {
+        Binding(get:{plan[keyPath:key]},set:{ value in store.edit { $0[keyPath:key] = value } })
+    }
+    var usual: some View {
+        let base = plan.base ?? PaceBase()
+        return KitFoldSection(title:"Usual pace",icon:"chart.line.uptrend.xyaxis",words:base.aim.summary+" · Slow "+paceFigure(base.slowdown.width ?? 5)+" pt") {
+            KitCard {
+                VStack(alignment:.leading,spacing:sc(8)) {
+                    FormLine("textformat","Schedule name") {
+                        FormTitle(prompt:"Name",value:bind(\.name)).help("Name this schedule for the list.")
+                    }
+                    FormLine("globe","Time zone") {
+                        ZoneChoice(zone:bind(\.zone)).help("Travel keeps the hours on this clock.")
+                    }
+                    KitRule()
+                    PaceNumberEditor(aim:Binding(get:{base.aim},set:{ a in store.edit { $0.base?.aim = a } }),base:true,step:store.output?.current.trace.first)
+                    FormLine("arrow.left.and.right","Aim range") {
+                        HStack(spacing:sc(4)) {
+                            ForEach(0..<2,id:\.self) { i in
+                                if i == 1 { Text("–") }
+                                FormDial(key:"aim-\(i)",title:i == 0 ? "Min" : "Max",value:Binding(
+                                    get:{store.bank.plan.aim_range?[i] ?? 1},set:{ n in store.edit { $0.aim_range?[i] = n } }),
+                                    range:1...100,unit:"%",width:100)
+                            }
+                        }
+                    }
+                    if let r = plan.aim_range {
+                        FormSpan(start:r[0]/100,end:r[1]/100,marker:base.aim.value.map { $0/100 })
+                            .padding(.leading,sw(108))
+                    }
+                    KitRule()
+                    FormLine("speedometer","Slow over") {
+                        HStack {
+                            FormDial(key:"slow",title:"Slow over",value:Binding(get:{store.bank.plan.base?.slowdown.width ?? 5},
+                                set:{ n in store.edit { $0.base?.slowdown.width = n } }),range:1...30,unit:"pt")
+                            Canvas { c,s in
+                                let start = 1-(base.slowdown.width ?? 5)/30
+                                var line = Path()
+                                line.move(to:CGPoint(x:0,y:s.height))
+                                for i in 0...24 {
+                                    let f = Double(i)/24
+                                    line.addLine(to:CGPoint(x:s.width*(start+(1-start)*f),y:s.height*(1-pow(f,base.slowdown.power ?? 1))))
+                                }
+                                c.stroke(line,with:.color(look.line("claude").color),lineWidth:2)
+                            }.frame(height:sc(17)).padding(sc(3)).background(.primary.opacity(0.045))
+                        }
+                    }
+                    FormLine("waveform.path","Pressure") {
+                        FormChoice(title:"Pressure",options:[(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
+                            value:Binding(get:{base.slowdown.power ?? 1},set:{ n in store.edit { $0.base?.slowdown.power = n } }))
+                            .help("Choose how quickly reminders become frequent.")
+                    }
+                    FormLine("stop.circle","Stop line") {
+                        KitToggle(isOn:Binding(get:{plan.stop ?? true},set:{ on in store.edit { $0.stop = on } }))
+                            .accessibilityLabel("Stop line").help("Ask to stop at a safe point.")
+                    }
+                }.font(PT.caption).sbControlSize(.small).padding(sc(11))
+            }
+        }.id("pace-settings")
+    }
+    var history: some View {
+        KitFoldSection(title:"Past weeks",icon:"clock.arrow.circlepath",words:"Replay") {
+            KitCard {
+                VStack(alignment:.leading,spacing:sc(6)) {
+                    HStack {
+                        Button("Read history") { store.loadStreams() }.help("Read this Mac’s weekly meter archives.")
+                        if !store.streams.isEmpty {
+                            Menu("Replay week") {
+                                ForEach(store.streams) { week in
+                                    Button(store.label(week.reset,"MMM d, yyyy HH:mm")) {
+                                        store.replay = week; store.cursor = week.rows.first?.first
+                                        store.zoom = "Week"; store.trial = nil; store.preview()
+                                    }
+                                }
+                            }
+                        }
+                        Text("Account unknown").foregroundStyle(.secondary)
+                    }
+                    if let rows = store.output?.history, let row = rows.first {
+                        ForEach(rows.indices,id:\.self) { i in
+                            let r = rows[i]
+                            Text((i == 0 ? "Saved" : "Draft")+" · First observed").bold()
+                            Text("Slowing "+(r.first.map {store.label($0,"MMM d HH:mm")} ?? "—")+" · Stop "+(r.stop.map {store.label($0,"MMM d HH:mm")} ?? "—"))
+                            if let n = r.left { Text(paceFigure(n)+" pt left if parked at Stop") }
+                        }
+                        let ended = (store.replay?.reset ?? 0) <= now.timeIntervalSince1970
+                        let incomplete = ended && (store.replay?.reset ?? 0)-row.last > 1800
+                        Text("\(row.gaps) gaps over 30 min · "+(incomplete ? "At most " : "")+paceFigure(row.unused)+(incomplete ? " pt left at reset" : " pt left at last reading"))
+                    }
+                }.font(PT.caption).padding(sc(9))
+            }
+        }
+    }
+    var timer: some View {
+        VStack(alignment:.leading) {
+            if let o = store.bank.override, o.end_at > now.timeIntervalSince1970 {
+                HStack {
+                    Text(o.schedule.name+" until "+store.label(o.end_at,"MMM d HH:mm")+", then "+plan.name)
+                    Spacer()
+                    Button("End now") { store.bank.override = nil; store.preview() }
+                }
+            }
+            HStack {
+                if let out = store.output {
+                    Label("Reset "+store.label(out.reset,"EEE HH:mm")+" · "+plan.zone,systemImage:"arrow.clockwise").foregroundStyle(.secondary)
+                }
+                Spacer()
+                WhenButton(title:"Use this schedule until",presets:WhenPreset.long,extra:[],onPick:{ t,_ in store.until = t; store.preview() }) {
+                    Label("Use until…",systemImage:"hourglass")
+                }.help("Choose when the saved schedule returns.")
+            }
+            if let until = store.until {
+                HStack {
+                    Text("Until "+store.label(until.timeIntervalSince1970,"MMM d HH:mm")+" · Returns to "+(store.saved?.bank.plan.name ?? ""))
+                    if let r = plan.aim_range { Text(paceFigure(r[0])+"–"+paceFigure(r[1])+"%") }
+                    Button("For good") { store.until = nil; store.preview() }
+                }
+            }
+        }.font(PT.caption).padding(.horizontal,sc(3))
+    }
+}
+
+/// Build the long list only when the schedule’s clock is opened.
+private struct ZoneChoice:View {
+    @Binding var zone:String
+    @State private var open = false
+    @State private var query = ""
+    var body:some View {
+        Button { query = ""; open = true } label: {
+            HStack { Text(zone.replacingOccurrences(of:"_",with:" ")); Image(systemName:"chevron.down").font(.sbIcon(9)) }
+                .padding(.horizontal,sc(8)).frame(minHeight:sc(23)).background(.primary.opacity(0.055),in:Capsule())
+        }.buttonStyle(.plain).popover(isPresented:$open) {
+            VStack {
+                TextField("Find a time zone",text:$query).textFieldStyle(.plain)
+                ScrollView {
+                    LazyVStack(alignment:.leading) {
+                        ForEach(Array(Set(TimeZone.knownTimeZoneIdentifiers+[zone,"Asia/Kolkata","UTC"])).sorted().filter {
+                            query.isEmpty || $0.localizedCaseInsensitiveContains(query.replacingOccurrences(of:" ",with:"_"))
+                        },id:\.self) { z in
+                            Button(z.replacingOccurrences(of:"_",with:" ")) { zone = z; open = false }.buttonStyle(KitPressStyle())
+                        }
+                    }
+                }
+            }.padding().frame(width:sw(250),height:sc(260))
+        }
+    }
+}
