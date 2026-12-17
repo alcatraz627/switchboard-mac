@@ -25,11 +25,17 @@ struct UsageMeter: View {
     let refresh: () -> Void
     let refreshHelp: String
     @Environment(\.look) private var look
+    /// Whether the busiest model's week and the 5 hours are drawn as rings inside the week. Set in Settings;
+    /// a limit that is not a ring is a bar below, so nothing is dropped.
+    static let modelKey = "usage.meter.modelRing", fiveKey = "usage.meter.fiveRing"
+    @AppStorage(UsageMeter.modelKey, store: AppDefaults.store) private var modelRing = true
+    @AppStorage(UsageMeter.fiveKey, store: AppDefaults.store) private var fiveRing = true
 
     var body: some View {
-        let week = windows.first(where: \.isWeek), five = windows.first(where: \.isFive)
-        let model = week == nil ? nil : models.first
-        let others = windows.filter { !$0.isWeek && !$0.isFive } + models.dropFirst(week == nil ? 0 : 1)
+        let week = windows.first(where: \.isWeek)
+        let five = week != nil && !fiveRing ? nil : windows.first(where: \.isFive)
+        let model = week == nil || !modelRing ? nil : models.first
+        let others = windows.filter { !$0.isWeek && $0.id != five?.id } + models.filter { $0.id != model?.id }
         KitCard(board: true) {
             VStack(spacing: 0) {
                 if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(sc(10)) }

@@ -63,7 +63,7 @@ extension Drafts {
                 let all = each.isEmpty ? "No rules" : each.joined(separator:" · ")
                 return all+(row.snooze.map { " asleep until "+whenTime($0.until) } ?? "")
             }
-            let section = key.contains("usage5h") || key.hasSuffix("watch_5h") ? "5 hours" : key.contains("fable") ? "Fable" : "Week"
+            let section = SettingRules.section(key)
             out.append(PendingEdit(id:"pol-"+key,tab:"usage",section:section,name:section+" · "+(Names.usageRows[key] ?? saved.label),old:words(saved.row),new:words(next)) {
                 self.discardRules(key)
             })

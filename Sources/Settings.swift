@@ -27,10 +27,7 @@ struct SettingsTabView: View {
     }
 
     /// The Settings page's own sub-tabs; a search looks across all of them.
-    static let sections: [(id: String, title: String, icon: String)] = [
-        ("general", "General", "gearshape"), ("keyboard", "Keyboard", "keyboard"), ("tabs", "Tabs", "square.grid.2x2"),
-        ("hover", "Hover card", "rectangle.on.rectangle"), ("desk", "Desk", "note.text"),
-    ]
+    static var sections: [(id: String, title: String, icon: String)] { SettingsPageInfo.all.map { ($0.id, $0.title, $0.icon) } }
     @AppStorage("switchboard.settings.section", store: AppDefaults.store) private var savedSection = "general"
     /// Set by a snapshot, so a picture never changes the owner's last sub-tab.
     static var sectionOverride: String?
@@ -56,7 +53,9 @@ struct SettingsTabView: View {
         let sizes = matches("size") || matches("small") || matches("medium") || matches("large") || matches("zoom")
         let prompts = matches("permission") || matches("prompt") || matches("claude asks") || matches("approvals")
         let keys = matches("keyboard") || matches("shortcut") || matches("hotkey") || matches("keys")
-        let appRows = matches("quit") || matches("restart") || matches("login") || matches("switchboard") || matches("dock") || matches("app switcher") || matches("alt tab")
+        let appRows = matches("login") || matches("switchboard") || matches("dock") || matches("app switcher") || matches("alt tab")
+        let about = matches("quit") || matches("restart") || matches("version") || matches("log") || matches("about") || matches("switchboard")
+        let usage = ["usage", "rules", "accounts", "meter rings claude codex 5 hours model"].contains(where: matches)
         let dotSettings = matches("colour") || matches("color") || matches("dot")
         let timerSettings = matches("timer") || matches("sound") || matches("ring") || matches("notes")
         VStack(alignment: .leading, spacing: PT.gap) {
@@ -75,8 +74,9 @@ struct SettingsTabView: View {
                 }
             }
             if appRows && on("general") {
-                group("Switchboard", note: "The app itself.", rows: [loginRow, switcherRow, restartRow, quitRow])
+                group("Switchboard", note: "Where the app shows itself.", rows: [loginRow, switcherRow])
             }
+            if usage && on("usage") { SettingsUsagePage(store: store, matches: matches) }
             if prompts && on("general") {
                 group("Claude's permission prompts",
                       note: "When on, a prompt waits \(PermissionRoute.wait) s in Approvals before the terminal.",
@@ -170,7 +170,10 @@ struct SettingsTabView: View {
                     }
                 }
             }
-            if orderedTabs.isEmpty && hover.isEmpty && pages.isEmpty && !linger && !folder && !prompts && !sizes && !keys && !timerSettings && !dotSettings && !appRows {
+            if about && on("general") {
+                group("About", note: "Version \(PolicyPanel.version).", rows: [logRow, restartRow, quitRow])
+            }
+            if orderedTabs.isEmpty && hover.isEmpty && pages.isEmpty && !linger && !folder && !prompts && !sizes && !keys && !timerSettings && !dotSettings && !appRows && !about && !usage {
                 Text("Nothing in Settings matches \"\(query)\".").font(PT.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             }
@@ -301,6 +304,20 @@ struct SettingsTabView: View {
                           })
         r.icon = "dock.rectangle"
         r.key = "settings-switcher"
+        return r
+    }
+
+    /// The app's own log: what it did and what held it up, newest last.
+    private var logRow: SystemRow {
+        var r = SystemRow(label: "Log", state: .ok, note: "", tip: "What Switchboard did and what held it up")
+        r.icon = "doc.text.magnifyingglass"
+        r.key = "settings-log"
+        r.showsBadge = false
+        r.copies = AppPaths.debugLog
+        r.buttons = [RowButton(label: "Open", kind: .run({
+            DispatchQueue.main.async { NSWorkspace.shared.open(URL(fileURLWithPath: AppPaths.debugLog)) }
+            return nil
+        }), help: "Open the log in Console", icon: "arrow.up.right", words: true)]
         return r
     }
 

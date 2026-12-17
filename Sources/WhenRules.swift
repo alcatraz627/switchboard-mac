@@ -118,7 +118,9 @@ struct WhenAccount: Equatable, Codable {
     private enum CodingKeys: String, CodingKey { case match = "is", except = "not", name }
     var id: String { match ?? except ?? "" }
     func fits(_ id: String) -> Bool { match.map { $0 == id } ?? (except != id) }
-    var label: String { (except == nil ? "Signed in as " : "Not signed in as ") + (name ?? "one account") }
+    var label: String { (except == nil ? "Signed in as " : "Not signed in as ") + (Self.short[id] ?? name ?? "one account") }
+    /// The short names the owner gave accounts in Settings, by id. A rule keeps the email it was saved with.
+    static var short: [String: String] = [:]
 }
 
 struct WhenTerm: Equatable, Codable {

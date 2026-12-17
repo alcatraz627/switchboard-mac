@@ -68,6 +68,7 @@ struct SettingsPageInfo: Identifiable {
     let tint: Color
     static let all: [SettingsPageInfo] = [
         .init(id: "general", title: "General", icon: "gearshape", tint: .gray),
+        .init(id: "usage", title: "Usage and rules", icon: "gauge.with.dots.needle.50percent", tint: .green),
         .init(id: "keyboard", title: "Keyboard", icon: "keyboard", tint: .blue),
         .init(id: "tabs", title: "Tabs", icon: "square.grid.2x2", tint: .indigo),
         .init(id: "hover", title: "Hover card", icon: "rectangle.on.rectangle", tint: .purple),
@@ -111,6 +112,8 @@ struct SettingsWindowView: View {
                         .padding(.horizontal, 8)
                 }
                 .scrollContentFrame()
+                // a rule switched on the Usage page waits for Apply, as it does in the panel
+                DraftBar(policy: store)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(nsColor: .windowBackgroundColor))

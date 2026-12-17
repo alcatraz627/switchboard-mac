@@ -45,10 +45,42 @@ final class SettingRules: ObservableObject {
     private let queue = DispatchQueue(label: "setting.rules", qos: .userInitiated)
     private static let seenKey = "usage.accounts"
 
+    private static let namesKey = "usage.account_names"
+
     /// Every account this Mac has been signed in to while the app ran, the present one first, so a rule can name another.
     var accounts: [WhenSignedIn] {
         let seen = (AppDefaults.store.dictionary(forKey: Self.seenKey) as? [String: String] ?? [:]).map { WhenSignedIn(id: $0.key, name: $0.value) }
         return [account].compactMap { $0 } + seen.filter { $0.id != account?.id }.sorted { $0.name < $1.name }
+    }
+
+    private init() {
+        WhenAccount.short = AppDefaults.store.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+    }
+
+    /// What an account is called here: the short name given in Settings, else its email.
+    func title(_ a: WhenSignedIn) -> String { WhenAccount.short[a.id] ?? a.name }
+
+    /// Gives an account a short name; an empty one goes back to the email.
+    func name(_ a: WhenSignedIn, _ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        WhenAccount.short[a.id] = t.isEmpty || t == a.name ? nil : String(t.prefix(40))
+        AppDefaults.store.set(WhenAccount.short, forKey: Self.namesKey)
+        objectWillChange.send()
+    }
+
+    /// Takes an account off the list of those seen. It comes back the next time this Mac signs in to it.
+    func forget(_ a: WhenSignedIn) {
+        var seen = AppDefaults.store.dictionary(forKey: Self.seenKey) as? [String: String] ?? [:]
+        seen[a.id] = nil
+        AppDefaults.store.set(seen, forKey: Self.seenKey)
+        WhenAccount.short[a.id] = nil
+        AppDefaults.store.set(WhenAccount.short, forKey: Self.namesKey)
+        objectWillChange.send()
+    }
+
+    /// The part of the Claude tab a setting sits in.
+    static func section(_ key: String) -> String {
+        key.contains("usage5h") || key.hasSuffix("watch_5h") ? "5 hours" : key.contains("fable") ? "Fable" : "Week"
     }
 
     private func accept(_ doc: RuledSettings) {
@@ -119,6 +151,10 @@ final class SettingRules: ObservableObject {
     static func worded(_ slice: WhenSlice, _ target: String) -> WhenSlice {
         var s = slice
         s.answer.value = word(s.answer.value, target)
+        // the engine names an account by the email saved in the rule; the owner's short name reads better
+        for (id, short) in WhenAccount.short {
+            if let email = shared.accounts.first(where: { $0.id == id })?.name { s.answer.reason = s.answer.reason.replacingOccurrences(of: email, with: short) }
+        }
         return s
     }
     static func word(_ value: String, _ target: String) -> String {
