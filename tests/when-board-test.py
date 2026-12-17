@@ -74,6 +74,10 @@ ok("and who is signed in", doc["account"] == {"id": "org-work", "name": "org-wor
 ok("looking saves nothing, so every setting still reads as before", not os.path.exists(ROOT + "/when.json") and agent_reads(WATCH, AT) == "off")
 
 work = {"is": "org-work", "name": "Work"}
+trial = {"version": 1, "revision": doc["revision"], "settings": [{"target": WATCH, "base": "off", "rules": [rule("work", "on", work)]}]}
+code, week = board("settings-preview", trial)
+ok("trying a rule shows the week it would make and saves nothing", code == 0 and [p["answer"]["value"] for p in week] == ["on"]
+   and not os.path.exists(ROOT + "/when.json") and agent_reads(WATCH, AT) == "off", week)
 code, doc = board("settings-apply", saved(doc, WATCH, [rule("work", "on", work)]))
 row = next(s for s in doc["settings"] if s["target"] == WATCH) if code == 0 else {}
 ok("a rule on a limit is saved and reads back as it was sent", code == 0 and row["rules"][0]["when"] == {"all": [{"account": work}]}

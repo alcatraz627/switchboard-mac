@@ -258,6 +258,8 @@ Open a row to give it rules. A rule has a choice and the conditions it needs: ho
 
 The library holds a dozen ready rules, all off. Use one on a row, change it, and save it back or as your own.
 
+The Claude tab's Warn, Danger and Stand down limits and Fable take rules the same way, from the chevron at the end of their row. Their rules can also ask which Claude account this Mac is signed in to. The row keeps showing its own value, and the line under its name says what a rule makes of it now. Settings lists every rule from Claude, Appetite and Pace on its Usage and rules page, with a switch for each and a jump to where it is edited. The same page names the accounts this Mac has used, and lets you give each a short name that the rules then use.
+
 Rules take effect from your first Apply. Until then every setting reads its plain value.
 
 ### Apply and Reset

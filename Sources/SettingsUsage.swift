@@ -107,6 +107,8 @@ struct SettingsUsagePage: View {
             let known = Self.known(settings.accounts, lines)
             if matches("accounts") || known.contains(where: { matches($0.name + " " + settings.title($0)) }) { accounts(known, lines) }
             if matches("meter rings claude codex 5 hours model") { meter }
+            let compaction = store.everywhere.filter { $0.key.hasPrefix("compact_gate.") }
+            if !compaction.isEmpty && matches("compaction compact day turns") { compact(compaction) }
         }
         .onAppear { settings.reload(); leans.reload(); pace.refresh(now: Date()) }
     }
@@ -183,7 +185,7 @@ struct SettingsUsagePage: View {
         }), help: "Give this account a short name", icon: "pencil")]
         if seen && !present {
             r.buttons.append(RowButton(label: "Forget", kind: .run({ DispatchQueue.main.async { settings.forget(a) }; return nil }),
-                                       help: "Take it off this list. Rules that name it stay", icon: "minus.circle"))
+                                       help: "Off this list; its rules stay", icon: "minus.circle"))
         }
         return r
     }
@@ -198,6 +200,20 @@ struct SettingsUsagePage: View {
                 KitRule()
                 KitSwitchRow(key: "settings-ring-five", keys: RowKeyActions(toggle: { fiveRing.toggle() }), mark: .symbol("clock"),
                              name: "5 hours", isOn: $fiveRing)
+            }
+        }
+    }
+
+    /// How far an agent may carry on through compaction by day; nights are not limited.
+    private func compact(_ items: [PolicyItem]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            GroupHeader(name: "Compaction by day")
+            caption("An agent told to keep going stops after this many, outside the overnight hours.")
+            Card {
+                ForEach(Array(items.enumerated()), id: \.element.key) { i, item in
+                    if i > 0 { KitRule() }
+                    PolicyRowView(item: item, store: store)
+                }
             }
         }
     }
