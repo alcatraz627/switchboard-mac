@@ -17,6 +17,11 @@ struct UsageWindow: Identifiable, Equatable {
     let label: String
     let pct: Int
     let resetsAt: Date?
+
+    var isWeek: Bool { id == "seven_day" || (id.hasPrefix("codex.") && label == "Week") }
+    var isFive: Bool { id == "five_hour" || (id.hasPrefix("codex.") && label == "5 hours") }
+    /// Its reset has passed and nothing has been read since, so the last figure belongs to a window that is over.
+    func ended(_ now: Date) -> Bool { resetsAt.map { $0 <= now } ?? false }
 }
 
 struct CodexResetCredit: Equatable {
@@ -317,16 +322,17 @@ struct UsageTabView: View {
         case .appetite: AppetiteTab(policy: policy)
         case .claude:
             KitBoardPage {
-                gauge(usage.claude, models: usage.claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, link: "https://claude.ai/settings/usage",
-                      refresh: { usage.reload() }, refreshLabel: "Read the numbers again")
+                UsageMeter(tab: "usage", source: "claude", windows: usage.claude, models: claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, now: now,
+                           ring: ring, note: outlookWords, noteHelp: "From your slowest to your quickest days", link: "https://claude.ai/settings/usage",
+                           refresh: { usage.reload() }, refreshHelp: "Read the numbers again")
             } rows: {
                 claudeSections
             }
         case .codex:
             KitBoardPage {
-                gauge(usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf, busySince: usage.codexBusySince,
-                      link: "https://chatgpt.com/settings/usage?tab=overview",
-                      refresh: { usage.askCodexNow() }, refreshLabel: "Ask Codex now: starts Codex briefly to read fresh numbers")
+                UsageMeter(tab: "codex", source: "codex", windows: usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf,
+                           busySince: usage.codexBusySince, now: now, ring: ring, credits: usage.codexResets, link: "https://chatgpt.com/settings/usage?tab=overview",
+                           refresh: { usage.askCodexNow() }, refreshHelp: "Ask Codex now: starts Codex briefly to read fresh numbers")
             } rows: {
                 codexSections
             }
@@ -335,72 +341,12 @@ struct UsageTabView: View {
 
     // ── The gauge ──
 
-    static func isWeek(_ w: UsageWindow) -> Bool { w.id == "seven_day" || (w.id.hasPrefix("codex.") && w.label == "Week") }
-    static func isFive(_ w: UsageWindow) -> Bool { w.id == "five_hour" || (w.id.hasPrefix("codex.") && w.label == "5 hours") }
-    private func aspect(_ w: UsageWindow) -> Aspect {
-        let t = thresholds(for: w)
-        return w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
-    }
-
-    /// The week on a curved track with thinner ones inside it: the busiest model that has a week of its own,
-    /// then the 5 hours. Any other window follows as a bar, so nothing the provider sends is dropped.
-    private func gauge(_ windows: [UsageWindow], models: [UsageWindow], state: ReadingState, asOf: Date?, busySince: Date? = nil, link: String,
-                       refresh: @escaping () -> Void, refreshLabel: String) -> some View {
-        let week = windows.first(where: Self.isWeek), five = windows.first(where: Self.isFive)
-        // after an account switch a model's week is still the other account's until it is read again, and it resets at another time
-        let models = models.filter { m in
-            guard part == .claude, let a = m.resetsAt, let b = week?.resetsAt else { return true }
-            return abs(a.timeIntervalSince(b)) < 3600
-        }
-        let model = week == nil ? nil : models.first
-        let others = windows.filter { !Self.isWeek($0) && !Self.isFive($0) } + models.dropFirst(week == nil ? 0 : 1)
-        return KitCard(board: true) {
-            VStack(spacing: 0) {
-                if case .fresh = state {} else { ReadingStatus(state: state, staleAfter: 3600).padding(sc(10)) }
-                if let main = week ?? five {
-                    let short = week == nil ? nil : five
-                    let inner = [model, short].compactMap { $0 }
-                    KitGauge(outer: ring(main, posts: true), inner: inner.map { ring($0) }) {
-                        Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
-                    }
-                    .padding(.top, sc(4))
-                    HStack(spacing: sc(6)) {
-                        resets(main)
-                        ForEach(inner) { w in
-                            Spacer(minLength: 0)
-                            KitRingMark(hue: hue(w))
-                            Text(w.label).font(PT.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                                .help(w.id == model?.id ? "The thin ring: \(w.label)'s own week" : "The innermost ring")
-                            if ended(w), let r = w.resetsAt {
-                                Text("reset " + Self.clock(r)).font(PT.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                            } else {
-                                Text("\(w.pct)%").font(PT.figure(14)).contentTransition(.numericText()).lineLimit(1).fixedSize()
-                                    .foregroundStyle(aspect(w) == .clear ? Color.primary : look.word(aspect(w)).color)
-                                if w.id == short?.id { resets(w, clock: true) }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, sc(12)).padding(.bottom, sc(8))
-                }
-                if part == .claude, let words = outlookWords {
-                    KitRule()
-                    words.font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, sc(12)).padding(.vertical, sc(8))
-                        .help("From your slowest to your quickest days")
-                }
-                ForEach(others) { w in
-                    KitRule()
-                    UsageWindowBlock(window: w, now: now, ring: ring(w), size: .small)
-                }
-            }
-        }
-        .revealFlash(part == .codex ? "meter-codex" : "meter-usage")
-        .id(part == .codex ? "meter-codex" : "meter-usage")
-        .overlay(alignment: .topTrailing) {
-            readingTools(asOf: asOf, busySince: busySince, link: link, refresh: refresh, refreshLabel: refreshLabel).padding(sc(8))
-        }
-        .overlay(alignment: .topLeading) {
-            if part == .codex, !usage.codexResets.isEmpty { credits.padding(sc(8)) }
+    /// After an account switch a model's week is still the other account's until it is read again, and it resets at another time.
+    private var claudeModels: [UsageWindow] {
+        let week = usage.claude.first { $0.isWeek }?.resetsAt
+        return usage.claudeModels.filter { m in
+            guard let a = m.resetsAt, let week else { return true }
+            return abs(a.timeIntervalSince(week)) < 3600
         }
     }
 
@@ -413,49 +359,9 @@ struct UsageTabView: View {
     }
 
     /// The week, the 5 hours and a model's own week each keep one colour, on every meter and in the line under the gauge.
-    private func hue(_ w: UsageWindow) -> Look.Hue { Self.isWeek(w) ? look.rings.week : Self.isFive(w) ? look.rings.short : look.rings.model }
     func ring(_ w: UsageWindow, posts: Bool = false) -> KitRing {
-        let t = thresholds(for: w)
-        return .init(pct: Self.isFive(w) && ended(w) ? 0 : w.pct, hue: hue(w), warn: t.warn, danger: t.danger, posts: posts ? t.posts : [])
-    }
-    private static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }
-    /// Its reset has passed and nothing has been read since, so the last figure belongs to a window that is over.
-    private func ended(_ w: UsageWindow) -> Bool { w.resetsAt.map { $0 <= now } ?? false }
-
-    /// `clock` adds the time of day, for a window that ends today.
-    @ViewBuilder private func resets(_ w: UsageWindow, clock: Bool = false) -> some View {
-        if let r = w.resetsAt, r > now {
-            let left = countdownText(to: r, now: now)
-            Label(clock ? "\(Self.clock(r)), \(left)" : "in \(left)", systemImage: "arrow.counterclockwise")
-                .font(PT.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                .help("\(w.label) resets " + r.formatted(date: .abbreviated, time: .shortened))
-        }
-    }
-
-    /// Free full resets Codex reports, with the day the first runs out.
-    private var credits: some View {
-        let n = usage.codexResets.count, first = usage.codexResets.compactMap(\.expiresAt).min()
-        return Label("\(n) reset\(n == 1 ? "" : "s")", systemImage: "gift").font(PT.caption).foregroundStyle(look.word(.changed).color)
-            .help("\(n) free full reset\(n == 1 ? "" : "s")" + (first.map { ", first expires " + $0.formatted(.dateTime.day().month(.abbreviated)) } ?? ""))
-    }
-
-    /// How old the reading is, read again, and the provider's own page.
-    private func readingTools(asOf: Date?, busySince: Date?, link: String, refresh: @escaping () -> Void, refreshLabel: String) -> some View {
-        HStack(spacing: sc(7)) {
-            if let d = asOf {
-                Text(age(d)).font(PT.caption).monospacedDigit()
-                    .foregroundStyle(Date().timeIntervalSince(d) > 3600 ? look.word(.caution).color : Color.secondary)
-                    .help("Read " + d.formatted(date: .abbreviated, time: .shortened))
-            }
-            if let since = busySince { PendingMark(since: since) } else {
-                Button(action: refresh) { Image(systemName: "arrow.clockwise").font(.sbIcon(11)) }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary).help(refreshLabel)
-                    .keyRow("usage-refresh-\(part)", RowKeyActions(primary: refresh))
-            }
-            Link(destination: URL(string: link)!) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                .foregroundStyle(.secondary).help("Usage page: " + link)
-                .keyRow("usage-link-\(part)", RowKeyActions(primary: { NSWorkspace.shared.open(URL(string: link)!) }))
-        }
+        let t = thresholds(for: w), hue = w.isWeek ? look.rings.week : w.isFive ? look.rings.short : look.rings.model
+        return .init(pct: w.isFive && w.ended(now) ? 0 : w.pct, hue: hue, warn: t.warn, danger: t.danger, posts: posts ? t.posts : [])
     }
 
     // ── Claude ──
@@ -477,7 +383,7 @@ struct UsageTabView: View {
             }
         }
         // hidden on a plan without a 5-hour limit; with no reading at all it stays, since nobody knows yet
-        if usage.claude.isEmpty || usage.claude.contains(where: Self.isFive) { KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
+        if usage.claude.isEmpty || usage.claude.contains(where: \.isFive) { KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_5h", mark: .symbol("eye"), divider: false)

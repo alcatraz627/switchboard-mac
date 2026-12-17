@@ -34,7 +34,11 @@ private extension Tone {
 
 /// One meter: how full, in which colour, and where it turns yellow and then red.
 /// Without limits it keeps its own colour to the end.
-struct KitRing { var pct: Int; var hue: Look.Hue; var warn: Int?; var danger: Int?; var posts: [KitPost] = [] }
+struct KitRing {
+    var pct: Int; var hue: Look.Hue; var warn: Int?; var danger: Int?; var posts: [KitPost] = []
+
+    var aspect: Aspect { pct >= danger ?? .max ? .stop : pct >= warn ?? .max ? .caution : .clear }
+}
 
 /// The colour of a meter's fill at each place along it. It belongs to the place and not to the reading, so what
 /// is filled already keeps its colour as the rest turns yellow and red.
@@ -216,6 +220,31 @@ private struct ArcTrack: View, Animatable {
     }
 }
 
+/// Where the rings of a gauge lie, counted from the outside: what draws them and what finds the one under the
+/// pointer read the same numbers.
+enum KitGaugeShape {
+    static func radius(_ i: Int) -> CGFloat { i == 0 ? sc(104) : radius(0) - width(0) - sc(9) - CGFloat(i - 1) * sc(14) }
+    static func width(_ i: Int) -> CGFloat { i == 0 ? sc(17) : sc(9) }
+    /// Room outside the track for the posts and their numbers.
+    static var room: CGFloat { sc(30) }
+
+    /// The ring at a point in the gauge, with a little reach to each side so a thin one is easy to hit.
+    static func ring(at p: CGPoint, of count: Int) -> Int? {
+        let side = radius(0) + width(0) / 2 + room
+        let r = hypot(p.x - side, p.y - side)
+        func off(_ i: Int) -> CGFloat { abs(r - radius(i)) - width(i) / 2 }
+        return (0..<count).min { off($0) < off($1) }.flatMap { off($0) <= sc(4) ? $0 : nil }
+    }
+
+    /// The line a ring runs along.
+    struct Band: Shape {
+        let ring: Int
+        func path(in r: CGRect) -> Path {
+            Path { $0.addArc(center: CGPoint(x: r.midX, y: r.maxY), radius: KitGaugeShape.radius(ring), startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false) }
+        }
+    }
+}
+
 /// How full a model family is: the week on the outer track, thinner tracks inside it for the limits that stand
 /// beside the week, a signal post at each of the week's thresholds, and the week's figure in the middle.
 /// Claude and Codex both draw this one view.
@@ -223,26 +252,30 @@ struct KitGauge<Caption: View>: View {
     let outer: KitRing
     /// From the outside in. There is room for two.
     var inner: [KitRing]
+    /// The ring to light softly, counted from the outside, and who to tell when the pointer moves onto another.
+    var lit: Int?
+    var over: (Int?) -> Void
     let caption: Caption
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
-    init(outer: KitRing, inner: [KitRing] = [], @ViewBuilder caption: () -> Caption) {
-        self.outer = outer; self.inner = inner; self.caption = caption()
+    init(outer: KitRing, inner: [KitRing] = [], lit: Int? = nil, over: @escaping (Int?) -> Void = { _ in }, @ViewBuilder caption: () -> Caption) {
+        self.outer = outer; self.inner = inner; self.lit = lit; self.over = over; self.caption = caption()
     }
 
-    private var radius: CGFloat { sc(104) }
-    private var width: CGFloat { sc(17) }
-    /// Room outside the track for the posts and their numbers.
-    private var room: CGFloat { sc(30) }
+    private var radius: CGFloat { KitGaugeShape.radius(0) }
+    private var width: CGFloat { KitGaugeShape.width(0) }
+    private var room: CGFloat { KitGaugeShape.room }
 
     var body: some View {
         let h = radius + width / 2 + room
         ZStack(alignment: .bottom) {
-            arc(outer, radius, width)
-            ForEach(Array(inner.prefix(2).enumerated()), id: \.offset) { i, t in
-                arc(t, radius - width - sc(9) - CGFloat(i) * sc(14), sc(9))
+            let rings = [outer] + inner.prefix(2)
+            ForEach(Array(rings.enumerated()), id: \.offset) { i, t in
+                KitGaugeShape.Band(ring: i).stroke(t.hue.to.color.opacity(KitMeter.wash), lineWidth: KitGaugeShape.width(i) + sc(8))
+                    .opacity(lit == i ? 1 : 0)
             }
+            ForEach(Array(rings.enumerated()), id: \.offset) { i, t in arc(t, KitGaugeShape.radius(i), KitGaugeShape.width(i)) }
             ForEach(posts) { post($0, h) }
             VStack(spacing: 0) {
                 KitFigure(pct: outer.pct, size: 40)
@@ -251,6 +284,10 @@ struct KitGauge<Caption: View>: View {
             .padding(.bottom, -sc(4))
         }
         .frame(width: 2 * (radius + width / 2 + room), height: h)
+        .contentShape(Rectangle())
+        .onContinuousHover { p in
+            if case .active(let at) = p { over(KitGaugeShape.ring(at: at, of: 1 + min(inner.count, 2))) } else { over(nil) }
+        }
         .padding(.bottom, sc(10))
         .frame(maxWidth: .infinity)
     }

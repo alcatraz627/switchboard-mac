@@ -173,7 +173,7 @@ if args.contains("--probe-transcript") {
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
 if args.contains("--probe-web") {
-    let lines = probeWeb() + probeLevelBar()
+    let lines = probeWeb() + probeLevelBar() + probeMeter()
     print(lines.joined(separator: "\n"))
     exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }
@@ -478,6 +478,8 @@ if let out = argAfter("--snapshot") {
     let tab = argAfter("--tab") ?? "agents"
     BulbRow.startExpanded = args.contains("--expand")
     UsageTabView.startExpanded = args.contains("--expand")
+    // --point-at shows one limit of the meter (its window id, e.g. five_hour) as if the pointer were on it
+    KitMeter.startLit = argAfter("--point-at")
     // --demo-draft tries changes on the Usage tabs, so the picture shows them beside what is saved and the bar that applies them
     if args.contains("--demo-draft") {
         Drafts.shared.set(PaceTab.blocksKey, .text("22-8:46>70/8,9-14:70,18-21:w30@\(PaceSpan.day(Date()))"), stored: nil)
