@@ -121,6 +121,7 @@ if [[ -f "$HOME/.claude/scripts/pol/pol.sh" ]]; then
   check "pol.sh store (resolution, scopes, snoozes, owner-only writes)" bash "$HOME/.claude/scripts/pol/pol.test.sh"
   check "policy hooks (every key and route, old stores still win)" bash "$HOME/.claude/scripts/hooks/guard-policy.test.sh"
   check "panel store probe (every write the panel makes)" bash tests/fixtures/policy-probe.sh
+  check "rules on limits and Fable, and rules that follow the signed-in account (scratch store)" python3 tests/when-board-test.py
 else
   skip "policy store not installed"
 fi

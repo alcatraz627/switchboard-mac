@@ -107,7 +107,17 @@ struct WhenSchedule: Equatable, Codable {
     }
 }
 
+/// The Claude account this Mac is signed in to, or any but that one.
+struct WhenAccount: Equatable, Codable {
+    var match: String?
+    var except: String?
+    var name: String?
+    private enum CodingKeys: String, CodingKey { case match = "is", except = "not", name }
+    var label: String { (except == nil ? "Signed in as " : "Not signed in as ") + (name ?? "one account") }
+}
+
 struct WhenTerm: Equatable, Codable {
+    var account: WhenAccount?
     var meter: WhenMeter?
     var reset: WhenReset?
     var schedule: WhenSchedule?
@@ -123,6 +133,7 @@ struct WhenTerm: Equatable, Codable {
     var leaves: [WhenTerm] { children.isEmpty ? [self] : children.flatMap(\.leaves) }
     var end: Date? { until ?? reset.flatMap { r in r.bound?.addingTimeInterval(Double(r.offset_s)) } }
     var label: String {
+        if let a = account { return a.label }
         if let m = meter { return m.label }
         if let r = reset { return r.label }
         if let s = schedule {
@@ -260,6 +271,8 @@ struct WhenPreview: WhenEngine {
             if let pause = row.snooze, t < pause.until { return WhenAnswer(value:row.base,reason:"Snoozed") }
             var missing = false
             func reason(_ term:WhenTerm) -> String? {
+                // these readings do not say who is signed in; the engine does
+                if term.account != nil { missing = true; return nil }
                 if let m = term.meter {
                     guard let fact = readings[m.id], let p = fact.percent, fact.reset.map({ t < $0 }) ?? true else { missing = true; return nil }
                     let threshold = Double(m.number)

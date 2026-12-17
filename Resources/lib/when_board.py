@@ -1,4 +1,8 @@
-"""Read, preview and apply Appetite as a single revision through the When engine."""
+"""Read, preview and apply the owner's rules through the When engine, as a single revision.
+
+Appetite is one list, saved whole. A setting (a Claude limit, Fable) keeps its plain value in the policy store,
+where its own switch or slider writes it; here it only gains or loses rules, and an untouched one is left alone.
+"""
 import copy
 import hashlib
 import json
@@ -11,6 +15,25 @@ import when as w
 
 def appetite(row):
     return row["target"].startswith("appetite.") and row.get("scope", "global") == "global"
+
+
+def setting(target):
+    """The settings that act on Claude's limits, which belong to whichever account is signed in."""
+    return target == "model.fable" or target.startswith(("ops.usage", "ops.fable_"))
+
+
+def said(value):
+    """A value as the app's choices carry it: always text, with whole numbers whole."""
+    return str(int(value)) if w.number(value) and float(value).is_integer() else value if value is None else str(value)
+
+
+def meant(target, text, registry):
+    if registry[target]["type"] != "number":
+        return text
+    try:
+        return float(text) if "." in text else int(text)
+    except (TypeError, ValueError):
+        raise w.Invalid("Use a number for this setting") from None
 
 
 def pause(timer):
@@ -70,7 +93,7 @@ def timer_for(value, facts, now):
     return w.prepare_timer({"until": value["until"]}, facts, now)
 
 
-def rule_for(source, target, facts, now, previous=None):
+def rule_for(source, target, facts, now, previous=None, registry=None):
     rule = {k: source[k] for k in ("id", "value", "enabled", "name") if k in source}
     timers = []
     def convert(term):
@@ -92,7 +115,9 @@ def rule_for(source, target, facts, now, previous=None):
     w.require(len(timers) <= 1, "Keep one end time per rule")
     if timers:
         rule["end"] = timers[0]
-    w.prepare_rule(rule, target, {}, facts, now)
+    if registry:
+        rule["value"] = meant(target, rule.get("value"), registry)
+    w.prepare_rule(rule, target, registry or {}, facts, now)
     if not rule["enabled"] and source.get("ended_at") is not None:
         rule["ended_at"] = source["ended_at"]
     if previous and "end" in previous and timers and "reset" in timers[0]:
@@ -128,6 +153,8 @@ def project(row, facts, now, prior=None):
     while at < end:
         sample = {k: dict(v, at=at, good_until=end) for k, v in known.items()
                   if v.get("resets_at") is not None and at < v["resets_at"]}
+        if w.ACCOUNT in facts:      # the preview assumes nobody switches accounts
+            sample[w.ACCOUNT] = facts[w.ACCOUNT]
         a = w.evaluate_row(row, facts if at == now else sample, at, prior if at == now else None)
         stop = w.sooner(a["next_change"], end)
         w.require(stop > at and len(slices) < 512, "Check the rule boundaries")
@@ -206,8 +233,81 @@ def apply(doc, data, legacy, facts, now):
     doc["revision"] += 1
 
 
+def plain_values(path, registry, now):
+    """What each setting is without rules: the owner's own value, or the default."""
+    values = {key: entry.get("default") for key, entry in registry.items() if setting(key)}
+    for row in w.legacy_policy(w.read_json(path / "policy.json", {}) or {}, registry):
+        if row["scope"] == "global" and row["target"] in values:
+            value = w.evaluate_row(row, {}, now)["value"]
+            values[row["target"]] = values[row["target"]] if value is None else value
+    return values
+
+
+def read_settings(doc, registry, path, facts, now, prior):
+    rows = {r["target"]: r for r in doc["rows"] if setting(r["target"]) and r.get("scope", "global") == "global"}
+    entries = []
+    for target, plain in plain_values(path, registry, now).items():
+        row = rows.get(target, {"id": "setting." + target, "target": target, "rules": []})
+        preview = project(dict(row, base=plain), facts, now, prior.get(row["id"])) if row["rules"] else []
+        for part in preview:
+            part["answer"]["value"] = said(part["answer"]["value"])
+        rules = [dict(display_rule(r), value=said(r["value"])) for r in row["rules"]]
+        entries.append(dict(target=target, label=registry[target]["label"], plain=said(plain), rules=rules,
+                            snooze=pause(row.get("snooze")), preview=preview))
+    return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in())
+
+
+def apply_settings(doc, data, registry, facts, now):
+    """Replace the rules of the settings named, and leave every other row as it is."""
+    if data["revision"] != doc["revision"]:
+        raise w.Conflict("Rules changed. Reload before applying.")
+    entries = {e["target"]: e for e in data["settings"]}
+    w.require(len(entries) == len(data["settings"]), "Name each setting once")
+    for target in entries:
+        w.require(target in registry and setting(target), "Rules are not available for this setting")
+    mine = lambda r: r["target"] in entries and r.get("scope", "global") == "global"
+    old = {r["target"]: r for r in doc["rows"] if mine(r)}
+    kept = [r for r in doc["rows"] if not mine(r)]
+    for target, entry in entries.items():
+        before = old.get(target, {})
+        rules = {r["id"]: r for r in before.get("rules", [])}
+        row = w.prepare_row({"id": before.get("id", "setting." + target), "target": target, "scope": "global"}, registry)
+        row["rules"] = [rule_for(r, target, facts, now, rules.get(r["id"]), registry) for r in entry["rules"]]
+        w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
+                  "Choose at most 16 distinct rules")
+        if entry.get("snooze") and entry["snooze"]["until"] > now:
+            row["snooze"] = timer_for(entry["snooze"], facts, now)
+        if row["rules"]:
+            kept.append(row)
+    w.require(len({r["id"] for r in kept}) == len(kept) <= 256, "Check for duplicate row IDs")
+    doc["rows"] = kept
+    doc["revision"] += 1
+
+
+def run_settings(command, path, now):
+    data = json.load(sys.stdin) if command == "settings-apply" else None
+    registry = {e["key"]: e for e in w.read_json(path / "registry.json", [])}
+    if data:
+        w.owner_only(path)
+    with w.locked(path):
+        doc = w.document(path)
+        facts = w.load_facts([doc["rows"], data], w.facts_root())
+        prior = w.previous_answers(w.read_json(path / "when.answers.json"), doc, now)
+        w.update_timers(doc, facts, now)
+        if data:
+            apply_settings(doc, data, registry, facts, now)
+            w.update_timers(doc, facts, now)
+            prior = {}
+        result = read_settings(doc, registry, path, facts, now, prior)
+        if data:
+            w.commit(path, doc, None, facts, now, True)
+        return result
+
+
 def run(command):
     path, now = w.root(), w.clock()
+    if command in ("settings", "settings-apply"):
+        return run_settings(command, path, now)
     data = json.load(sys.stdin) if command != "list" else None
     meters = [{"meter": {"id": name}} for name in w.METERS]
     if command == "preview":
