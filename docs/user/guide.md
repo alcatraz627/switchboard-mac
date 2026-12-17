@@ -226,7 +226,7 @@ Data comes from the policy tool and from `~/.claude/settings.json`. Everything a
 
 Answers: how much of each quota is left, and what happens as it runs out?
 
-Both tabs are the same. The outer track of the gauge is the week and the inner one is the 5 hours, when the provider sends that window. Posts on the week mark the thresholds that act on it, and the track is green, amber past the warning and red past the danger line. A window that belongs to one model is a bar under the gauge. The corner holds the age of the reading, a refresh arrow and a link to the provider's usage page.
+Both tabs are the same. The outer track of the gauge is the week. Inside it, when the provider sends them, are the busiest model with a week of its own and then the 5 hours, named under the gauge with the time the 5 hours reset. Posts on the week mark the thresholds that act on it, and the track is green, amber past the warning and red past the danger line. Any other model's week is a bar under the gauge. The corner holds the age of the reading, a refresh arrow and a link to the provider's usage page.
 
 Claude. The numbers come from what Claude Code hands its statusline (`~/.claude/widgets/.rate-limits-raw.json`, with `.limits.json` as a fallback). Until it writes one you see "No usage reading yet. It arrives with the next statusline render." Under the gauge, Week and 5 hours each have a switch that says whether the window is watched, then the levels that act on it. Fable has its own switch and levels.
 

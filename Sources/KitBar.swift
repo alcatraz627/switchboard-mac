@@ -174,17 +174,19 @@ private struct ArcTrack: View, Animatable {
     }
 }
 
-/// How full a model family is: the week on the outer track, the five hours on the inner one, a signal post at
-/// each of the week's thresholds, and the week's figure in the middle. Claude and Codex both draw this one view.
+/// How full a model family is: the week on the outer track, thinner tracks inside it for the limits that stand
+/// beside the week, a signal post at each of the week's thresholds, and the week's figure in the middle.
+/// Claude and Codex both draw this one view.
 struct KitGauge<Caption: View>: View {
     struct Track { var pct: Int; var aspect: Aspect; var posts: [KitPost] = [] }
     let outer: Track
-    var inner: Track?
+    /// From the outside in. There is room for two.
+    var inner: [Track]
     let caption: Caption
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
-    init(outer: Track, inner: Track? = nil, @ViewBuilder caption: () -> Caption) {
+    init(outer: Track, inner: [Track] = [], @ViewBuilder caption: () -> Caption) {
         self.outer = outer; self.inner = inner; self.caption = caption()
     }
 
@@ -197,7 +199,9 @@ struct KitGauge<Caption: View>: View {
         let h = radius + width / 2 + room
         ZStack(alignment: .bottom) {
             arc(outer, radius, width)
-            if let inner { arc(inner, radius - width - sc(9), sc(9)) }
+            ForEach(Array(inner.prefix(2).enumerated()), id: \.offset) { i, t in
+                arc(t, radius - width - sc(9) - CGFloat(i) * sc(14), sc(9))
+            }
             ForEach(posts) { post($0, h) }
             VStack(spacing: 0) {
                 KitFigure(pct: outer.pct, size: 40)
