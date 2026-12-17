@@ -37,6 +37,8 @@ struct Look {
     struct Hue { let from, to: Tone }
     /// Which limit a gauge ring stands for, by colour, and the yellow every ring turns past its warning.
     struct Rings { let week, model, short: Hue; let warn: Tone }
+    /// What a meter is made of: the empty glass, the black steel cage and the light on the steel's edge.
+    struct TubeTones { let glass, steel, edge: Tone }
     /// Each space's line colour, keyed by space id.
     let lines: [String: Tone]
     let aspect: Aspects
@@ -50,6 +52,7 @@ struct Look {
     let inkPlate, inkFlap, inkFlapText: Tone
     let keycapFill, keycapLine, keycapText: Tone
     let trackFill, trackRail, trackSleeper: Tone
+    let tube: TubeTones
     let rings: Rings
     let radius: (panel: CGFloat, card: CGFloat, control: CGFloat, chip: CGFloat, keycap: CGFloat)
 
@@ -85,6 +88,7 @@ struct Look {
         trackFill: Tone(white(0.07), ink(0.08)),
         trackRail: Tone(white(0.22), ink(0.40)),
         trackSleeper: Tone(black(0.22), white(0.35)),
+        tube: TubeTones(glass: Tone("#23282D", "#CDCFCC"), steel: Tone("#08090B", "#24272B"), edge: Tone(white(0.30), white(0.42))),
         rings: Rings(week: Hue(from: Tone("#2FBF7C", "#1B8C52"), to: Tone("#3FD890", "#2A9D61")),
                      model: Hue(from: Tone("#EE9A70", "#DF8A58"), to: Tone("#F5AC86", "#EA9C6C")),
                      short: Hue(from: Tone("#2CC9A4", "#129276"), to: Tone("#3C9DEA", "#1F74C0")),

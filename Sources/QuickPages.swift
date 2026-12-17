@@ -775,10 +775,9 @@ struct QuickCard: View {
 
     private func limitWindow(_ w: UsageWindow, in tab: UsageTabView, codex: Bool) -> some View {
         let t = tab.thresholds(for: w)
-        let aspect: Aspect = w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
         let week = w.id.contains("seven") || w.label == "Week"
         return VStack(alignment: .leading, spacing: 0) {
-            UsageWindowBlock(window: w, now: policy.now, aspect: aspect, posts: t.posts, size: week ? .regular : .small,
+            UsageWindowBlock(window: w, now: policy.now, ring: tab.ring(w, posts: true), size: week ? .regular : .small,
                              resets: codex && week ? usage.codexResets : [])
             if !t.posts.isEmpty {
                 HStack(spacing: sc(12)) {
@@ -913,8 +912,7 @@ struct QuickCard: View {
         let w = usage.claude.first { $0.id == "seven_day" }
         return HStack(spacing: sc(8)) {
             if let w {
-                let aspect: Aspect = w.pct >= usage.dangerPct ? .stop : w.pct >= usage.warnPct ? .caution : .clear
-                KitWeekBar(pct: w.pct, aspect: aspect, size: .strip).frame(maxWidth: .infinity)
+                KitWeekBar(ring: .init(pct: w.pct, hue: look.rings.week, warn: usage.warnPct, danger: usage.dangerPct), size: .strip).frame(maxWidth: .infinity)
                 Text("\(w.pct)%").font(.sb(11.5, weight: .semibold).monospacedDigit()).frame(width: sw(34), alignment: .trailing)
                 Text(w.resetsAt.map { $0 > Date() ? countdownText(to: $0, now: Date()) : "" } ?? "")
                     .font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1).frame(width: sw(54), alignment: .trailing)

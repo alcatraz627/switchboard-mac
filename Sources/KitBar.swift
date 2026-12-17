@@ -1,9 +1,10 @@
 import SwiftUI
 
 // ── KitBar: how full a limit is, and where it acts ───────────────────────────
-// A length of railway track that fills as a window is used up, with a signal post
-// standing at every threshold that acts on it, and the big plain number beside it.
-// Colours come from `Look`; the fill is the only moving part.
+// A pressure gauge: coloured liquid rising in a glass tube, held in a black steel cage, with a
+// signal post standing at every threshold that acts on it and the big plain number beside it.
+// The straight meter and the curved one are painted by the same `Tube`, so they cannot drift
+// apart. Colours come from `Look`; the liquid is the only moving part.
 
 /// One threshold on a bar: where it is, what its lamp says, and what it is called.
 struct KitPost: Identifiable {
@@ -32,15 +33,67 @@ private extension Tone {
     func resolved(_ scheme: ColorScheme) -> Color { Color(nsColor: scheme == .dark ? dark : light) }
 }
 
-/// The track and its fill. A `Canvas` redraws only with its final value, so this wrapper
-/// hands the in-between percentages to it: that is what lets the fill slide instead of snap.
-private struct WeekFill: View, Animatable {
+/// One meter: how full, in which colour, and where the liquid turns yellow and then red.
+/// Without limits it keeps its own colour to the end.
+struct KitRing { var pct: Int; var hue: Look.Hue; var warn: Int?; var danger: Int?; var posts: [KitPost] = [] }
+
+/// The materials of a meter, the same for a straight tube and a bent one. Distances run across the tube
+/// from 0 (the bottom, or the inside of a bend) to 1.
+private struct Tube {
+    let width: CGFloat
+    let glass, steel, edge: Color
+    /// The liquid's colours in strands side by side, each turning a little before or after its neighbour,
+    /// so two zones run into each other like a weave and never meet in a line. Locations are percentages.
+    let strands: [[(Double, Color)]]
+
+    init(_ ring: KitRing, width: CGFloat, look: Look, scheme: ColorScheme) {
+        self.width = width
+        glass = look.tube.glass.resolved(scheme); steel = look.tube.steel.resolved(scheme); edge = look.tube.edge.resolved(scheme)
+        let own = ring.hue.from.resolved(scheme), far = ring.hue.to.resolved(scheme)
+        guard let w = ring.warn, let d = ring.danger else { strands = [[(0, own), (100, far)]]; return }
+        let warn = Double(min(max(w, 1), 100)), danger = max(Double(min(d, 100)), warn)
+        let yellow = look.rings.warn.resolved(scheme), red = look.tone(.stop).resolved(scheme)
+        // by way of where the liquid began: blue straight to yellow would pass through grey
+        let lime = own.mix(with: yellow, by: 0.5), ember = yellow.mix(with: red, by: 0.5)
+        let reach = min(5, max(danger - warn, 4) / 3)
+        strands = (0..<(width > 12 ? 6 : 4)).map { i in
+            let shift = i.isMultiple(of: 2) ? -reach * 0.55 : reach * 0.55
+            var last = 0.0
+            return [(0, own), (warn - 2.2 * reach, far), (warn - 0.8 * reach, lime), (warn + 0.6 * reach, yellow),
+                    (danger - 1.2 * reach, yellow), (danger - 0.2 * reach, ember), (danger + 0.8 * reach, red)].enumerated().map { n, m in
+                last = n == 0 ? 0 : max(last, m.0 + shift)
+                return (last, m.1)
+            }
+        }
+    }
+
+    /// Each strand's colours along a gradient in which `full` percent is the whole length.
+    func gradient(_ strand: Int, full: Double) -> Gradient {
+        var stops = strands[strand].map { Gradient.Stop(color: $0.1, location: min($0.0 / full, 1)) }
+        // a bend is half of the turn its gradient covers; the unseen half returns to the start, so the foot has no seam
+        if full > 100, let first = strands[strand].first, let last = strands[strand].last {
+            stops += [.init(color: last.1, location: 0.75), .init(color: first.1, location: 0.75), .init(color: first.1, location: 1)]
+        }
+        return Gradient(stops: stops)
+    }
+
+    /// The roundness of the glass: dark where it turns away, one soft highlight where the light falls.
+    static let round = Gradient(stops: [.init(color: .black.opacity(0.46), location: 0), .init(color: .black.opacity(0.10), location: 0.24),
+                                        .init(color: .clear, location: 0.48), .init(color: .white.opacity(0.20), location: 0.64),
+                                        .init(color: .white.opacity(0.42), location: 0.72), .init(color: .white.opacity(0.10), location: 0.80),
+                                        .init(color: .black.opacity(0.10), location: 0.88), .init(color: .black.opacity(0.40), location: 1)])
+    var big: Bool { width > 12 }
+    /// The bars of the cage: how thick, and about how far apart.
+    var bar: CGFloat { big ? 2.4 : 1.8 }
+    var gap: CGFloat { big ? 15 : 12 }
+    var rail: CGFloat { big ? 2.2 : 1.6 }
+}
+
+/// A straight tube. A `Canvas` redraws only with its final value, so this wrapper hands the
+/// in-between percentages to it: that is what lets the liquid slide instead of snap.
+private struct StraightTube: View, Animatable {
     var pct: Double
-    let height: CGFloat
-    let fill: Color
-    let track: Color
-    let rail: Color
-    let sleeper: Color
+    let tube: Tube
 
     var animatableData: Double {
         get { pct }
@@ -49,47 +102,43 @@ private struct WeekFill: View, Animatable {
 
     var body: some View {
         Canvas { ctx, size in
-            let shape = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4)
-            ctx.fill(shape, with: .color(track))
-            var inner = ctx
-            inner.clip(to: shape)
-
+            let h = size.height, shape = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 3)
+            var inside = ctx
+            inside.clip(to: shape)
+            inside.fill(shape, with: .color(tube.glass))
             let p = min(max(pct, 0), 100)
-            if p > 0 {
-                let w = max(3, size.width * p / 100)
-                inner.fill(Path(CGRect(x: 0, y: 0, width: w, height: size.height)),
-                           with: .linearGradient(Gradient(colors: [fill.opacity(0.45), fill]),
-                                                 startPoint: .zero, endPoint: CGPoint(x: w, y: 0)))
-                // the head of the fill, so the eye lands where the bar has reached
-                inner.fill(Path(CGRect(x: w - 2.5, y: 0, width: 2.5, height: size.height)), with: .color(.white.opacity(0.85)))
+            let end = p > 0 ? max(3, size.width * p / 100) : 0
+            if end > 0 {
+                let n = tube.strands.count, lane = h / CGFloat(n)
+                for i in 0..<n {
+                    inside.fill(Path(CGRect(x: 0, y: CGFloat(i) * lane, width: end, height: lane + 0.5)),
+                                with: .linearGradient(tube.gradient(i, full: 100), startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
+                }
+                inside.fill(Path(CGRect(x: end - 2, y: 0, width: 2, height: h)), with: .color(.white.opacity(0.8)))
             }
-            for f in [0.27, 0.73] {
-                inner.fill(Path(CGRect(x: 0, y: size.height * f, width: size.width, height: 1)), with: .color(rail))
+            inside.fill(shape, with: .linearGradient(Tube.round, startPoint: CGPoint(x: 0, y: h), endPoint: .zero))
+            let n = max(3, Int(size.width / tube.gap))
+            for i in 1..<n {
+                let x = size.width * CGFloat(i) / CGFloat(n)
+                inside.fill(Path(CGRect(x: x - tube.bar / 2, y: 0, width: tube.bar, height: h)), with: .color(tube.steel))
+                inside.fill(Path(CGRect(x: x - tube.bar / 2, y: 0, width: 0.6, height: h)), with: .color(tube.edge))
             }
-            var x: CGFloat = 7
-            while x < size.width {
-                inner.fill(Path(CGRect(x: x, y: 0, width: 1, height: size.height)), with: .color(sleeper))
-                x += 8
-            }
-            ctx.stroke(Path(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), cornerRadius: 3.5),
-                       with: .color(rail), lineWidth: 1)
+            ctx.stroke(Path(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: tube.rail / 2, dy: tube.rail / 2), cornerRadius: 3),
+                       with: .color(tube.steel), lineWidth: tube.rail)
+            ctx.fill(Path(CGRect(x: 3, y: 0, width: size.width - 6, height: 0.6)), with: .color(tube.edge))
         }
-        .frame(height: height)
+        .frame(height: tube.width)
     }
 }
 
-/// A week-long track that fills to `pct`, in the colour of `aspect`, with a signal post at each threshold.
+/// A straight meter: a tube that fills to the ring's reading, with a signal post at each of its thresholds.
 struct KitWeekBar: View {
-    let pct: Int
-    var aspect: Aspect = .clear
-    var posts: [KitPost] = []
+    let ring: KitRing
     var size: KitBarSize = .regular
-    /// A share of something rather than a limit: drawn in the tab's own colour, so it never reads as a warning.
-    var lineColour = false
     @Environment(\.look) private var look
-    @Environment(\.lineSpace) private var lineSpace
     @Environment(\.colorScheme) private var scheme
 
+    private var posts: [KitPost] { ring.posts }
     private var lamp: CGFloat { si(9) }
     // a bar with no posts needs no room for masts and numbers
     private var top: CGFloat { posts.isEmpty ? 0 : sc(12) }
@@ -99,11 +148,9 @@ struct KitWeekBar: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
-                WeekFill(pct: Double(min(max(pct, 0), 100)), height: track,
-                         fill: lineColour ? look.line(lineSpace).color : look.tone(aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
-                         rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
+                StraightTube(pct: Double(min(max(ring.pct, 0), 100)), tube: Tube(ring, width: track, look: look, scheme: scheme))
                     .offset(y: top)
-                    .animation(Motion.slow, value: pct)
+                    .animation(Motion.slow, value: ring.pct)
                 ForEach(posts) { post in
                     let x = g.size.width * CGFloat(min(max(post.pct, 0), 100)) / 100
                     postView(post).frame(width: sc(26)).offset(x: x - sc(13))
@@ -127,16 +174,14 @@ struct KitWeekBar: View {
     }
 }
 
-// ── KitGauge: the same track, bent into an arc ──────────────────────────────
+// ── KitGauge: the same tube, bent into an arc ───────────────────────────────
 
-/// One length of curved track and how far along it the fill has come. The fill's colour belongs to the place on
-/// the track and not to the reading, so what is filled already keeps its colour as the rest turns yellow and red.
-private struct ArcTrack: View, Animatable {
+/// A bent tube and how far along it the liquid has come. The colour belongs to the place on the tube and not
+/// to the reading, so what is filled already keeps its colour as the rest turns yellow and red.
+private struct BentTube: View, Animatable {
     var pct: Double
     let radius: CGFloat
-    let width: CGFloat
-    let colours: Gradient
-    let track: Color, rail: Color, sleeper: Color
+    let tube: Tube
 
     var animatableData: Double {
         get { pct }
@@ -145,36 +190,44 @@ private struct ArcTrack: View, Animatable {
 
     var body: some View {
         Canvas { ctx, size in
-            let c = CGPoint(x: size.width / 2, y: size.height)
-            func arc(_ r: CGFloat, _ to: Double) -> Path {
+            let c = CGPoint(x: size.width / 2, y: size.height), w = tube.width, low = radius - w / 2, high = radius + w / 2
+            func arc(_ r: CGFloat, _ to: Double = 1) -> Path {
                 Path { $0.addArc(center: c, radius: r, startAngle: .degrees(180), endAngle: .degrees(180 + 180 * to), clockwise: false) }
             }
-            ctx.stroke(arc(radius, 1), with: .color(track), style: StrokeStyle(lineWidth: width))
+            /// A straight piece across the tube, `shift` points further along it.
+            func across(_ a: Double, _ shift: CGFloat = 0) -> Path {
+                let b = a + Double(shift / radius)
+                return Path { $0.move(to: CGPoint(x: c.x - low * cos(b), y: c.y - low * sin(b)))
+                              $0.addLine(to: CGPoint(x: c.x - high * cos(b), y: c.y - high * sin(b))) }
+            }
+            ctx.stroke(arc(radius), with: .color(tube.glass), style: StrokeStyle(lineWidth: w))
             let p = min(max(pct, 0), 100) / 100
             if p > 0 {
-                ctx.stroke(arc(radius, p), with: .conicGradient(colours, center: c, angle: .degrees(180)), style: StrokeStyle(lineWidth: width))
+                let n = tube.strands.count, lane = w / CGFloat(n)
+                for i in 0..<n {
+                    ctx.stroke(arc(low + (CGFloat(i) + 0.5) * lane, p), with: .conicGradient(tube.gradient(i, full: 200), center: c, angle: .degrees(180)),
+                               style: StrokeStyle(lineWidth: lane + 0.5))
+                }
+                ctx.stroke(across(.pi * p, -1), with: .color(.white.opacity(0.8)), lineWidth: 2)
             }
-            // the sleepers, about eight points apart as on the straight track
-            let n = max(8, Int(.pi * radius / 8))
+            ctx.stroke(arc(radius), with: .radialGradient(Tube.round, center: c, startRadius: low, endRadius: high), style: StrokeStyle(lineWidth: w))
+            let n = max(6, Int(.pi * radius / tube.gap))
             for i in 1..<n {
                 let a = Double.pi * Double(i) / Double(n)
-                ctx.stroke(Path { $0.move(to: CGPoint(x: c.x - (radius - width / 2) * cos(a), y: c.y - (radius - width / 2) * sin(a)))
-                                  $0.addLine(to: CGPoint(x: c.x - (radius + width / 2) * cos(a), y: c.y - (radius + width / 2) * sin(a))) },
-                           with: .color(sleeper), lineWidth: 1)
+                ctx.stroke(across(a), with: .color(tube.steel), lineWidth: tube.bar)
+                ctx.stroke(across(a, -tube.bar / 2), with: .color(tube.edge), lineWidth: 0.6)
             }
-            for f in [-0.5, -0.23, 0.23, 0.5] { ctx.stroke(arc(radius + width * f, 1), with: .color(rail), lineWidth: 1) }
-            if p > 0 {
-                let a = Double.pi * p
-                ctx.stroke(Path { $0.move(to: CGPoint(x: c.x - (radius - width / 2) * cos(a), y: c.y - (radius - width / 2) * sin(a)))
-                                  $0.addLine(to: CGPoint(x: c.x - (radius + width / 2) * cos(a), y: c.y - (radius + width / 2) * sin(a))) },
-                           with: .color(.white.opacity(0.85)), lineWidth: 2.5)
+            for r in [low, high] { ctx.stroke(arc(r), with: .color(tube.steel), lineWidth: tube.rail) }
+            ctx.stroke(arc(high + tube.rail / 2 - 0.3), with: .color(tube.edge), lineWidth: 0.6)
+            // the collars that hold the glass at each end
+            for x in [c.x - radius, c.x + radius] {
+                let collar = CGRect(x: x - w / 2 - 2, y: c.y - 4, width: w + 4, height: 4)
+                ctx.fill(Path(roundedRect: collar, cornerRadius: 1), with: .color(tube.steel))
+                ctx.fill(Path(CGRect(x: collar.minX + 1, y: collar.minY, width: collar.width - 2, height: 0.6)), with: .color(tube.edge))
             }
         }
     }
 }
-
-/// One ring of a gauge: how full, in which colour, and where it turns yellow and then red.
-struct KitRing { var pct: Int; var hue: Look.Hue; var warn: Int; var danger: Int; var posts: [KitPost] = [] }
 
 /// How full a model family is: the week on the outer track, thinner tracks inside it for the limits that stand
 /// beside the week, a signal post at each of the week's thresholds, and the week's figure in the middle.
@@ -216,23 +269,8 @@ struct KitGauge<Caption: View>: View {
     }
 
     private func arc(_ t: KitRing, _ r: CGFloat, _ w: CGFloat) -> some View {
-        ArcTrack(pct: Double(t.pct), radius: r, width: w, colours: colours(t), track: look.trackFill.resolved(scheme),
-                 rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
+        BentTube(pct: Double(t.pct), radius: r, tube: Tube(t, width: w, look: look, scheme: scheme))
             .animation(Motion.slow, value: t.pct)
-    }
-
-    /// The track's own colour up to its warning, then yellow, then red, each eased in over a few points.
-    /// The arc is half of the full turn a conic gradient covers, so a point on it is half a hundredth.
-    private func colours(_ t: KitRing) -> Gradient {
-        let warn = Double(min(max(t.warn, 1), 100)), danger = Double(min(max(t.danger, t.warn), 100))
-        let own = t.hue.from.resolved(scheme), far = t.hue.to.resolved(scheme)
-        let yellow = look.rings.warn.resolved(scheme), red = look.tone(.stop).resolved(scheme)
-        let ease = min(8, max(danger - warn, 2) / 2), near = max(warn - 8, 0)
-        // by way of where the track began: blue straight to yellow would pass through grey
-        let between = own.mix(with: yellow, by: 0.5)
-        let marks: [(Double, Color)] = [(0, own), (near, far), ((near + warn + 1) / 2, between), (warn + 1, yellow), (max(danger - ease, warn + 1), yellow), (danger + 2, red),
-                                        (150, red), (150, own), (200, own)]
-        return Gradient(stops: marks.map { .init(color: $0.1, location: $0.0 / 200) })
     }
 
     /// Two posts closer than a lamp's width would cover each other, so one at the same number stands alone.

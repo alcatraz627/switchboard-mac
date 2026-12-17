@@ -307,6 +307,7 @@ struct UsageTabView: View {
     @ObservedObject var usage: UsageStore
     @ObservedObject var policy: PolicyStore
     @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var lineSpace
     private var now: Date { policy.now }
 
     var body: some View {
@@ -334,8 +335,8 @@ struct UsageTabView: View {
 
     // ── The gauge ──
 
-    private static func isWeek(_ w: UsageWindow) -> Bool { w.id == "seven_day" || (w.id.hasPrefix("codex.") && w.label == "Week") }
-    private static func isFive(_ w: UsageWindow) -> Bool { w.id == "five_hour" || (w.id.hasPrefix("codex.") && w.label == "5 hours") }
+    static func isWeek(_ w: UsageWindow) -> Bool { w.id == "seven_day" || (w.id.hasPrefix("codex.") && w.label == "Week") }
+    static func isFive(_ w: UsageWindow) -> Bool { w.id == "five_hour" || (w.id.hasPrefix("codex.") && w.label == "5 hours") }
     private func aspect(_ w: UsageWindow) -> Aspect {
         let t = thresholds(for: w)
         return w.pct >= t.danger ? .stop : w.pct >= t.warn ? .caution : .clear
@@ -359,8 +360,7 @@ struct UsageTabView: View {
                 if let main = week ?? five {
                     let short = week == nil ? nil : five
                     let inner = [model, short].compactMap { $0 }
-                    KitGauge(outer: ring(main, look.rings.week, posts: true),
-                             inner: inner.map { ring($0, hue($0)) }) {
+                    KitGauge(outer: ring(main, posts: true), inner: inner.map { ring($0) }) {
                         Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
                     }
                     .padding(.top, sc(4))
@@ -390,7 +390,7 @@ struct UsageTabView: View {
                 }
                 ForEach(others) { w in
                     KitRule()
-                    UsageWindowBlock(window: w, now: now, aspect: aspect(w), posts: [], size: .small)
+                    UsageWindowBlock(window: w, now: now, ring: ring(w), size: .small)
                 }
             }
         }
@@ -412,11 +412,11 @@ struct UsageTabView: View {
         return UsageWords.outlook(early: Date(timeIntervalSince1970: early), late: Date(timeIntervalSince1970: late), reset: reset)
     }
 
-    /// The 5 hours and a model's own week each keep one colour, on the ring and in the line under it.
-    private func hue(_ w: UsageWindow) -> Look.Hue { Self.isFive(w) ? look.rings.short : look.rings.model }
-    private func ring(_ w: UsageWindow, _ hue: Look.Hue, posts: Bool = false) -> KitRing {
+    /// The week, the 5 hours and a model's own week each keep one colour, on every meter and in the line under the gauge.
+    private func hue(_ w: UsageWindow) -> Look.Hue { Self.isWeek(w) ? look.rings.week : Self.isFive(w) ? look.rings.short : look.rings.model }
+    func ring(_ w: UsageWindow, posts: Bool = false) -> KitRing {
         let t = thresholds(for: w)
-        return .init(pct: !posts && ended(w) ? 0 : w.pct, hue: hue, warn: t.warn, danger: t.danger, posts: posts ? t.posts : [])
+        return .init(pct: Self.isFive(w) && ended(w) ? 0 : w.pct, hue: hue(w), warn: t.warn, danger: t.danger, posts: posts ? t.posts : [])
     }
     private static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }
     /// Its reset has passed and nothing has been read since, so the last figure belongs to a window that is over.
@@ -519,6 +519,12 @@ struct UsageTabView: View {
         }
     }
 
+    /// A share of something and not a limit, so it wears the tab's own colour and never reads as a warning.
+    private func share(_ part: Double) -> KitRing {
+        let line = look.line(lineSpace)
+        return .init(pct: Int((100 * part).rounded()), hue: .init(from: line, to: line))
+    }
+
     /// Where this Mac's share of the week went, and what a point of it was worth.
     @ViewBuilder private var byModel: some View {
         let rows = UsageWords.models(usage.claudeTokens)
@@ -530,7 +536,7 @@ struct UsageTabView: View {
                             if i > 0 { KitRule() }
                             HStack(spacing: sc(10)) {
                                 Text(r.name).font(PT.label).frame(width: sc(54), alignment: .leading)
-                                KitWeekBar(pct: Int((100 * r.output / max(rows[0].output, 1)).rounded()), size: .small, lineColour: true)
+                                KitWeekBar(ring: share(r.output / max(rows[0].output, 1)), size: .small)
                                 Text(UsageWords.count(r.output)).font(PT.figure(14)).frame(width: sc(48), alignment: .trailing)
                             }
                             .padding(.horizontal, sc(12)).frame(minHeight: sc(30))
@@ -670,8 +676,7 @@ struct UsageTabView: View {
 struct UsageWindowBlock: View {
     let window: UsageWindow
     let now: Date
-    let aspect: Aspect
-    let posts: [KitPost]
+    let ring: KitRing
     var size: KitBarSize = .regular
     /// Free full resets the provider reports for this window; nothing shows when there are none.
     var resets: [CodexResetCredit] = []
@@ -689,9 +694,9 @@ struct UsageWindowBlock: View {
                 Spacer(minLength: 4)
                 KitFigure(pct: window.pct, size: size == .regular ? 22 : 16)
             }
-            KitWeekBar(pct: window.pct, aspect: aspect, posts: posts, size: size)
+            KitWeekBar(ring: ring, size: size)
         }
-        .padding(.horizontal, sc(12)).padding(.top, sc(8)).padding(.bottom, 1)
+        .padding(.horizontal, sc(12)).padding(.top, sc(8)).padding(.bottom, ring.posts.isEmpty ? sc(8) : 1)
     }
 
     private func badge(text: String, icon: String? = nil, tint: Color?) -> some View {
