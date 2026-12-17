@@ -346,6 +346,11 @@ struct UsageTabView: View {
     private func gauge(_ windows: [UsageWindow], models: [UsageWindow], state: ReadingState, asOf: Date?, busySince: Date? = nil, link: String,
                        refresh: @escaping () -> Void, refreshLabel: String) -> some View {
         let week = windows.first(where: Self.isWeek), five = windows.first(where: Self.isFive)
+        // after an account switch a model's week is still the other account's until it is read again, and it resets at another time
+        let models = models.filter { m in
+            guard part == .claude, let a = m.resetsAt, let b = week?.resetsAt else { return true }
+            return abs(a.timeIntervalSince(b)) < 3600
+        }
         let model = week == nil ? nil : models.first
         let others = windows.filter { !Self.isWeek($0) && !Self.isFive($0) } + models.dropFirst(week == nil ? 0 : 1)
         return KitCard(board: true) {
@@ -354,8 +359,8 @@ struct UsageTabView: View {
                 if let main = week ?? five {
                     let short = week == nil ? nil : five
                     let inner = [model, short].compactMap { $0 }
-                    KitGauge(outer: .init(pct: main.pct, aspect: aspect(main), posts: thresholds(for: main).posts),
-                             inner: inner.map { ended($0) ? .init(pct: 0, aspect: .clear) : .init(pct: $0.pct, aspect: aspect($0)) }) {
+                    KitGauge(outer: ring(main, look.rings.week, posts: true),
+                             inner: inner.map { ring($0, hue($0)) }) {
                         Text(main.label.uppercased()).font(PT.plate).tracking(1.2).foregroundStyle(.secondary)
                     }
                     .padding(.top, sc(4))
@@ -363,13 +368,14 @@ struct UsageTabView: View {
                         resets(main)
                         ForEach(inner) { w in
                             Spacer(minLength: 0)
-                            KitLamp(aspect: ended(w) ? .clear : aspect(w))
+                            KitRingMark(hue: hue(w))
                             Text(w.label).font(PT.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                                 .help(w.id == model?.id ? "The thin ring: \(w.label)'s own week" : "The innermost ring")
                             if ended(w), let r = w.resetsAt {
                                 Text("reset " + Self.clock(r)).font(PT.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                             } else {
-                                Text("\(w.pct)%").font(PT.figure(14)).contentTransition(.numericText())
+                                Text("\(w.pct)%").font(PT.figure(14)).contentTransition(.numericText()).lineLimit(1).fixedSize()
+                                    .foregroundStyle(aspect(w) == .clear ? Color.primary : look.word(aspect(w)).color)
                                 if w.id == short?.id { resets(w, clock: true) }
                             }
                         }
@@ -406,6 +412,12 @@ struct UsageTabView: View {
         return UsageWords.outlook(early: Date(timeIntervalSince1970: early), late: Date(timeIntervalSince1970: late), reset: reset)
     }
 
+    /// The 5 hours and a model's own week each keep one colour, on the ring and in the line under it.
+    private func hue(_ w: UsageWindow) -> Look.Hue { Self.isFive(w) ? look.rings.short : look.rings.model }
+    private func ring(_ w: UsageWindow, _ hue: Look.Hue, posts: Bool = false) -> KitRing {
+        let t = thresholds(for: w)
+        return .init(pct: !posts && ended(w) ? 0 : w.pct, hue: hue, warn: t.warn, danger: t.danger, posts: posts ? t.posts : [])
+    }
     private static func clock(_ d: Date) -> String { d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute()) }
     /// Its reset has passed and nothing has been read since, so the last figure belongs to a window that is over.
     private func ended(_ w: UsageWindow) -> Bool { w.resetsAt.map { $0 <= now } ?? false }
@@ -413,8 +425,8 @@ struct UsageTabView: View {
     /// `clock` adds the time of day, for a window that ends today.
     @ViewBuilder private func resets(_ w: UsageWindow, clock: Bool = false) -> some View {
         if let r = w.resetsAt, r > now {
-            let at = clock ? Self.clock(r) + ", " : ""
-            Label("\(at)in \(countdownText(to: r, now: now))", systemImage: "arrow.counterclockwise")
+            let left = countdownText(to: r, now: now)
+            Label(clock ? "\(Self.clock(r)), \(left)" : "in \(left)", systemImage: "arrow.counterclockwise")
                 .font(PT.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 .help("\(w.label) resets " + r.formatted(date: .abbreviated, time: .shortened))
         }

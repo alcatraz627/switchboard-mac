@@ -33,6 +33,10 @@ private func ink(_ a: CGFloat) -> NSColor { (NSColor.fromHex("#281E0A") ?? .blac
 
 struct Look {
     struct Aspects { let clear, caution, stop, idle, changed: Tone }
+    /// A gauge ring's own colour, running from one tone to another along its track.
+    struct Hue { let from, to: Tone }
+    /// Which limit a gauge ring stands for, by colour, and the yellow every ring turns past its warning.
+    struct Rings { let week, model, short: Hue; let warn: Tone }
     /// Each space's line colour, keyed by space id.
     let lines: [String: Tone]
     let aspect: Aspects
@@ -46,6 +50,7 @@ struct Look {
     let inkPlate, inkFlap, inkFlapText: Tone
     let keycapFill, keycapLine, keycapText: Tone
     let trackFill, trackRail, trackSleeper: Tone
+    let rings: Rings
     let radius: (panel: CGFloat, card: CGFloat, control: CGFloat, chip: CGFloat, keycap: CGFloat)
 
     /// The line colour for a space, or the accent if the space is unknown.
@@ -80,6 +85,10 @@ struct Look {
         trackFill: Tone(white(0.07), ink(0.08)),
         trackRail: Tone(white(0.22), ink(0.40)),
         trackSleeper: Tone(black(0.22), white(0.35)),
+        rings: Rings(week: Hue(from: Tone("#2FBF7C", "#1B8C52"), to: Tone("#3FD890", "#2A9D61")),
+                     model: Hue(from: Tone("#EE9A70", "#DF8A58"), to: Tone("#F5AC86", "#EA9C6C")),
+                     short: Hue(from: Tone("#2CC9A4", "#129276"), to: Tone("#3C9DEA", "#1F74C0")),
+                     warn: Tone("#FFD633", "#E5AE00")),
         radius: (panel: 12, card: 8, control: 7, chip: 11, keycap: 4))
 }
 

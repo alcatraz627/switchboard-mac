@@ -129,12 +129,14 @@ struct KitWeekBar: View {
 
 // ── KitGauge: the same track, bent into an arc ──────────────────────────────
 
-/// One length of curved track and how far along it the fill has come.
+/// One length of curved track and how far along it the fill has come. The fill's colour belongs to the place on
+/// the track and not to the reading, so what is filled already keeps its colour as the rest turns yellow and red.
 private struct ArcTrack: View, Animatable {
     var pct: Double
     let radius: CGFloat
     let width: CGFloat
-    let fill: Color, track: Color, rail: Color, sleeper: Color
+    let colours: Gradient
+    let track: Color, rail: Color, sleeper: Color
 
     var animatableData: Double {
         get { pct }
@@ -150,10 +152,7 @@ private struct ArcTrack: View, Animatable {
             ctx.stroke(arc(radius, 1), with: .color(track), style: StrokeStyle(lineWidth: width))
             let p = min(max(pct, 0), 100) / 100
             if p > 0 {
-                let tip = CGPoint(x: c.x - radius * cos(.pi * p), y: c.y - radius * sin(.pi * p))
-                ctx.stroke(arc(radius, p), with: .linearGradient(Gradient(colors: [fill.opacity(0.45), fill]),
-                                                                 startPoint: CGPoint(x: c.x - radius, y: c.y), endPoint: tip),
-                           style: StrokeStyle(lineWidth: width))
+                ctx.stroke(arc(radius, p), with: .conicGradient(colours, center: c, angle: .degrees(180)), style: StrokeStyle(lineWidth: width))
             }
             // the sleepers, about eight points apart as on the straight track
             let n = max(8, Int(.pi * radius / 8))
@@ -174,19 +173,21 @@ private struct ArcTrack: View, Animatable {
     }
 }
 
+/// One ring of a gauge: how full, in which colour, and where it turns yellow and then red.
+struct KitRing { var pct: Int; var hue: Look.Hue; var warn: Int; var danger: Int; var posts: [KitPost] = [] }
+
 /// How full a model family is: the week on the outer track, thinner tracks inside it for the limits that stand
 /// beside the week, a signal post at each of the week's thresholds, and the week's figure in the middle.
 /// Claude and Codex both draw this one view.
 struct KitGauge<Caption: View>: View {
-    struct Track { var pct: Int; var aspect: Aspect; var posts: [KitPost] = [] }
-    let outer: Track
+    let outer: KitRing
     /// From the outside in. There is room for two.
-    var inner: [Track]
+    var inner: [KitRing]
     let caption: Caption
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
-    init(outer: Track, inner: [Track] = [], @ViewBuilder caption: () -> Caption) {
+    init(outer: KitRing, inner: [KitRing] = [], @ViewBuilder caption: () -> Caption) {
         self.outer = outer; self.inner = inner; self.caption = caption()
     }
 
@@ -214,10 +215,24 @@ struct KitGauge<Caption: View>: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func arc(_ t: Track, _ r: CGFloat, _ w: CGFloat) -> some View {
-        ArcTrack(pct: Double(t.pct), radius: r, width: w, fill: look.tone(t.aspect).resolved(scheme), track: look.trackFill.resolved(scheme),
+    private func arc(_ t: KitRing, _ r: CGFloat, _ w: CGFloat) -> some View {
+        ArcTrack(pct: Double(t.pct), radius: r, width: w, colours: colours(t), track: look.trackFill.resolved(scheme),
                  rail: look.trackRail.resolved(scheme), sleeper: look.trackSleeper.resolved(scheme))
             .animation(Motion.slow, value: t.pct)
+    }
+
+    /// The track's own colour up to its warning, then yellow, then red, each eased in over a few points.
+    /// The arc is half of the full turn a conic gradient covers, so a point on it is half a hundredth.
+    private func colours(_ t: KitRing) -> Gradient {
+        let warn = Double(min(max(t.warn, 1), 100)), danger = Double(min(max(t.danger, t.warn), 100))
+        let own = t.hue.from.resolved(scheme), far = t.hue.to.resolved(scheme)
+        let yellow = look.rings.warn.resolved(scheme), red = look.tone(.stop).resolved(scheme)
+        let ease = min(8, max(danger - warn, 2) / 2), near = max(warn - 8, 0)
+        // by way of where the track began: blue straight to yellow would pass through grey
+        let between = own.mix(with: yellow, by: 0.5)
+        let marks: [(Double, Color)] = [(0, own), (near, far), ((near + warn + 1) / 2, between), (warn + 1, yellow), (max(danger - ease, warn + 1), yellow), (danger + 2, red),
+                                        (150, red), (150, own), (200, own)]
+        return Gradient(stops: marks.map { .init(color: $0.1, location: $0.0 / 200) })
     }
 
     /// Two posts closer than a lamp's width would cover each other, so one at the same number stands alone.
@@ -237,6 +252,16 @@ struct KitGauge<Caption: View>: View {
             Text("\(p.pct)").font(.sb(10, weight: .semibold)).monospacedDigit().foregroundStyle(look.faint.color).position(word)
         }
         .animation(Motion.fast, value: p.pct)
+    }
+}
+
+/// Names a gauge ring in a legend by the ring's own colour.
+struct KitRingMark: View {
+    let hue: Look.Hue
+
+    var body: some View {
+        Circle().fill(LinearGradient(colors: [hue.from.color, hue.to.color], startPoint: .leading, endPoint: .trailing))
+            .frame(width: si(9), height: si(9))
     }
 }
 
