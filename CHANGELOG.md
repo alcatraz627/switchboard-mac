@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Databases started on demand show their idle time.** redis and postgres, which svc starts when an agent needs one, read how long they have sat unused against their limit, or the hold keeping them up and why. Start, Stop and Hold go through svc, so a start here counts there. Homebrew's newer `sh.brew.*` services are listed again; only the older `homebrew.mxcl.*` names were.
 - **The 5 hours have a ring of their own on the Claude meter.** It sits inside the week and the busiest model, and the line below gives its share, the time it resets and how long that is. Each ring has its own colour (green for the week, soft orange for the model, green to blue for the 5 hours) and blends into yellow and red at its own limits. The straight meters use the same colours. After an account switch, a model's week from the other account is no longer shown.
 - **Rings and their names on the meters light each other.** Point at a ring and its words under the gauge get a soft wash of its colour, and the other way round. The week's words are its time left.
 - **Rules on Claude's limits and Fable, and by account.** A chevron on the Claude tab's limits and on Fable opens their rules, as on Appetite. A rule can ask which Claude account is signed in. The row keeps its own value and says under its name what a rule makes of it now. Rules wait for Apply, like the rest of the Usage tabs.

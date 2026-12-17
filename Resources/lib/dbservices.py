@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jobs import AGENTS, UID, launchctl, launchctl_list  # noqa: E402
 
 PREFIX = "homebrew.mxcl."
+# Homebrew 4.5 and later name a service's launch agent sh.brew.<name>; older ones homebrew.mxcl.<name>.
+PREFIXES = ("sh.brew.", PREFIX)
 SCHEMES = [("mongo", "mongodb"), ("redis", "redis"), ("postgres", "postgresql"), ("mysql", "mysql")]
 
 
@@ -60,14 +62,15 @@ def data_dir(name, args):
 def services():
     loaded = launchctl_list()
     out = []
-    for path in sorted(glob.glob(os.path.join(AGENTS, PREFIX + "*.plist"))):
+    paths = sorted(p for pre in PREFIXES for p in glob.glob(os.path.join(AGENTS, pre + "*.plist")))
+    for path in paths:
         try:
             with open(path, "rb") as f:
                 p = plistlib.load(f)
         except Exception:
             continue
         label = p.get("Label") or os.path.basename(path)[:-6]
-        name = label[len(PREFIX):]
+        name = next((label[len(pre):] for pre in PREFIXES if label.startswith(pre)), label)
         args = p.get("ProgramArguments") or ([p["Program"]] if "Program" in p else [])
         pid, status = loaded.get(label, (None, None))
         ports = listening_ports(pid) if pid else []
@@ -82,6 +85,19 @@ def services():
             "keep_alive": bool(p.get("KeepAlive")),
         })
     return out
+
+
+def on_demand():
+    """What svc says about the databases it starts on demand, by name: time unused, its limit, any hold.
+    Empty when svc is not installed or cannot answer."""
+    script = os.path.expanduser("~/.claude/scripts/dev-servers/svc-brew.py")
+    if not os.path.exists(script):
+        return {}
+    try:
+        r = subprocess.run(["python3", script, "status", "--json"], capture_output=True, text=True, timeout=15)
+        return {row["name"]: row for row in json.loads(r.stdout)}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return {}
 
 
 def find(label):
@@ -161,15 +177,24 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["list"]:
         try:
-            print(json.dumps({"services": services()}))
+            listed, svc = services(), on_demand()
+            # a stopped on-demand database has no launch agent (brew removes it), so svc's word is all there is
+            for name in sorted(set(svc) - {s["name"] for s in listed}):
+                listed.append({"label": PREFIXES[0] + name, "name": name, "plist": None, "loaded": False, "running": svc[name]["running"],
+                               "pid": None, "last_exit": None, "ports": [svc[name]["port"]] if svc[name]["running"] else [],
+                               "log": None, "data": None, "connect": None, "keep_alive": False})
+            for s in listed:
+                if s["name"] in svc:
+                    s["svc"] = {k: svc[s["name"]].get(k) for k in ("unused_h", "limit_h", "hold", "connections", "port")}
+            print(json.dumps({"services": listed}))
         except RuntimeError as e:
             sys.stderr.write(f"{e}\n")
             sys.exit(2)
         return
     verbs = {"start": start, "stop": stop, "restart": restart}
     if len(args) == 2 and args[0] in verbs:
-        if not args[1].startswith(PREFIX):
-            print(json.dumps({"ok": False, "error": "only homebrew.mxcl.* services"}))
+        if not args[1].startswith(PREFIXES):
+            print(json.dumps({"ok": False, "error": "only Homebrew services (sh.brew.* or homebrew.mxcl.*)"}))
             sys.exit(1)
         ok, err = verbs[args[0]](args[1])
         print(json.dumps({"ok": ok, "error": None if ok else err}))

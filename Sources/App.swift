@@ -1042,6 +1042,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             } else {
                 r.buttons = [RowButton(label: "Start", kind: .run(act("start")), help: "Start \(name)", doing: "start \(name)")]
             }
+            if let d = s["svc"] as? [String: Any] { Self.onDemand(&r, name: name, on: on, d) { [weak self] in self?.refreshSnapshot() } }
             if let c = s["connect"] as? String {
                 r.buttons.append(RowButton(label: "Copy", kind: .copy(c), help: "Copy \(c)"))
             }
@@ -1062,6 +1063,39 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             }
             return RunningRecord(name: name, kind: .database, lifetime: on || loaded ? .alwaysOn : .onDemand,
                              state: on ? .running : loaded ? .stopped : .notLoaded, owner: .brew, row: r, launchd: label, ports: ports)
+        }
+    }
+
+    /// A database svc starts when an agent needs it: how long it has sat unused against its limit, or the hold keeping
+    /// it up, and Start, Stop and Hold through svc, so a start here counts as a start there.
+    static func onDemand(_ r: inout SystemRow, name: String, on: Bool, _ d: [String: Any], refresh: @escaping () -> Void) {
+        let svc = NSHomeDirectory() + "/.claude/scripts/dev-servers/svc.sh"
+        func run(_ args: [String]) -> () -> String? { {
+            let err = Self.helperError(Services.run("/bin/bash", [svc] + args, timeout: 60))
+            refresh()
+            return err
+        } }
+        let limit = (d["limit_h"] as? Double).map { String(format: "%gh", $0) } ?? "12h"
+        var facts: [String] = []
+        if let h = d["hold"] as? [String: Any], let until = h["until"] as? Double {
+            facts.append("held until " + whenTime(Date(timeIntervalSince1970: until)) + ((h["why"] as? String).map { ": " + $0 } ?? ""))
+        } else if on, let used = d["unused_h"] as? Double {
+            facts.append((d["connections"] as? Int ?? 0) > 0 ? "in use" : String(format: "unused %.1fh of %@", used, limit))
+        } else if !on {
+            facts.append("starts when an agent needs it")
+        }
+        r = r.with(note: ([r.note == "stopped" ? "" : r.note] + facts).filter { !$0.isEmpty }.joined(separator: " · "))
+        r.buttons = on
+            ? [RowButton(label: "Stop", kind: .run(run(["down", name])), help: "Stop \(name); the data stays", doing: "stop \(name)",
+                         confirm: "Stop \(name)? Apps connected to it lose their connection."),
+               RowButton(label: "Hold", kind: .ask(placeholder: "2d migration test", { line in
+                   let words = line.split(separator: " ", maxSplits: 1).map(String.init)
+                   guard words.count == 2 else { return "a length and a reason, such as 2d migration test" }
+                   return run(["hold", name, words[0], words[1]])()
+               }), help: "Keep it up past \(limit) unused", icon: "pin")]
+            : [RowButton(label: "Start", kind: .run(run(["need", name])), help: "Start \(name)", doing: "start \(name)")]
+        if d["hold"] is [String: Any] {
+            r.buttons.append(RowButton(label: "Release", kind: .run(run(["release", name])), help: "End the hold", icon: "pin.slash"))
         }
     }
 
