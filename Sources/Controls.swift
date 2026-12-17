@@ -193,13 +193,21 @@ private enum Backlight {
     static let client = systemClient("CoreBrightness", "KeyboardBrightnessClient", [
         "copyKeyboardBacklightIDs": "@16@0:8", "brightnessForKeyboard:": "f24@0:8Q16",
         "setBrightness:forKeyboard:": "B28@0:8f16Q20"])
+    /// Whether macOS is keeping the light off, as it does in a bright room or when nobody types. It ignores a new level then.
+    private static func held(_ o: NSObject, _ id: UInt64) -> Bool {
+        let s = NSSelectorFromString("isBacklightSuppressedOnKeyboard:")
+        guard let m = class_getInstanceMethod(type(of: o), s), let e = method_getTypeEncoding(m), String(cString: e) == "B24@0:8Q16" else { return false }
+        return unsafeBitCast(o.method(for: s), to: (@convention(c) (AnyObject, Selector, UInt64) -> Bool).self)(o, s, id)
+    }
+
     static func keyboards() -> [LightLevel] {
         guard let o = client, let ids = o.perform(NSSelectorFromString("copyKeyboardBacklightIDs"))?.takeRetainedValue() as? [NSNumber] else { return [] }
         let s = NSSelectorFromString("brightnessForKeyboard:")
         let get = unsafeBitCast(o.method(for: s), to: (@convention(c) (AnyObject, Selector, UInt64) -> Float).self)
         return ids.enumerated().map { i, n in
-            let v = get(o, s, n.uint64Value)
-            return LightLevel(id: .keyboard(n.uint64Value), name: ids.count == 1 ? "Keyboard" : "Keyboard \(i+1)", value: (0...1).contains(v) ? v : nil)
+            let v = get(o, s, n.uint64Value), held = held(o, n.uint64Value)
+            return LightLevel(id: .keyboard(n.uint64Value), name: ids.count == 1 ? "Keyboard" : "Keyboard \(i+1)",
+                              value: (0...1).contains(v) && !held ? v : nil, held: held)
         }
     }
 
@@ -245,6 +253,7 @@ struct LightLevel: Identifiable, Equatable {
     let name: String
     var value: Float?
     var builtIn = false
+    var held = false
     var keyboard: Bool { if case .keyboard = id { return true }; return false }
 }
 
@@ -589,7 +598,7 @@ struct ControlCards: View {
                 set: { controls.change(.light(l.id, $0)) })
                 .revealFlash("ctl-light-\(l.id)").id("ctl-light-\(l.id)")
         } else {
-            fallback(l.name, l.keyboard || l.builtIn ? "Check brightness" : "Use display buttons",
+            fallback(l.name, l.held ? "Held off by macOS" : l.keyboard || l.builtIn ? "Check brightness" : "Use display buttons",
                      l.keyboard ? "Keyboard-Settings" : "Displays-Settings")
         }
     }
