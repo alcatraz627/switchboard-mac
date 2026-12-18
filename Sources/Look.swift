@@ -104,6 +104,11 @@ extension EnvironmentValues {
 // Ids never change (they key saved state, Settings, --json and the phone); only
 // the words shown change, and they change here.
 
+extension PolicyItem {
+    /// What the setting adds to its name, in a line short enough never to wrap; nil when it adds nothing.
+    var subtitle: String? { Names.policySubtitles[key] }
+}
+
 enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
