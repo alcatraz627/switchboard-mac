@@ -21,6 +21,7 @@ struct DesignSystemPage: View {
     @State private var date = Date()
     @State private var title = ""
     @State private var filled = "Weekly review"
+    @State private var cardTab = "Hooks"
 
     /// Whether the window draws the tab row above its scroll, so the page leaves it out.
     var stripOutside = false
@@ -500,6 +501,18 @@ struct DesignSystemPage: View {
                 KitSection(title: "In flow", icon: "square.stack")
                 KitPinnedPlate(title: "Pinned", icon: "square.stack", count: 3, lamp: .caution)
                     .frame(maxWidth: .infinity).frame(height: PT.band).clipShape(Rectangle())
+            }
+            block("Card tabs", "rectangle.split.3x1") {
+                KitCardTabs(mode: .go(selected: cardTab), tabs: [
+                    KitCardTab(id: "MCP", title: "MCP", icon: Icons.tab["plugins"] ?? "square", parts: ["4 servers", "28 plugins"], action: { cardTab = "MCP" }),
+                    KitCardTab(id: "Hooks", title: "Hooks", icon: Icons.tab["rules"] ?? "square", parts: ["62 hooks", "3 broken"], action: { cardTab = "Hooks" }),
+                    KitCardTab(id: "Library", title: "Library", icon: Icons.tab["library"] ?? "square", parts: ["140 skills", "30 docs"], action: { cardTab = "Library" }),
+                ])
+                KitCardTabs(mode: .jump, tabs: [
+                    KitCardTab(id: "Mistakes", title: "Mistakes", icon: Icons.section["Mistakes"] ?? "square", parts: ["12 items"], action: {}),
+                    KitCardTab(id: "Proposals", title: "Proposals", icon: Icons.section["Proposals"] ?? "square", parts: [KitCardTab.count(0, "item", "items")]),
+                    KitCardTab(id: "Checkpoints", title: "Checkpoints", icon: Icons.section["Checkpoints"] ?? "square", parts: ["20 items"], lamp: .caution, action: {}),
+                ])
             }
             block("Meter", "gauge.with.dots.needle.50percent") {
                 Card {

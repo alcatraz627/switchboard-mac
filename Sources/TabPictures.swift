@@ -179,10 +179,10 @@ struct SavedTiles: View {
 
     var body: some View {
         let n = Dictionary(grouping: items, by: SavedKind.of).mapValues(\.count)
-        KitTiles(tiles: SavedKind.allCases.filter { $0 != .text || n[.text] != nil }.map { k in
-            KitTile(title: k.rawValue, icon: k.icon, figure: "\(n[k] ?? 0)", on: kind == k,
-                    help: kind == k ? "Show every kind" : "Show only \(k.rawValue.lowercased())",
-                    action: n[k] == nil && kind != k ? nil : { withAnimation(Motion.slow) { kind = kind == k ? nil : k } })
+        KitCardTabs(mode: .go(selected: kind?.rawValue), tabs: SavedKind.allCases.filter { $0 != .text || n[.text] != nil }.map { k in
+            KitCardTab(id: k.rawValue, title: k.rawValue, icon: k.icon, parts: [KitCardTab.count(n[k] ?? 0, "item", "items")],
+                       help: kind == k ? "Show every kind" : "Show only \(k.rawValue.lowercased())",
+                       action: n[k] == nil && kind != k ? nil : { withAnimation(Motion.slow) { kind = kind == k ? nil : k } })
         })
     }
 }

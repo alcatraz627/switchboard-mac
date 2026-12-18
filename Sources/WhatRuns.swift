@@ -908,7 +908,7 @@ func probeWhatRuns() -> [String] {
     check("Services names who is down and counts who runs", ShapeMac.alwaysOn([down]) == ShapeMac.AlwaysOn(running: 1, down: ["kanban"])
           && ShapeMac.alwaysOn([SystemGroup(title: "Pages", rows: [])]) == nil)
     let tile = ShapeMac.runtimeTiles([down]).first
-    check("a down record lights its tile, which counts what is up", tile?.lamp == .stop && tile?.figure == "1/2", tile?.figure ?? "none")
+    check("a down record lights its card, which counts what is up", tile?.lamp == .stop && tile?.parts == ["1 of 2 up"], tile?.parts.first ?? "none")
     let joined = ShapeMac.join([SystemGroup(title: "Databases", rows: down.rows), SystemGroup(title: "Pages", rows: []), SystemGroup(title: "Models", rows: down.rows)], tab: "runtime")
     check("small sections join, and every row is kept", joined.map(\.title) == ["Data and models", "Pages"] && joined[0].rows.count == 4)
     check("a job's file is the script it runs, not the shell or the place it writes to",

@@ -1,80 +1,9 @@
 // KitTiles.swift
-// The small pictures a list tab leads with: tiles that count each kind of thing, a track split by
-// state, a line of devices, and the next day of runs. Each follows the rows its tab already read.
+// The small pictures a list tab leads with: a track split by state, a line of devices, and the
+// next day of runs. Each follows the rows its tab already read.
 
 import SwiftUI
 import Combine
-
-/// One kind of thing on a tab: its icon, how many, and how much of it is up.
-struct KitTile: Identifiable {
-    let title: String
-    let icon: String
-    /// The big number; nil draws the name alone.
-    var figure: String?
-    /// The share that is up, drawn as a filled track; nil draws none.
-    var share: Double?
-    var lamp: Aspect?
-    var on = false
-    var help = ""
-    var action: (() -> Void)?
-    var id: String { title }
-}
-
-/// Tiles of equal width, so no kind of thing outweighs another however many rows it has.
-struct KitTiles: View {
-    let tiles: [KitTile]
-
-    var body: some View {
-        // three tiles or more to a row, and never one alone on the last
-        let per = tiles.count > 5 ? (tiles.count + 1) / 2 : max(tiles.count, 1)
-        VStack(spacing: sc(6)) {
-            ForEach(Array(stride(from: 0, to: tiles.count, by: per)), id: \.self) { i in
-                HStack(spacing: sc(6)) { ForEach(tiles[i..<min(i + per, tiles.count)]) { Tile(tile: $0) } }
-            }
-        }
-    }
-
-    private struct Tile: View {
-        let tile: KitTile
-        @State private var hover = false
-        @Environment(\.look) private var look
-        @Environment(\.lineSpace) private var lineSpace
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: look.radius.card), c = look.line(lineSpace).color
-            Button { tile.action?() } label: {
-                VStack(spacing: sc(4)) {
-                    HStack(spacing: sc(4)) {
-                        Image(systemName: tile.icon).font(.sbIcon(11)).foregroundStyle(c)
-                        if let f = tile.figure { Text(f).font(PT.figure(tile.share == nil ? 17 : 15)).lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText()) }
-                        if let l = tile.lamp { KitLamp(aspect: l) }
-                    }
-                    if let s = tile.share {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(look.trackRail.color.opacity(0.35))
-                                Capsule().fill(tile.lamp == .stop ? look.aspect.stop.color : look.aspect.clear.color).frame(width: g.size.width * CGFloat(min(1, max(0, s))))
-                            }
-                        }
-                        .frame(height: 3).padding(.horizontal, sc(9))
-                    }
-                    Text(tile.title).font(.sb(10.5, weight: tile.on ? .semibold : .regular)).foregroundStyle(tile.on ? .primary : .secondary)
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                }
-                .padding(.vertical, sc(7)).padding(.horizontal, sc(4)).frame(maxWidth: .infinity)
-                .background(shape.fill((hover && tile.action != nil ? look.cardHover : look.boardFill).color))
-                .overlay(shape.strokeBorder(tile.on ? c : look.cardLine.color, lineWidth: tile.on ? 1.5 : 1))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(KitPressStyle())
-            .allowsHitTesting(tile.action != nil)
-            .onHover { hover = $0 }
-            .help(tile.help)
-            .keyRow("tile-" + tile.title, RowKeyActions(primary: tile.action), name: tile.title)
-            .animation(Motion.fast, value: hover).animation(Motion.slow, value: tile.share)
-        }
-    }
-}
 
 /// A track split into stretches, each as long as its share of the whole, with the counts under it.
 struct KitSplit: View {

@@ -123,11 +123,11 @@ A composite is a row, card or group made of primitives.
 | `HintLine` | `Kit.swift:1258` | keys for the focused row; not on the page |
 | `RowNote` | `Kit.swift:377` | snoozed, everywhere, follows, default (retired by the timing slot, below); drawn under Retiring in the gallery |
 | `KitGallery` | `Kit.swift:1159` | every row kind together; also `--snapshot-kit` |
-| `KitTiles` | `KitTiles.swift:24` | tiles of equal width; not on the page |
+| `KitCardTabs` | `KitCardTabs.swift:26` | `.go` (one ringed) and `.jump` (none ringed); a card with a lamp; an empty card with no action; subtitle of one or two parts |
 
 ## Not on the page
 
-`DraftBar`, `DraftRow`, `HintLine`, `KitTiles`, `PendingMark` and the pending form of `KitSettingRow` are in the tables above and are not drawn. `PendingMark` draws a `ProgressView`, blank in a snapshot; the others need a live store or key table.
+`DraftBar`, `DraftRow`, `HintLine`, `PendingMark` and the pending form of `KitSettingRow` are in the tables above and are not drawn. `PendingMark` draws a `ProgressView`, blank in a snapshot; the others need a live store or key table.
 
 ## Rules
 
@@ -215,8 +215,8 @@ N6, N8 to N12 and N14 to N16 belong to the timing slot, scope menu, card tabs an
 | 15 | Control height set by hand outside the Kit | about 48 literal `height: sc(1x..3x)` in screens (Appetite, Keepwarm, PanelNav, BoardStack, PaceTab, WhenField, others) | Read `PT.hit` or `PT.band` |
 | 16 | Two control columns | `KitCol.control` 112 for a row's control, `PT.control` 160 for a choice | One column width, or a named wide form |
 | 18 | Native controls keep their own height | `Stepper` (`KitDraft.swift:296`), `Slider` (`KitDraft.swift:310`), `.borderedProminent` Apply (`KitDraft.swift:229`), `Menu` labels in `KitWhen.swift` | Wrap each in a Kit control at `PT.hit`; there is no Kit button part |
-| 19 | Gaps off the 4, 8, 12, 16 set in Kit parts | 21 `spacing:` literals of 1, 2, 3, 5, 6, 7, 9, 10, 11 in `KitTiles`, `KitWhen`, `KitMeter`, `KitBar`, `KitDraft`, `Kit` | Read `PT.gapXS`, `gapS`, `gap` or `gapL` |
+| 19 | Gaps off the 4, 8, 12, 16 set in Kit parts | 21 `spacing:` literals of 1, 2, 3, 5, 6, 7, 9, 10, 11 in `KitWhen`, `KitMeter`, `KitBar`, `KitDraft`, `Kit` | Read `PT.gapXS`, `gapS`, `gap` or `gapL` |
 | 21 | Level bar sets its own height | 30, 36, 38 at its call sites (`QuickPages.swift:1352`, `Controls.swift:579`) | `PT.hit + 2 * PT.rowPad`, or a named form |
-| 22 | Timing slot, opened block, scope menu, card tabs, confirm not built | spec steps 5 to 8; `RowNote` and `KitTiles` remain; 8 `runModal()` alert sites; the Agents permission board (`PermissionBoard.swift:76`) takes its gaps, radius and heights from no token | Build per the control spec |
+| 22 | Timing slot, opened block, scope menu, confirm not built | spec steps 5 to 8; `RowNote` remains; 8 `runModal()` alert sites; the Agents permission board (`PermissionBoard.swift:76`) takes its gaps, radius and heights from no token | Build per the control spec |
 | 23 | Hover, busy and the menu face cannot be drawn in a snapshot | `KitChoiceOption` and `KitCopyLine` hold hover in `@State`; `PendingMark` draws a `ProgressView`, blank in a snapshot; `Menu` labels draw without their capsule, so the menu form on the page shows an icon and a word only | Drive hover through a preview flag; treat the rest as read in the app |
 | 24 | A row is taller | a row with a control is 36, up from 26 to 28: House rules grew from 860 to 1000 px at 18 rows | Confirm the density, or lower `PT.rowPad` |
