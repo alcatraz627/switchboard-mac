@@ -170,7 +170,7 @@ func probeWeb() -> [String] {
               "on":true, "reachable":true, "dimming":65])!
     }
     func valid(_ nodes: [WebNode]) -> Bool {
-        let layout = WebLayout(nodes), reverse = WebLayout(nodes.reversed())
+        let layout = WebLayout(nodes, faintCount: 5), reverse = WebLayout(nodes.reversed(), faintCount: 5)
         let frame = CGRect(x:0, y:0, width:400, height:layout.height)
         var boxes = [CGRect(x:175, y:layout.center.y-25, width:50, height:50)]
         guard layout.places.count == nodes.count else { return false }
@@ -197,6 +197,14 @@ func probeWeb() -> [String] {
     for n in [1,7,14] {
         check("\(n) bulbs, stable and disjoint", valid((0..<n).map { WebNode(bulb($0)) }))
     }
+    func named(_ names: [String]) -> [WebNode] {
+        names.enumerated().compactMap { i, n in Bulb(["mac":"m\(i)", "ip":"", "name":n, "on":true, "reachable":true, "dimming":65]).map(WebNode.init) }
+    }
+    let side = named(["Desk 1", "Desk 2", "Hall", "Porch"])
+    let gaps = WebLayout.angles(side, families: ["desk": 2, "hall": 1, "porch": 1]).at
+    check("a name family sits closer together than its neighbours", gaps[1]-gaps[0] < gaps[2]-gaps[1])
+    let few = WebLayout(named(["Desk 1", "Desk 2", "Hall", "Porch"])).height
+    check("a few bulbs take less room than many", few < WebLayout(named((0..<14).map { "Lamp \($0)" })).height && few <= 180)
 
     func pad(in view: NSView) -> LevelMouse.Pad? {
         if let p = view as? LevelMouse.Pad { return p }

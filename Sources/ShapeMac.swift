@@ -78,7 +78,7 @@ enum ShapeMac {
             // a failing job sits in a section of its own, so its words say how often it runs
             let cadence = r.note.components(separatedBy: " · ").first ?? ""
             return KitDayClock.Job(name: r.label, cadence: cadence, at: Date(timeIntervalSince1970: TimeInterval(t)),
-                                   outer: cadence.hasPrefix("daily") || cadence.hasPrefix("hourly"), hourly: cadence.hasPrefix("hourly"), failing: r.broken,
+                                   outer: cadence.hasPrefix("daily") || cadence.hasPrefix("hourly"), hourly: cadence.hasPrefix("hourly"), failing: r.broken, row: r.id,
                                    open: {
                                        let title = home("schedules", g.title)
                                        if let store {

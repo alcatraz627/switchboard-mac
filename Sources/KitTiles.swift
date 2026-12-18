@@ -93,8 +93,12 @@ struct WebNode: Identifiable {
     }
 }
 
-/// Lay out in points at Small. Split each ring at twelve and six, then pack names down
-/// each side. A name starts beyond every lens on its line, including the outer ring.
+/// Where everything on the round picture of this Mac sits, in points at Small. The Mac is in the middle, the
+/// bulbs on a small ring around it, and the other devices further out. Lights and the device tabs draw the same
+/// picture; the part that is not their subject is a ring of faint dots.
+///
+/// Each ring is split at twelve and six in name order, with a gap between name families, and names are packed
+/// down each side. A name starts beyond every lens on its line, the faint ring included.
 struct WebLayout {
     struct Place: Identifiable {
         let node: WebNode
@@ -107,34 +111,67 @@ struct WebLayout {
 
     let height: CGFloat
     let inner: CGFloat
+    /// The faint ring's radius, and nil when there is nothing to put on it.
+    let faint: CGFloat?
+    /// How much taller than round the outer ring is, when many names need the height.
+    let stretch: CGFloat
     var center: CGPoint { CGPoint(x: 200, y: height/2) }
     private(set) var places = [Place]()
 
-    init(_ nodes: [WebNode]) {
+    /// "Desk lamp 2" and "Desk strip" are one family: the first word, without its digits.
+    static func family(_ name: String) -> String {
+        String(name.lowercased().drop { !$0.isLetter }.prefix { $0.isLetter })
+    }
+
+    /// The angle of each node down one side, from twelve to six, with half a place between families.
+    /// Names that share nothing are spaced evenly.
+    static func angles(_ side: [WebNode], families: [String: Int]) -> (at: [CGFloat], step: CGFloat) {
+        var slot: CGFloat = 0, slots = [CGFloat]()
+        for (i, n) in side.enumerated() {
+            if i > 0 {
+                let a = family(side[i-1].name), b = family(n.name)
+                slot += a != b && max(families[a] ?? 1, families[b] ?? 1) > 1 ? 1.5 : 1
+            }
+            slots.append(slot)
+        }
+        let step = .pi / (slot + 1)
+        return (slots.map { ($0 + 0.5) * step }, step)
+    }
+
+    /// A small push in or out that belongs to the node, so it is the same on every launch and scan.
+    static func offset(_ id: String, _ most: Int) -> CGFloat {
+        CGFloat(id.utf8.reduce(7) { ($0*31 + Int($1)) % 9973 } % (2*most + 1) - most)
+    }
+
+    init(_ nodes: [WebNode], faintCount: Int = 0) {
         let bulbs = nodes.first?.bulb != nil
         let sorted = nodes.sorted { a, b in
             a.name == b.name ? a.id < b.id : a.name < b.name
         }
         let close = sorted.filter(\.linked), far = sorted.filter { !$0.linked }
-        inner = bulbs ? (nodes.count > 10 ? 122 : 98) : min(84, 61 + CGFloat(max(0, close.count-6))*2)
-        height = nodes.isEmpty ? 84 : max(bulbs ? inner*2+50 : 268, CGFloat((nodes.count+2)/2)*21+18)
+        let ring: CGFloat = bulbs ? (nodes.count <= 6 ? 62 : nodes.count <= 8 ? 74 : 102)
+            : min(84, 61 + CGFloat(max(0, close.count-6))*2)
+        let outer: CGFloat = nodes.count <= 10 ? ring + 42 : 116
+        inner = ring
+        faint = faintCount == 0 ? nil : bulbs ? ring + 28 : 38
+        let reach: CGFloat = bulbs ? ring + (faint == nil ? 26 : 34) : far.isEmpty ? ring + 20 : outer + 18
+        height = nodes.isEmpty ? 84 : max(reach*2, CGFloat((nodes.count+2)/2)*21+18)
+        stretch = max(0, height/2 - reach)
         let origin = center
-        for ring in [close, far] where !ring.isEmpty {
-            let linked = ring[0].linked
-            let rx: CGFloat = linked ? inner : 116
-            let ry = bulbs ? rx : rx + max(0, (height-268)/2) * (linked ? 0.72 : 1)
-            let half = (ring.count+1)/2
-            let step = CGFloat.pi / CGFloat(half)
-            let size: CGFloat = min(bulbs ? 36 : linked ? 28 : 22, 2 * rx * sin(step/2) * 0.67)
-            for (i, node) in ring.enumerated() {
-                let side: CGFloat = i < half ? 1 : -1
-                let count = i < half ? half : ring.count-half
-                let index = i < half ? i : ring.count-i-1
-                let a = (CGFloat(index)+0.5) * .pi / CGFloat(count)
-                // A two-point variation stays fixed across launches, scans and brightness changes.
-                let offset = bulbs ? CGFloat(node.id.utf8.reduce(0) { ($0*31+Int($1)) % 5 } - 2) : 0
-                let p = CGPoint(x: origin.x + side * (rx+offset) * sin(a), y: origin.y - (ry+offset) * cos(a))
-                places.append(Place(node: node, point: p, size: size))
+        let families = Dictionary(sorted.map { (Self.family($0.name), 1) }, uniquingKeysWith: +)
+        for (nodes, rx, lens) in [(close, ring, bulbs ? 36 : 28), (far, outer, 22)] as [([WebNode], CGFloat, CGFloat)] where !nodes.isEmpty {
+            let ry = bulbs ? rx : rx + stretch * (nodes[0].linked ? 0.72 : 1)
+            let half = (nodes.count+1)/2
+            let sides = [(CGFloat(1), Array(nodes[..<half])), (CGFloat(-1), Array(nodes[half...].reversed()))].filter { !$0.1.isEmpty }
+            let spread = sides.map { Self.angles($0.1, families: families) }
+            let most = bulbs ? 4 : outer-ring < 42 ? 2 : 3
+            let size = min(lens, 2 * (rx-CGFloat(most)) * sin((spread.map(\.step).min() ?? .pi)/2) * 0.67)
+            for ((side, row), angles) in zip(sides, spread) {
+                for (node, a) in zip(row, angles.at) {
+                    let offset = Self.offset(node.id, most)
+                    let p = CGPoint(x: origin.x + side * (rx+offset) * sin(a), y: origin.y - (ry+offset) * cos(a))
+                    places.append(Place(node: node, point: p, size: size))
+                }
             }
         }
         for right in [false,true] {
@@ -150,6 +187,7 @@ struct WebLayout {
                 for j in indices where abs(places[j].point.y-y) < places[j].size/2+10 {
                     edge = max(edge, abs(places[j].point.x-origin.x)+places[j].size/2)
                 }
+                if bulbs, let faint, abs(y-origin.y) < faint { edge = max(edge, sqrt(faint*faint - (y-origin.y)*(y-origin.y)) + 4) }
                 edge += 6
                 places[i].label = CGRect(x: right ? origin.x+edge : 2, y: y-9, width: 198-edge, height: 18)
             }
@@ -157,11 +195,23 @@ struct WebLayout {
     }
 }
 
-private struct WebPointKey: EnvironmentKey { static let defaultValue = Binding<String?>.constant(nil) }
+/// Where a picture is drawn as if the pointer rested on it: `--snapshot … --point <row id>` for a ring or the clock,
+/// `--point-at <0 to 1>` for a share of the way along a chart.
+enum PicturePoint {
+    private static func word(_ flag: String) -> String? {
+        let a = CommandLine.arguments
+        return a.firstIndex(of: flag).flatMap { a.indices.contains($0 + 1) ? a[$0 + 1] : nil }
+    }
+    static let row = word("--point")
+    static let share = word("--point-at").flatMap(Double.init)
+}
+
+/// The row a picture and its list both light: pointing at one shows the other.
+private struct PointedRowKey: EnvironmentKey { static let defaultValue = Binding<String?>.constant(nil) }
 extension EnvironmentValues {
-    var pointedDevice: Binding<String?> {
-        get { self[WebPointKey.self] }
-        set { self[WebPointKey.self] = newValue }
+    var pointedRow: Binding<String?> {
+        get { self[PointedRowKey.self] }
+        set { self[PointedRowKey.self] = newValue }
     }
 }
 
@@ -170,14 +220,25 @@ struct DeviceWeb: View {
     var lights: LightsStore?
     var store: PolicyStore?
     var approval = false
-    @Environment(\.pointedDevice) private var pointed
+    /// How many of the other kind to show as faint dots: devices around the bulbs, or bulbs around the Mac. Each
+    /// picture leaves its count for the other, since only one of them is read at a time.
+    private var faintCount: Int { AppDefaults.store.integer(forKey: Self.countKey(bulbs: lights == nil)) }
+    private static func countKey(bulbs: Bool) -> String { "switchboard.ring." + (bulbs ? "bulbs" : "devices") }
+    private func leaveCount() {
+        let key = Self.countKey(bulbs: lights != nil)
+        // A picture drawn by a check holds stand-ins, so it leaves nothing.
+        if !Front.quiet, !nodes.isEmpty, AppDefaults.store.integer(forKey: key) != nodes.count { AppDefaults.store.set(nodes.count, forKey: key) }
+    }
+    @Environment(\.pointedRow) private var pointed
     @Environment(\.arrival) private var arrival
     @Environment(\.look) private var look
     @State private var previous: WebLayout?
+    @State private var last = [WebNode]()
     @State private var progress: Double = 1
 
     var body: some View {
-        let layout = WebLayout(nodes)
+        let layout = WebLayout(nodes, faintCount: faintCount)
+        let ids = nodes.map(\.id)
         let selected = pointed.wrappedValue
         GeometryReader { g in
             let scale = min(g.size.width / 400, g.size.height / layout.height)
@@ -194,6 +255,7 @@ struct DeviceWeb: View {
                     target(place)
                         .frame(width: place.size*scale, height: place.size*scale)
                         .position(x: place.point.x*scale, y: place.point.y*scale)
+                        .transition(Motion.reduced ? .identity : .opacity.combined(with: .scale(scale: 0.6)))
                 }
                 if approval {
                     Button { go("tail-state", section: "Checks") } label: {
@@ -205,19 +267,31 @@ struct DeviceWeb: View {
             }
             .frame(width: 400*scale, height: layout.height*scale)
             .position(x: g.size.width/2, y: g.size.height/2)
+            .animation(Motion.slow, value: ids)
         }
         .frame(height: sw(layout.height))
+        .onAppear { last = nodes; leaveCount() }
+        // A device or bulb that joins grows in, one that goes fades out, and the rest slide over once.
+        .onChange(of: ids) { _, _ in
+            let before = last
+            last = nodes
+            leaveCount()
+            if !before.isEmpty { morph(from: WebLayout(before, faintCount: faintCount)) }
+        }
         .onReceive(arrival?.webArrival ?? PassthroughSubject<String, Never>()) { from in
             pointed.wrappedValue = nil
             guard let store, !Motion.reduced, from != tab, ["remote","tailscale"].contains(from) else { return }
             let other = WebNode.devices(from == "remote" ? store.remoteGroups : store.tailscaleGroups)
             guard !other.isEmpty else { return }
-            previous = WebLayout(other)
-            progress = 0
-            DispatchQueue.main.async {
-                withAnimation(Motion.slow) { progress = 1 }
-            }
+            morph(from: WebLayout(other, faintCount: faintCount))
         }
+    }
+
+    private func morph(from old: WebLayout) {
+        guard !Motion.reduced else { return }
+        previous = old
+        progress = 0
+        DispatchQueue.main.async { withAnimation(Motion.slow) { progress = 1 } }
     }
 
     private func go(_ id: String, section: String) {
@@ -230,7 +304,7 @@ struct DeviceWeb: View {
     private func track(_ layout: WebLayout, scale: CGFloat) -> some View {
         let line = look.line("around").color
         let radius = layout.inner
-        let ry = radius + (lights != nil ? 0 : max(0, (layout.height-268)/2)*0.72)
+        let ry = radius + (lights != nil ? 0 : layout.stretch*0.72)
         return ZStack {
             if lights != nil {
                 Ellipse().stroke(line.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2,4]))
@@ -306,6 +380,17 @@ struct DeviceWeb: View {
                          at: end, anchor: right ? .leading : .trailing)
         }
 
+        if let r = layout.faint {
+            ctx.stroke(circle(origin, r), with: .color(look.faint.color.opacity(0.35)), style: StrokeStyle(lineWidth: 0.75, dash: [2,4]))
+            for i in 0..<min(faintCount, 24) {
+                let a = (Double(i)+0.5) * 2 * .pi / Double(min(faintCount, 24))
+                let p = CGPoint(x: origin.x + r*sin(a), y: origin.y - r*cos(a))
+                ctx.fill(circle(p, 3.5), with: .color(Color(nsColor:.windowBackgroundColor)))
+                ctx.fill(circle(p, 2.5), with: .color(look.faint.color.opacity(0.6)))
+            }
+        }
+        // The two pictures can differ in height, so the old one is drawn around the same centre.
+        let lift = old.map { origin.y - $0.center.y } ?? 0
         var marks = [(WebLayout.Place, CGPoint, Double)]()
         if let old {
             // The feeds have different IDs. Never associate two ambiguous names or reuse an action.
@@ -313,13 +398,13 @@ struct DeviceWeb: View {
             let to = Dictionary(grouping: layout.places, by: { $0.node.name.lowercased() })
             for p in old.places {
                 let k = p.node.name.lowercased()
-                if from[k]?.count != 1 || to[k]?.count != 1 { marks.append((p,p.point,1-progress)) }
+                if from[k]?.count != 1 || to[k]?.count != 1 { marks.append((p,CGPoint(x: p.point.x, y: p.point.y+lift),1-progress)) }
                 label(p, max(0,1-progress*4))
             }
             for p in layout.places {
                 let k = p.node.name.lowercased()
                 if let a = from[k], a.count == 1, to[k]?.count == 1 {
-                    let q = a[0].point
+                    let q = CGPoint(x: a[0].point.x, y: a[0].point.y+lift)
                     marks.append((p,CGPoint(x: q.x+(p.point.x-q.x)*t, y: q.y+(p.point.y-q.y)*t),1))
                 } else { marks.append((p,p.point,progress)) }
             }
@@ -397,6 +482,8 @@ struct KitDayClock: View {
     struct Job: Equatable {
         let name: String, cadence: String, at: Date
         let outer: Bool, hourly: Bool, failing: Bool
+        /// The list row this job is, so the two light together.
+        var row = ""
         var open: () -> Void = {}
         static func == (a: Job, b: Job) -> Bool {
             a.name == b.name && a.cadence == b.cadence && a.at == b.at && a.outer == b.outer && a.hourly == b.hourly && a.failing == b.failing
@@ -404,7 +491,10 @@ struct KitDayClock: View {
     }
     let jobs: [Job]
     let now: Date
-    @State private var over: Int?
+    @State private var spot: Int?
+    @Environment(\.pointedRow) private var pointed
+    /// The job under the pointer, here or in the list below.
+    private var over: Int? { spot ?? pointed.wrappedValue.flatMap { id in jobs.firstIndex { !$0.row.isEmpty && $0.row == id } } }
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     @Environment(\.colorScheme) private var scheme
@@ -455,7 +545,12 @@ struct KitDayClock: View {
                             .onContinuousHover { p in
                                 var hit: Int?
                                 if case .active(let l) = p { hit = nearest(l, mid, k, places) }
-                                if over != hit { over = hit }
+                                if spot != hit {
+                                    let was = spot.flatMap { jobs.indices.contains($0) ? jobs[$0].row : nil }
+                                    spot = hit
+                                    if let hit { pointed.wrappedValue = jobs[hit].row }
+                                    else if pointed.wrappedValue == was { pointed.wrappedValue = nil }
+                                }
                             }
                             .onTapGesture { l in if let i = nearest(l, mid, k, places) { jobs[i].open() } }
                         ForEach(0..<8, id: \.self) { h in

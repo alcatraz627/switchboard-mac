@@ -57,6 +57,14 @@ case "$MODE" in
     exit 0 ;;
 esac
 
+# An option it does not know must not fall through to a build that replaces the running app.
+case "$MODE" in
+  ""|--install|--package) ;;
+  *) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
+     [[ "$MODE" == --help || "$MODE" == -h ]] && exit 0
+     echo "unknown option: $MODE" >&2; exit 2 ;;
+esac
+
 source "$ROOT/scripts/sdk.sh"
 
 # ── Build the bundle ────────────────────────────────────────────────────────

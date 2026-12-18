@@ -35,6 +35,8 @@ struct PacePlot: View {
         nonmutating set { grip.index = newValue }
     }
     @State private var drawing = false
+    /// Where the pointer rests, as a time. Only the reading over the chart redraws with it.
+    @State private var over: Double?
     private var period: Double { result.hi-result.lo }
     private var grips: [Double] {
         guard let id = store.open, let rule = store.bank.plan.rules?.first(where:{$0.id == id}),
@@ -59,12 +61,20 @@ struct PacePlot: View {
                                 .frame(width:sc(7),height:sc(19)).position(x:x(value),y:geo.size.height-32)
                         }
                     }
+                    if drag == nil, let over = over ?? PicturePoint.share.map({ result.lo+period*$0 }), let p = PacePlot.nearest(result.points,over) {
+                        PaceReadingMark(sample:p,time:store.label(p.at,"EEE HH:mm"),x:x(p.at),height:geo.size.height,lo:axis,hi:geo.size.width)
+                    }
                     if let drag {
                         Text(store.label(drag,"HH:mm")).font(PT.caption.monospacedDigit())
                             .padding(3).background(.regularMaterial,in:RoundedRectangle(cornerRadius:4))
                             .position(x:min(w,max(32,x(drag))),y:18)
                     }
                 }.contentShape(Rectangle())
+                    .onContinuousHover { p in
+                        var t: Double?
+                        if case .active(let l) = p, l.x >= axis { t = result.lo+period*(l.x-axis)/w }
+                        if over != t { over = t }
+                    }
                     .gesture(DragGesture(minimumDistance:0).onChanged { v in
                         if drag == nil {
                             let nearest = times.indices.min { abs(x(times[$0])-v.startLocation.x) < abs(x(times[$1])-v.startLocation.x) }
@@ -112,6 +122,9 @@ struct PacePlot: View {
             }.help("Lines interpolate between samples. Dots show projected use.")
         }
     }
+    static func nearest(_ points:[PaceSample],_ t:Double) -> PaceSample? {
+        points.min { abs($0.at-t) < abs($1.at-t) }
+    }
     func adjust(_ index:Int,_ time:Double) {
         guard let id = store.open, let i = store.bank.plan.rules?.firstIndex(where:{$0.id == id}) else { return }
         let word = store.label(time,"HH:mm")
@@ -140,6 +153,46 @@ struct PacePlot: View {
                 .frame(width:15,height:8)
             Text(title).font(PT.caption).foregroundStyle(.secondary)
         }.fixedSize()
+    }
+}
+
+/// The chart's numbers at the pointer: a rule down the chart, and a chip that stays inside its edges.
+private struct PaceReadingMark: View {
+    let sample: PaceSample, time: String
+    let x: CGFloat, height: CGFloat, lo: CGFloat, hi: CGFloat
+    @Environment(\.look) private var look
+
+    var body: some View {
+        ZStack(alignment:.topLeading) {
+            Rectangle().fill(.primary.opacity(0.35)).frame(width:1,height:height-22).position(x:x,y:(height-22)/2+4)
+            HStack(spacing:sc(6)) {
+                Text(time).foregroundStyle(.secondary)
+                if let used = sample.pct { part(sample.projected ? "Projected" : "Used",used,.clear) }
+                if let aim = sample.aim { part("Aim",aim,.caution) }
+                if let stop = sample.limit { part("Stop",stop,.stop) }
+            }
+            .font(PT.caption.monospacedDigit()).lineLimit(1).fixedSize()
+            .padding(.horizontal,6).padding(.vertical,3)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:look.radius.control))
+            .modifier(StayInside(x:x,lo:lo,hi:hi,y:(sample.aim ?? sample.pct ?? 0) > 50 ? height-58 : 8))
+        }.allowsHitTesting(false)
+    }
+    private func part(_ word:String,_ v:Double,_ a:Aspect) -> some View {
+        HStack(spacing:3) {
+            Circle().fill(look.tone(a).color).frame(width:5,height:5)
+            Text("\(word) \(Int(v.rounded()))%")
+        }
+    }
+}
+
+/// Centres a chip on a point and slides it back in at either end.
+private struct StayInside: ViewModifier {
+    let x: CGFloat, lo: CGFloat, hi: CGFloat, y: CGFloat
+    @State private var width: CGFloat = 0
+    func body(content: Content) -> some View {
+        content
+            .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of:g.size.width) { _,w in width = w } })
+            .offset(x:max(lo,min(hi-width,x-width/2)),y:y)
     }
 }
 

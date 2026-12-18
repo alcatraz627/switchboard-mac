@@ -7,6 +7,7 @@
 //   --dump-policy [--scope <dir>]
 //   --snapshot <out.png> [--tab <tab id, e.g. agents, rules, notes, controls>] [--light] [--scope <dir>] [--expand] [--palette | --hints] [--focus <row key>]
 //                           [--fold-open "tab::Section|..."] [--fold-shut "tab::Section|..."]   (any snapshot flag: sections open or folded for the picture only)
+//       [--point <row key>] [--point-at <0 to 1>]   drawn as if the pointer rested there
 //   --snapshot-kit <out.png> [--light]   every shared row, lamp, card and control on one page
 //   --probe-timers          exercise the timed-flip engine on Keep Awake
 //   --snapshot-controls <directory>    paired fixture captures in light and dark\n//   --probe-controls        exercise Controls against stand-ins only

@@ -279,14 +279,47 @@ private struct KeepwarmTrack: View {
     let due: Double
     /// The minutes either side of now the board shows.
     let before: Double, after: Double
+    @State private var over: Double?
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
+    /// The stop nearest a minute on this line, in words, or nil when none is close.
+    static func stop(_ lane: KeepwarmLane, near m: Double, reach: Double) -> (at: Double, word: String)? {
+        let all = lane.pings.filter { $0 < lane.end_min - 1 }.map { ($0, "Ping") }
+            + [(0, "Left"), (lane.end_min, lane.end == "cold" ? "Goes cold" : "Ends")]
+        return all.min { abs($0.0 - m) < abs($1.0 - m) }.flatMap { abs($0.0 - m) <= reach ? ($0.0, $0.1) : nil }
+    }
+
     var body: some View {
+        GeometryReader { g in
+            let per = (before + after) / max(1, g.size.width)
+            ZStack(alignment: .topLeading) {
+                track
+                if let m = over ?? PicturePoint.share.map({ $0 * (before + after) + lane.away_min - before }), let s = Self.stop(lane, near: m, reach: per * 10) {
+                    let x = (s.at - lane.away_min + before) / per
+                    let clock = Date().addingTimeInterval((s.at - lane.away_min) * 60).formatted(date: .omitted, time: .shortened)
+                    Text("\(s.word) \(clock)").font(PT.caption.monospacedDigit()).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                        .frame(width: sc(120), alignment: x > g.size.width / 2 ? .trailing : .leading)
+                        .position(x: x > g.size.width / 2 ? x - sc(68) : x + sc(68), y: g.size.height / 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { p in
+                var m: Double?
+                if case .active(let l) = p { m = Double(l.x) * per + lane.away_min - before }
+                if over != m { over = m }
+            }
+        }
+        .frame(height: sc(20))
+    }
+
+    private var track: some View {
         // the pings past the end sit on it, so a run that grows or shrinks slides its stations out or in
         let most = max(12, lane.pings.count)
         let pings = lane.pings + Array(repeating: lane.end_min, count: most - lane.pings.count)
-        Morph([before, after, lane.away_min, lane.end_min] + pings) { ctx, size, now in
+        return Morph([before, after, lane.away_min, lane.end_min] + pings) { ctx, size, now in
             let before = now[0], after = now[1], away = now[2], end_min = now[3]
             let rail = look.trackRail.flat(scheme), warm = look.tone(.clear).flat(scheme), end = look.tone(.caution).flat(scheme)
             let mid = size.height / 2

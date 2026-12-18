@@ -674,7 +674,7 @@ struct SystemTabView: View {
     /// Which of the store's group lists this tab draws with the shared rows.
     enum Source: Equatable { case machine, remote, tailscale, approvals, catalog(String) }
     var source: Source = .machine
-    @State private var pointedDevice: String?
+    @State private var pointedRow: String? = PicturePoint.row
 
     /// Machine groups that live on another tab now, by that tab's id. The
     /// snapshot still builds them; only where they are drawn changes.
@@ -807,7 +807,7 @@ struct SystemTabView: View {
         }
         // a tab's first read lands as its sections arrive; later reads change values in place
         .animation(Motion.slow, value: sections.isEmpty)
-        .environment(\.pointedDevice, $pointedDevice)
+        .environment(\.pointedRow, $pointedRow)
         .onReceive(store.catalogChanges) { tabs in
             if tabs.contains(tabID), arrival?.active != false { version = store.catalogVersions[tabID] ?? 0 }
         }
@@ -905,7 +905,10 @@ struct Card<Content: View>: View {
 // ── A system row: the dropdown Switchboard's row, as a panel row ───────────
 
 struct SystemRowView: View, Equatable {
-    @Environment(\.pointedDevice) private var pointedDevice
+    @Environment(\.pointedRow) private var pointedRow
+    @Environment(\.lineSpace) private var lineSpace
+    /// This row has a point of its own in the picture above the list.
+    private var pictured: Bool { row.presence != nil || row.phone["next_run"] != nil }
     let row: SystemRow
     /// What a click does goes through the store; nothing the row draws is read from it, so a change to
     /// the store never redraws a row. The one thing it draws from the store, the clock, is `clock`.
@@ -1013,9 +1016,13 @@ struct SystemRowView: View, Equatable {
                 }
                 .help(row.presence == nil ? (healthy ? row.note + "\n" + row.tip : row.tip) : WebNode(row).help)
                 .background {
-                    if row.presence != nil && pointedDevice.wrappedValue == row.id {
-                        RoundedRectangle(cornerRadius: look.radius.card).fill(look.line("around").color.opacity(0.18))
+                    if pictured && pointedRow.wrappedValue == row.id {
+                        RoundedRectangle(cornerRadius: look.radius.card).fill(look.line(lineSpace).color.opacity(0.18))
                     }
+                }
+                .onHover { inside in
+                    guard pictured else { return }
+                    if inside { pointedRow.wrappedValue = row.id } else if pointedRow.wrappedValue == row.id { pointedRow.wrappedValue = nil }
                 }
             if let b = asking, case .ask(let placeholder, _) = b.kind {
                 HStack(spacing: 6) {

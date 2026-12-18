@@ -14,7 +14,6 @@ struct BulbLine: View {
         DeviceWeb(tab: "home", nodes: lights.bulbs.map(WebNode.init), lights: lights)
     }
 
-
     /// The colour a bulb is showing. White runs from candle to daylight; a scene has no one colour, so it takes the white.
     static func color(_ b: Bulb) -> Color {
         if let c = b.rgb { return Color(red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255) }
