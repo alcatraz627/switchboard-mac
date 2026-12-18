@@ -59,14 +59,24 @@ def display_rule(rule, preset=None):
     condition = copy.deepcopy(rule.get("when") or {})
     if not condition.keys() & {"all", "any"}:
         condition = {"all": [condition] if condition else []}
-    def normalize(term):
+    ends = int("end" in rule)
+    def normalize(term, top=True):
+        nonlocal ends
+        for key in ("lt", "lte", "gt", "gte"):
+            limit = term.get("meter", {}).get(key)
+            if limit is not None:
+                w.require(float(limit).is_integer(), "Edit this rule's decimal limit in When first")
+                term["meter"][key] = int(limit)
         if "reset" in term:
             term["reset"] = {"test": "before", "edge": "end", "offset_s": 0, **term["reset"]}
         if "until" in term:
+            # the app draws one end for the whole rule, so an end inside an "or" has no place there
+            ends += 1
+            w.require(top and ends == 1, "Edit this rule's end times in When first")
             term["until"] = w.instant(term["until"])
         w.require("from" not in term, "Edit absolute starts in When first")
         for child in term.get("all", term.get("any", [])):
-            normalize(child)
+            normalize(child, top and term is condition and "all" in term)
     normalize(condition)
     if "end" in rule:
         end = rule["end"]
@@ -99,17 +109,20 @@ def timer_for(value, facts, now):
 def rule_for(source, target, facts, now, previous=None, registry=None):
     rule = {k: source[k] for k in ("id", "value", "enabled", "name") if k in source}
     timers = []
-    def convert(term):
+    whole = source["when"]
+    def convert(term, top=True):
         if "until" in term:
+            w.require(top, "Keep the end time outside the groups")
             timers.append(term)
             return None
         if "bound" in term.get("reset", {}):
+            w.require(top, "Keep the end time outside the groups")
             r = term["reset"]
             timers.append({"reset": {"id": r["id"], "offset_s": r["offset_s"]}})
             return None
         for group in ("all", "any"):
             if group in term:
-                items = [v for c in term[group] if (v := convert(c))]
+                items = [v for c in term[group] if (v := convert(c, term is whole and group == "all"))]
                 return {group: items} if items else None
         return term
     conditions = convert(source["when"])
@@ -147,8 +160,11 @@ def row_for(entry, facts, now, previous=None):
     return row
 
 
-def project(row, facts, now, prior=None, plain=None):
-    """Use today's reading as a what-if until the observed reset, then leave a gap."""
+def project(row, facts, now, prior=None, plain=None, turn=None):
+    """Use today's reading as a what-if until the observed reset, then leave a gap.
+
+    `turn` is when the setting's own switch is due to change by itself, and to what."""
+    own = row.get("base") is None
     known = {k: v for k, v in facts.items() if w.observation(v, now)[1]}
     blind = any(k not in known and (k != w.ACCOUNT or not facts.get(k)) for k in w.load_facts(row["rules"], w.facts_root()))
     end = now + 7 * w.DAY
@@ -159,8 +175,12 @@ def project(row, facts, now, prior=None, plain=None):
                   if v.get("resets_at") is not None and at < v["resets_at"]}
         if w.ACCOUNT in facts:      # the preview assumes nobody switches accounts
             sample[w.ACCOUNT] = facts[w.ACCOUNT]
-        a = w.evaluate_row(row, facts if at == now else sample, at, prior if at == now else None)
-        stop = w.sooner(a["next_change"], end)
+        if turn and at >= turn[0]:
+            plain, turn = turn[1], None
+        a = w.evaluate_row(dict(row, base=plain) if own else row, facts if at == now else sample, at, prior if at == now else None)
+        # a reading can be fresh and still lack what a rule asks about, such as when the last window ended
+        blind = blind or (at == now and a["uncertain"])
+        stop = w.sooner(a["next_change"], end, turn[0] if turn else None)
         w.require(stop > at and len(slices) < 512, "Check the rule boundaries")
         why = a["reason"].split(" and ")[0].replace(" at ", " ")
         if why.startswith("Snoozed until"): why = "Snoozed"
@@ -246,6 +266,15 @@ def plain_values(path, registry, now):
     return values
 
 
+def plain_turns(path, registry, now):
+    """The settings whose own switch is due to change by itself: when, and to what."""
+    due = {}
+    for row in w.legacy_policy(w.read_json(path / "policy.json", {}) or {}, registry):
+        if row["scope"] == "global" and row["rules"] and row["base"] is not None and row["rules"][0]["when"]["until"] > now:
+            due[row["target"]] = row["rules"][0]["when"]["until"], row["base"]
+    return due
+
+
 def readings(facts, at):
     """The meters that can be trusted now, as the app draws them."""
     meters = {}
@@ -262,8 +291,8 @@ def resting(row, plain):
     return plain if row.get("base") is None else row["base"]
 
 
-def week_of(row, plain, facts, now, prior=None):
-    preview = project(dict(row, base=resting(row, plain)), facts, now, prior, plain) if row["rules"] else []
+def week_of(row, plain, facts, now, prior=None, turn=None):
+    preview = project(row, facts, now, prior, plain, turn) if row["rules"] else []
     for part in preview:
         part["answer"]["value"] = said(part["answer"]["value"])
     return preview
@@ -271,7 +300,7 @@ def week_of(row, plain, facts, now, prior=None):
 
 def read_settings(doc, registry, path, facts, now, prior):
     rows = {r["target"]: r for r in doc["rows"] if setting(r["target"]) and r.get("scope", "global") == "global"}
-    entries = []
+    entries, turns = [], plain_turns(path, registry, now)
     for target, plain in plain_values(path, registry, now).items():
         row = rows.get(target, {"id": "setting." + target, "target": target, "rules": []})
         # a rule written by hand can ask for more than the app can draw; it is shown working and left alone
@@ -282,7 +311,7 @@ def read_settings(doc, registry, path, facts, now, prior):
         item = registry[target]
         entries.append(dict(target=target, label=item["label"], group=item.get("group", ""), unit=item.get("unit", ""), plain=said(resting(row, plain)), rules=rules, locked=locked,
                             options=item.get("options") or (["allow", "block"] if item["type"] == "bool" else None),
-                            snooze=pause(row.get("snooze")), preview=week_of(row, plain, facts, now, prior.get(row["id"]))))
+                            snooze=pause(row.get("snooze")), preview=week_of(row, plain, facts, now, prior.get(row["id"]), turns.get(target))))
     return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in(), readings=readings(facts, now))
 
 
@@ -302,11 +331,18 @@ def setting_row(entry, registry, facts, now, before):
     return row
 
 
-def try_setting(doc, data, registry, facts, now):
+def try_setting(doc, data, registry, path, facts, now):
     """The week ahead with these rules, saving nothing."""
     entry = data["settings"][0]
+    target = entry["target"]
     before = next((r for r in doc["rows"] if r["target"] == entry["target"] and r.get("scope", "global") == "global"), {})
-    return week_of(setting_row(entry, registry, facts, now, before), meant(entry["target"], entry["base"], registry), facts, now)
+    row = setting_row(entry, registry, facts, now, before)
+    plain, turn, tried = plain_values(path, registry, now)[target], plain_turns(path, registry, now).get(target), meant(target, entry["base"], registry)
+    if tried != resting(row, plain):
+        # another plain value is being tried; setting it takes the place of the kept one and of a timed switch
+        row.pop("base", None)
+        plain, turn = tried, None
+    return week_of(row, plain, facts, now, turn=turn)
 
 
 def apply_settings(doc, data, registry, facts, now):
@@ -333,7 +369,7 @@ def run_settings(command, path, now):
     meters = [{"meter": {"id": name}} for name in w.METERS]
     if command == "settings-preview":
         doc = w.document(path)
-        return try_setting(doc, data, registry, w.load_facts([meters, data], w.facts_root()), now)
+        return try_setting(doc, data, registry, path, w.load_facts([meters, data], w.facts_root()), now)
     if data:
         w.owner_only(path)
     with w.locked(path):

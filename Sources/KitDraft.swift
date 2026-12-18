@@ -42,9 +42,12 @@ final class Drafts: ObservableObject {
     }
     /// Rules being tried on a setting, by its key.
     @Published private var settings: [String: WhenRow] = [:]
+    /// The saved rules each of those was begun on.
+    private var begun: [String: WhenRow] = [:]
     func rules(_ key: String) -> WhenRow? { settings[key].map { r in WhenRow(base: SettingRules.shared.settings[key]?.plain ?? r.base, rules: r.rules, snooze: r.snooze) } }
     func setRules(_ key: String, _ row: WhenRow, stored: WhenRow) {
         touched("rules-"+key)
+        if settings[key] == nil { begun[key] = stored }
         settings[key] = row.rules == stored.rules && row.snooze == stored.snooze ? nil : row
     }
     func discardRules(_ key: String) { settings[key] = nil }
@@ -160,16 +163,33 @@ final class Drafts: ObservableObject {
             send(pace) { done in policy.startTimed(changes, until: until, failure: Self.row, done: done) }
         }
         let plain = paceUntil == nil ? values : values.filter { !Self.isPace($0.key) }
-        if !plain.isEmpty { send(plain) { done in policy.setAll(plain, failure: Self.row, done: done) } }
-        // both kinds of rule live in one document, saved at the revision it was read at, so one waits for the other
+        guard !plain.isEmpty else { return applyRules(policy) }
+        // setting a plain value can change the rule document too, so the rules are saved on what that leaves
+        batches += 1
+        send(plain) { done in
+            policy.setAll(plain, failure: Self.row) { ok in
+                done(ok)
+                if ok, !self.settings.isEmpty { SettingRules.shared.reload { self.applyRules(policy); self.batches -= 1 } }
+                else { if ok { self.applyRules(policy) }; self.batches -= 1 }
+            }
+        }
+    }
+
+    /// Both kinds of rule live in one document, saved at the revision it was read at, so one waits for the other. A
+    /// condition can be shared by both, so when the settings are turned down the leans wait with them.
+    private func applyRules(_ policy: PolicyStore) {
         let leansToo = leans != nil || library != nil
         if settings.isEmpty { if leansToo { applyLeans(policy) }; return }
         let sent = settings
         batches += 1
-        SettingRules.shared.save(sent) { complaint in
-            if let complaint { policy.failures[Self.row] = complaint } else { for (k, v) in sent where self.settings[k] == v { self.settings[k] = nil } }
+        SettingRules.shared.save(sent, begun: begun) { complaint in
+            if let complaint {
+                policy.failures[Self.row] = complaint
+                // the saved rules are known now, so a second Apply means it
+                for k in sent.keys { self.begun[k] = SettingRules.shared.settings[k]?.row }
+            } else { for (k, v) in sent where self.settings[k] == v { self.settings[k] = nil } }
             LeansStore.shared.reload {
-                if leansToo { self.applyLeans(policy) }
+                if leansToo, complaint == nil { self.applyLeans(policy) }
                 self.batches -= 1
             }
             policy.reload()
@@ -542,6 +562,21 @@ func probeDrafts(paceOnly: Bool = false) -> [String] {
                   && d.latest(in: waiting)?.id == "draft-" + due, waiting.map(\.line).joined(separator: " / "))
             check("the plain change starts from the owner's value, not the rule's", waiting.first { $0.id == "draft-" + due }?.old == "45 m", waiting.map(\.line).joined(separator: " / "))
             check("and the week is tried over the value being tried", RuledRow.tried(due, s, d).base == "40")
+            // the rule is switched off elsewhere while a change to it waits
+            d.reset()
+            var nudged = always
+            nudged.value = "35"
+            d.setRules(due, WhenRow(base: "45", rules: [nudged], snooze: nil), stored: s.row)
+            var turned = false
+            rules.save([due: WhenRow(base: "45", rules: [off], snooze: nil)], begun: [due: s.row]) { turned = $0 == nil }
+            wait { turned }
+            store.failures[Drafts.row] = nil
+            d.apply(store)
+            wait { store.failures[Drafts.row] != nil && d.batches == 0 }
+            check("a rule changed elsewhere is not written over by an older draft", turned && rules.settings[due]?.rules.first?.enabled == false && d.ruled == [due], store.failures[Drafts.row] ?? "")
+            d.apply(store)
+            wait { d.changed.isEmpty && d.batches == 0 }
+            check("and a second Apply is the owner's word on it", rules.settings[due]?.rules.first?.value == "35")
         } else { check("a rule on Keep-warm is saved", false, store.failures[Drafts.row] ?? "") }
         d.reset()
 

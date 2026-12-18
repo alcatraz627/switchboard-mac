@@ -751,7 +751,8 @@ func probeArrival() -> [String] {
 
     // Exercise the same clip notifications and buttons used by a mounted list.
     final class TestDocument: NSView { override var isFlipped: Bool { true } }
-    let plates = BoardStack()
+    let plates = BoardStack(), wheel = ScrollTargets()
+    plates.targets = wheel
     let surface = NSScrollView(frame: NSRect(x: 0, y: 0, width: PT.width, height: sc(260)))
     surface.documentView = TestDocument(frame: NSRect(x: 0, y: 0, width: PT.width, height: 1400))
     plates.attach(surface)
@@ -778,6 +779,7 @@ func probeArrival() -> [String] {
     wait(0.05)
     check("the native stack ends with two groups and an earlier menu",
           buttons().count == 3 && plate(3) != nil && plate(4) != nil && buttons().contains { $0.toolTip == "Go back to a group" })
+    check("the wheel is told where the held headings stand", buttons().allSatisfy { wheel.heldInWindow.insetBy(dx: -1, dy: -1 - BoardStack.apart).contains(surface.convert($0.frame, to: nil)) }, "\(wheel.heldInWindow)")
     let strip = surface.subviews.first { $0 is BoardStack.Strip }
     check("the gap above a held heading takes the click, not the row hidden under it",
           strip.map { !$0.isHidden && $0.frame.height == BoardStack.lead && $0.hitTest(NSPoint(x: $0.frame.midX, y: $0.frame.midY)) === $0 } == true)

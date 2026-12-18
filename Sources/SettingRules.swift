@@ -144,8 +144,16 @@ final class SettingRules: ObservableObject {
         }
     }
 
-    /// Replaces the rules of the settings given and no others. `done` gets the complaint, or nil.
-    func save(_ rows: [String: WhenRow], _ done: @escaping (String?) -> Void) {
+    /// Replaces the rules of the settings given and no others. `begun` is what each was changed from; one that has been
+    /// saved by another hand since is turned down, not written over. `done` gets the complaint, or nil.
+    func save(_ rows: [String: WhenRow], begun: [String: WhenRow], again: Bool = true, _ done: @escaping (String?) -> Void) {
+        if let moved = rows.keys.sorted().first(where: { k in
+            guard let was = begun[k], let now = settings[k]?.row else { return false }
+            return was.rules != now.rules || was.snooze != now.snooze
+        }) {
+            done((settings[moved].map(Self.title) ?? "A setting") + " changed elsewhere. Apply again to replace it.")
+            return
+        }
         guard rows.values.allSatisfy({ $0.rules.count <= 16 && $0.rules.allSatisfy { $0.when.valid } }) else {
             done("Check your hours, reset offsets and rule count.")
             return
@@ -156,7 +164,9 @@ final class SettingRules: ObservableObject {
             DispatchQueue.main.async {
                 switch result {
                 case .success(let doc): self.accept(doc); done(nil)
-                case .failure(let e as EngineBoard.Refusal) where e.stale: self.reload { done("Changed elsewhere. Now shown here. Apply again.") }
+                // some other setting may be all that moved, so it is tried once more on what is saved now
+                case .failure(let e as EngineBoard.Refusal) where e.stale:
+                    self.reload { if again { self.save(rows, begun: begun, again: false, done) } else { done("Rules changed elsewhere. Apply again.") } }
                 case .failure(let e): done((e as? EngineBoard.Refusal)?.message ?? "Could not save rules.")
                 }
             }

@@ -79,6 +79,9 @@ final class WhenPreviews {
     private var generation = 0
     private var results = [(String,WhenRow,[WhenSlice])]()
     private var pending = [(String,WhenRow)]()
+    /// The latest rules asked about for each setting, read by the queue to pass over the ones a drag has left behind.
+    private var newest = [String:WhenRow]()
+    private let lock = NSLock()
 
     func reset(_ known:[(String,WhenRow,[WhenSlice])]) {
         generation += 1
@@ -87,13 +90,18 @@ final class WhenPreviews {
     }
     func preview(_ row:WhenRow,for key:String = "",at now:Date,changed:@escaping ()->Void,ask:@escaping ()->[WhenSlice]?) -> [WhenSlice] {
         if let value = results.first(where:{ $0.0 == key && $0.1 == row }) { return value.2 }
+        // Appetite's topics share one key, and a drag keeps the rules it moves
+        let line = key + row.rules.map(\.id).joined(separator:" ")
+        lock.withLock { newest[line] = row }
         if !pending.contains(where:{ $0 == (key,row) }) {
             pending.append((key,row))
             let ticket = generation
             queue.async {
-                let result = ask()
+                let wanted = self.lock.withLock { self.newest[line] == row }
+                let result = wanted ? ask() : nil
                 DispatchQueue.main.async {
                     guard ticket == self.generation else { return }
+                    guard wanted else { self.pending.removeAll { $0 == (key,row) }; return }
                     self.pending.removeAll { $0 == (key,row) }
                     let failure = WhenAnswer(value:row.base,reason:"Check conditions",stale:true)
                     self.results.append((key,row,result ?? [WhenSlice(start:now,end:now+604800,answer:failure)]))
@@ -128,6 +136,8 @@ final class EngineBoard: WhenBoard {
         decoder.dateDecodingStrategy = .secondsSince1970
         return try decoder.decode(T.self,from:Data(r.out.utf8))
     }
+    var account: WhenSignedIn? { SettingRules.shared.account }
+    var accounts: [WhenSignedIn] { SettingRules.shared.accounts }
     func load() throws -> WhenDocument { try Self.request("list") }
     func save(_ document:WhenDocument) throws -> WhenDocument { try Self.request("apply",Self.encode(document)) }
     func accept(_ doc:WhenDocument) {

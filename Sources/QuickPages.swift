@@ -174,6 +174,9 @@ func probeQuickCycle() -> String {
     check("a wheel starts again once the pointer moves",
           targets.owner(at: spot, phase: .none, momentum: false, at: 2.2) == "slider")
 
+    targets.covered = CGRect(x: 0, y: 280, width: 300, height: 40)
+    check("a slider hidden behind a held heading leaves the scroll to the page", targets.target(at: spot) == nil)
+
     // Where the card reopens: the page it last showed, or the first when that page is gone.
     var m = QuickCycle()
     m.show(.bulbs); m.forgetGesture()

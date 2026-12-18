@@ -89,11 +89,14 @@ struct WhenChain: Equatable {
 }
 
 extension WhenRule {
-    /// Changes the conditions. A rule that had ended stays off until it is switched on again, even when its end moves.
+    /// Changes the conditions, unless that would give the rule a second end. A rule that had ended stays off until it is switched on again, even when its end moves.
     mutating func edit(at now: Date, _ body: (inout WhenChain) -> Void) {
         var chain = WhenChain(when)
+        let ends = chain.ends.count
         body(&chain)
-        guard !chain.all.isEmpty else { return }
+        // a condition turned into an end leaves its group and stands last
+        chain = WhenChain(chain.root)
+        guard !chain.all.isEmpty, chain.ends.count <= max(1, ends) else { return }
         if ended(now) != nil { enabled = false }
         when = chain.root
     }
@@ -362,6 +365,7 @@ struct WhenTermRow: View {
             Menu {
                 ForEach(WhenReading.meters, id: \.0) { m, title in
                     Button { var next = term; next.meter?.id = m; next.reset = next.reset?.on(m, readings); put(next) } label: { Label(title, systemImage: m == id ? "checkmark" : "gauge.with.dots.needle.33percent") }
+                        .disabled(t.reset?.bound != nil && readings[m]?.reset == nil)
                 }
             } label: { Text(WhenReading.title(id)) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         } else {
@@ -545,6 +549,9 @@ func probeWhenChain(picture: String? = nil) -> [String] {
     check("the brackets can stand round the or", brackets.root == WhenTerm(all: [a, WhenTerm(any: [b, c])]) && brackets.brief != loose && brackets.brief.contains("("), brackets.brief)
     let short = WhenReset(id: "claude.week", offset_s: -86400).on("claude.five_hour", [:])
     check("a reset moved to a shorter limit fits in it", short.offset_s == -285 * 60)
+    let once = WhenReset(id: "claude.week", bound: Date(timeIntervalSinceNow: 9000))
+    check("a single reset is not turned into every reset by a limit with no reading", once.on("codex.five_hour", [:]) == once
+          && once.on("codex.five_hour", ["codex.five_hour": WhenReading(reset: end.until)]).bound == end.until)
     let two = WhenRow(base: "usual", rules: [WhenRule(id: "1", value: "less", when: WhenTerm(all: [a])), WhenRule(id: "2", value: "more", when: WhenTerm(any: [WhenTerm(all: [a, b]), c]))])
     let raised = WhenTerm(meter: WhenMeter(id: "claude.week.fable", lt: 80)), now = Date()
     let places = WhenShelf.places(of: a, in: [("two", two)]), swapped = WhenShelf.put(raised, for: a, at: places, in: two, now: now), tally = WhenShelf.Tally([swapped])
@@ -555,6 +562,10 @@ func probeWhenChain(picture: String? = nil) -> [String] {
     third.rules.append(WhenRule(id: "3", value: "more", when: WhenTerm(all: [raised])))
     let on = WhenTerm(meter: WhenMeter(id: "claude.week.fable", lt: 90)), dragged = WhenShelf.put(on, for: raised, at: places, in: third, now: now)
     check("a linked drag that passes another rule's number leaves that rule alone", dragged.rules[2].when == WhenTerm(all: [raised]) && WhenShelf.Tally([dragged]).count[on] == 2)
+    let every = WhenTerm(reset: WhenReset(id: "claude.week", offset_s: -3600)), full = WhenRow(base: "usual", rules: [WhenRule(id: "f", value: "less", when: WhenTerm(all: [every, end]))])
+    check("a linked change never gives a rule a second end", WhenShelf.put(WhenTerm(reset: once), for: every, at: WhenShelf.places(of: every, in: [("f", full)]), in: full, now: now) == full)
+    let either = WhenRow(base: "usual", rules: [WhenRule(id: "o", value: "less", when: WhenTerm(any: [a, every]))])
+    check("a condition made the end leaves its or", WhenShelf.put(WhenTerm(reset: once), for: every, at: WhenShelf.places(of: every, in: [("o", either)]), in: either, now: now).rules[0].when == WhenTerm(all: [a, WhenTerm(reset: once)]))
     let past = WhenTerm(until: now - 60), ended = WhenRow(base: "usual", rules: [WhenRule(id: "e", enabled: true, value: "less", when: WhenTerm(all: [a, past]))])
     let later = WhenShelf.put(end, for: past, at: WhenShelf.places(of: past, in: [("e", ended)]), in: ended, now: now)
     check("moving a past end does not switch the rule on", later.rules[0].when.leaves.last == end && !later.rules[0].enabled)

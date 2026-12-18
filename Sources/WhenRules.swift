@@ -55,8 +55,10 @@ struct WhenReset: Hashable, Codable {
     var bound: Date?
     /// Counted from when the window opened, and not back from when it resets.
     var fromStart: Bool { bound == nil && (edge == "start" || offset_s > 0) }
-    /// The same test on another limit, whose window may be too short for the time asked for.
+    /// The same test on another limit, whose window may be too short for the time asked for. A single reset stays where
+    /// it is when the other limit has none to name yet, since without one it would come round every time.
     func on(_ id: String, _ readings: [String:WhenReading]) -> WhenReset {
+        if bound != nil, readings[id]?.reset == nil { return self }
         var next = self
         let most = (id.contains("five_hour") ? 285 : 10065)*60
         next.id = id

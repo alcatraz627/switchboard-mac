@@ -102,6 +102,10 @@ final class ScrollTargets {
     /// Where the content's own measurements start: the panel's tabs measure from their own corner, a card from the window's.
     var contentOrigin: CGPoint = .zero
 
+    /// Where section headings are held over the list, in the window's own coordinates, and as a point is judged.
+    var heldInWindow: CGRect = .null
+    var covered: CGRect = .null
+
     /// A point in the window as the content measures it.
     func inContent(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - contentOrigin.x, y: p.y - contentOrigin.y) }
 
@@ -114,7 +118,7 @@ final class ScrollTargets {
     /// The target under a point, header places first.
     func target(at p: CGPoint) -> String? {
         if let hit = targets.first(where: { !$0.value.inContent && $0.value.frame.contains(p) }) { return hit.key }
-        guard contentFrame.contains(p) else { return nil }
+        guard contentFrame.contains(p), !covered.contains(p) else { return nil }
         let q = inContent(p)
         return targets.first { $0.value.inContent && $0.value.frame.contains(q) }?.key
     }
@@ -144,6 +148,8 @@ final class ScrollTargets {
         let q = v.convert(e.locationInWindow, from: nil)
         let p = CGPoint(x: q.x, y: v.isFlipped ? q.y : v.bounds.height - q.y)
         let phase = ScrollStepper.Phase(e), momentum = !e.momentumPhase.isEmpty
+        let h = heldInWindow.isNull ? CGRect.null : v.convert(heldInWindow, from: nil)
+        covered = h.isNull || v.isFlipped ? h : CGRect(x: h.minX, y: v.bounds.height - h.maxY, width: h.width, height: h.height)
         guard let id = owner(at: p, phase: phase, momentum: momentum, at: e.timestamp) else { return false }
         // sideways travel counts too, for a trackpad swipe along a row of tabs
         let d = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY

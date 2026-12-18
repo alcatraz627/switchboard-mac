@@ -77,6 +77,8 @@ final class BoardStack: NSObject {
     static func pinnedView(_ item: Entry) -> NSView { Plate(item: item, stack: BoardStack()) }
 
     private weak var scroll: NSScrollView?
+    /// The places on this list that take the wheel, told where the held headings stand over them.
+    weak var targets: ScrollTargets?
     private var entries = [String: Entry]()
     private var ordered = [Entry]()
     private var plates = [String: Plate]()
@@ -115,6 +117,7 @@ final class BoardStack: NSObject {
             visible = []
             strip.removeFromSuperview()
             scroll.contentView.layer?.mask = nil
+            targets?.heldInWindow = .null
         }
         scroll = target
         guard let target else {
@@ -377,7 +380,10 @@ final class BoardStack: NSObject {
         }
         strip.isHidden = visible.isEmpty
         strip.frame = CGRect(x: clip.frame.minX, y: scroll.isFlipped ? clip.frame.minY : clip.frame.maxY - Self.lead, width: clip.frame.width, height: Self.lead)
-        trim(clip, visible.isEmpty ? 0 : Self.lead + CGFloat(visible.count) * height - Self.apart - push)
+        let covered = visible.isEmpty ? 0 : Self.lead + CGFloat(visible.count) * height - Self.apart - push
+        trim(clip, covered)
+        targets?.heldInWindow = covered <= 0 ? .null : scroll.convert(CGRect(x: clip.frame.minX, y: scroll.isFlipped ? clip.frame.minY : clip.frame.maxY - covered,
+                                                                            width: clip.frame.width, height: covered), to: nil)
     }
 }
 
@@ -407,7 +413,10 @@ struct BoardAttachment: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     func makeNSView(context: Context) -> Marker { let v = Marker(); v.stack = stack; return v }
-    func updateNSView(_ view: Marker, context: Context) { stack.attach(view.enclosingScrollView) }
+    func updateNSView(_ view: Marker, context: Context) {
+        stack.targets = ScrollTargets.forSpace(context.environment.panelSpace)
+        stack.attach(view.enclosingScrollView)
+    }
     static func dismantleNSView(_ view: Marker, coordinator: ()) { view.stack?.attach(nil) }
 }
 

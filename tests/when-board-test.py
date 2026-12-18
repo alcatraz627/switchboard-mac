@@ -160,6 +160,70 @@ ok("a rule the app cannot draw is marked, and every other setting still loads", 
 ok("and is not written over", board("settings-apply", saved(doc, "git.push", []), AT + 251)[0] == 2)
 by_hand("git.push", None, AT + 252)
 
+
+def owner_sets(*words, at):
+    """The owner's own switch, which writes the policy store."""
+    return subprocess.run(["bash", POL + "/pol.sh", *words], text=True, capture_output=True, env=dict(ENV, POL_NOW=str(at))).returncode
+
+
+def policy(**entry):
+    with open(ROOT + "/policy.json", "w") as f:
+        json.dump({"global": {"git.push": entry, WATCH: {"value": "off"}}, "projects": {}}, f)
+
+
+def meter(id_, percent, resets, at, **more):
+    with open(os.path.join(HOME, ".claude", "facts", "now", id_ + ".json"), "w") as f:
+        json.dump({"shape": 1, "state": "good", "value": percent, "at": at, "good_until": at + 600, "resets_at": resets, "more": more}, f)
+
+
+def week(doc, target="git.push"):
+    return [p["answer"]["value"] for p in setting(doc, target)["preview"]]
+
+
+away = rule("away", "allow", {"is": "org-home", "name": "Home"})
+policy(value="allow")
+by_hand("git.push", [away], AT + 300, "allow")
+owner_sets("set", "git.push", "block", "--global", at=AT + 301)
+code, doc = board("settings", at=AT + 302)
+ok("blocking a setting on its own switch stands, whatever value its rules had kept", agent_reads("git.push", AT + 302) == "block"
+   and setting(doc, "git.push")["plain"] == "block" and len(setting(doc, "git.push")["rules"]) == 1, agent_reads("git.push", AT + 302))
+code, doc = board("settings-apply", saved(doc, "git.push", []), AT + 303)
+ok("and still stands when its last rule is taken off", code == 0 and agent_reads("git.push", AT + 304) == "block")
+
+over80 = {"id": "full", "enabled": True, "value": "block", "when": {"all": [{"meter": {"id": "claude.week", "gte": 80}}]}}
+here = rule("here", "allow", work)
+policy(value="allow")
+by_hand("git.push", [over80, here], AT + 310, "block")
+trial = {"version": 1, "revision": 0, "settings": [{"target": "git.push", "base": "block", "rules": [over80, here]}]}
+code, tried = board("settings-preview", trial, AT + 311)
+ok("with a reading missing, a tried rule shows what agents will read", tried[0]["answer"]["value"] == agent_reads("git.push", AT + 311), tried)
+
+later = {"id": "hour", "enabled": True, "value": "block", "when": {"any": [{"account": {"is": "org-home", "name": "Home"}}, {"until": AT + 4000}]}}
+by_hand("git.push", [later], AT + 320)
+code, doc = board("settings", at=AT + 320)
+ok("an end time inside an or is left to whoever wrote it", setting(doc, "git.push")["locked"] and agent_reads("git.push", AT + 321) == "block", setting(doc, "git.push"))
+by_hand("git.push", None, AT + 322)
+code, doc = board("settings", at=AT + 322)
+ok("and the app cannot send one", board("settings-apply", saved(doc, "git.push", [later]), AT + 323)[0] == 2)
+
+by_hand("git.push", [dict(over80, when={"all": [{"meter": {"id": "codex.week", "lte": 80.5}}]})], AT + 330)
+code, doc = board("settings", at=AT + 330)
+ok("a decimal limit is left to whoever wrote it, and the rest still loads", code == 0 and setting(doc, "git.push")["locked"], doc)
+
+meter("codex.week", 40, AT + 400000, AT + 340)
+policy(value="block")
+opened = {"id": "opened", "enabled": True, "value": "block", "when": {"reset": {"id": "codex.week", "edge": "end", "offset_s": 3600, "test": "from"}}}
+by_hand("git.push", [opened, here], AT + 340)
+code, doc = board("settings", at=AT + 341)
+ok("a fresh reading that lacks what a rule asks about counts as none", week(doc)[0] == agent_reads("git.push", AT + 341) == "block", week(doc))
+
+policy(value="block", until=AT + 4000, then="allow")
+by_hand("git.push", [away], AT + 350)
+code, doc = board("settings", at=AT + 350)
+ok("the week follows a switch that is due to change by itself", week(doc) == ["block", "allow"] and setting(doc, "git.push")["preview"][1]["start"] == AT + 4000
+   and agent_reads("git.push", AT + 351) == "block" and agent_reads("git.push", AT + 4001) == "allow", setting(doc, "git.push")["preview"])
+by_hand("git.push", None, AT + 360)
+
 entry = {"id": "t1", "target": "appetite.claude.fable", "scope": "global", "about": "Fable", "words": "", "base": "usual",
          "rules": [rule("home", "less", {"is": "org-home", "name": "Home"})]}
 code, whole = board("list", at=AT + 230)

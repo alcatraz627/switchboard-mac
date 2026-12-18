@@ -158,6 +158,13 @@ struct WhenControl: View {
         guard next != old else { return }
         if let places = linked[token(rule, i)] { WhenShelf.replace(old, with: next, at: places, now: now) }
         if term(rule, i) == old { change(rule) { $0[i] = next } }
+        guard term(rule, i) != next else { return }
+        // what ends the rule stands last, so the condition may have moved and taken the places after it along
+        let all = row.rules.first { $0.id == rule }.map { WhenChain($0.when).all } ?? []
+        if let at = all.lastIndex(of: next) {
+            if editing == token(rule, i) { editing = token(rule, at) }
+            linked = [:]
+        } else { warning = "One end time per rule." }
     }
     var today: [String] {
         let f = DateFormatter()
