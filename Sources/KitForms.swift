@@ -1,8 +1,18 @@
 import SwiftUI
 
+private struct SwitchLockedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// A switch held while a change saves: its knob carries a lock, so it never reads as a plain disabled one.
+    var switchLocked: Bool {
+        get { self[SwitchLockedKey.self] }
+        set { self[SwitchLockedKey.self] = newValue }
+    }
+}
+
 struct RailSwitch: ToggleStyle {
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
+    @Environment(\.switchLocked) var locked
     func makeBody(configuration c: Configuration) -> some View {
         Button { c.isOn.toggle() } label: {
             let ink = look.line(space).color
@@ -10,6 +20,7 @@ struct RailSwitch: ToggleStyle {
                 .overlay(Capsule().strokeBorder(.secondary.opacity(c.isOn ? 0 : 0.65)))
                 .overlay(alignment:c.isOn ? .trailing : .leading) {
                     Circle().fill(c.isOn ? Color.white : Color.secondary)
+                        .overlay { if locked { Image(systemName:"lock.fill").font(.sbIcon(7,weight:.heavy)).fixedSize().foregroundStyle(Color.black.opacity(0.8)) } }
                         .frame(width:sc(9),height:sc(9)).padding(sc(2))
                 }
                 .frame(width:sc(24),height:sc(13))
@@ -56,6 +67,31 @@ struct FormTitle: View {
 /// The gap between a choice's track and its options; the track as a whole is one control high.
 private let kitTrackInset: CGFloat = 1
 
+/// What the widest row-form choice below needs to show every word, reported up to its card.
+struct ChoiceNeed: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct ChoiceNeedKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// The track width every row-form choice in this card takes, so none shows icons while another shows words.
+    var choiceNeed: CGFloat {
+        get { self[ChoiceNeedKey.self] }
+        set { self[ChoiceNeedKey.self] = newValue }
+    }
+}
+
+/// Collects the widest choice's need and hands it back down, so one card has one track width.
+struct SharedChoiceWidth: ViewModifier {
+    @State private var need: CGFloat = 0
+    func body(content: Content) -> some View {
+        content.environment(\.choiceNeed, need)
+            .onPreferenceChange(ChoiceNeed.self) { v in if abs(v - need) > 0.5 { need = v } }
+    }
+}
+
 /// A choice of two or three named values, each with its icon; four or more go in a menu.
 /// The chosen one takes the space's line colour and no other tone, so the control reads the
 /// same whatever the words mean. With `width` it is the row form: options of equal width fill
@@ -73,17 +109,27 @@ struct KitChoice<ID:Hashable>: View {
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
     @Environment(\.isEnabled) var enabled
+    @Environment(\.choiceNeed) var cardNeed
 
     var body: some View {
         Group {
             if menu || (width == nil && options.count > 4) { menuForm }
             else if let width {
+                // a column of PT.control or more is the card's shared track; a narrower one is the icons-only form
+                let shared = width >= PT.control
                 ViewThatFits(in:.horizontal) {
                     track(spread:true,collapsed:false)
                     track(spread:true,collapsed:true)
-                }.frame(width:width)
+                }.frame(width:shared ? max(width,cardNeed) : width)
+                .background(alignment:.leading) { if shared { need } }
             } else { track(spread:false,collapsed:false) }
         }.opacity(enabled ? 1 : 0.45)
+    }
+
+    /// An unseen copy of the track with every word, measured so the card can size all its choices to the widest.
+    private var need: some View {
+        track(spread:true,collapsed:false).fixedSize(horizontal:true,vertical:false).hidden().accessibilityHidden(true)
+            .background(GeometryReader { g in Color.clear.preference(key:ChoiceNeed.self,value:g.size.width) })
     }
 
     private func track(spread:Bool,collapsed:Bool) -> some View {

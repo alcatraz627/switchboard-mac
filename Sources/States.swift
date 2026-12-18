@@ -37,27 +37,30 @@ struct RowFailure: View {
     /// The button's word when the fix is not a retry ("Open Settings").
     var retryLabel = "Retry"
     let dismiss: () -> Void
+    @Environment(\.look) private var look
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .center, spacing: PT.gapXS) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.sbIcon(9.5))
             Text(message)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+            Spacer(minLength: PT.gapXS)
             if let retry = retry {
-                Button(retryLabel, action: retry).buttonStyle(.link).font(PT.caption)
+                Button(retryLabel, action: retry).buttonStyle(.link).font(PT.caption).frame(minHeight: PT.hit)
             }
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.sbIcon(8.5, weight: .semibold))
+                    .frame(width: PT.hit, height: PT.hit).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .help("Dismiss")
         }
         .font(PT.caption)
-        .foregroundStyle(Color(nsColor: .systemRed))
-        .padding(.horizontal, PT.rowH)
-        .padding(.bottom, PT.rowV)
+        .foregroundStyle(look.word(.stop).color)
+        // the icon starts at the row names' x; the dismiss box ends on the card edge, its glyph one inset in
+        .padding(.leading, KitCol.lead)
+        .padding(.bottom, PT.rowPad)
     }
 }
 

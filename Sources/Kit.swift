@@ -309,6 +309,7 @@ struct KitCard<Content: View>: View {
             if let title { head(title) }
             content
         }
+        .modifier(SharedChoiceWidth())
         .background(shape.fill((board ? look.boardFill : look.cardFill).color))
         .overlay(shape.strokeBorder(look.cardLine.color))
         .clipShape(shape)
@@ -436,6 +437,8 @@ enum KitCol {
     static var gap: CGFloat { PT.gapS }
     static var lead: CGFloat { PT.gapS }
     static var trail: CGFloat { PT.gapS }
+    /// How far an opened row starts in: a mark column and its gap, so the row begins at the parent name's x.
+    static var indent: CGFloat { mark + gap }
 }
 
 // ── Row ─────────────────────────────────────────────────────────────────────
@@ -548,18 +551,23 @@ struct KitRow<Control: View, Slot: View>: View {
         let markInset = hasMark ? KitCol.mark + KitCol.gap : 0
         return VStack(spacing: 0) {
             HStack(spacing: KitCol.gap) {
-                if hasMark { markView.frame(width: KitCol.mark) }
+                // an opened row's mark sits on the left edge of its column, which is the parent name's x;
+                // its column is only as wide as the mark, so the name keeps the room it had
+                if hasMark {
+                    if shownIndent { markView.frame(width: si(12), alignment: .leading).padding(.trailing, PT.gapXS - KitCol.gap) }
+                    else { markView.frame(width: KitCol.mark) }
+                }
                 nameColumn.frame(maxWidth: .infinity, alignment: .leading)
                 if hasControl {
                     // a custom width is a floor: a control whose words need more takes more, and the name gives way
-                    if let w = controlWidth { control.frame(minWidth: w, alignment: .trailing) }
+                    if let w = controlWidth { control.frame(minWidth: w, alignment: .trailing).layoutPriority(2) }
                     else { control.frame(width: KitCol.control, alignment: .trailing) }
                 }
                 if reservesState { stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1) }
                 slotColumn(showSlot)
                 if let tail = tail ?? decor.tail { tail }
             }
-            .padding(.leading, KitCol.lead + (shownIndent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
+            .padding(.leading, KitCol.lead + (shownIndent ? KitCol.indent : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: hasControl ? PT.hit : 0)
             .padding(.vertical, PT.rowPad)
             // a minimum alone lets a short parent squeeze the row, which runs its second line into the rule below
@@ -576,7 +584,7 @@ struct KitRow<Control: View, Slot: View>: View {
         .changeFlash(value: flashKey ?? state?.text, hover: hover)
         .overlay(alignment: .leading) {
             if shownIndent {
-                Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
+                Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, KitCol.lead + KitCol.mark / 2 - 1)
             }
         }
         .contentShape(Rectangle())
@@ -607,8 +615,9 @@ struct KitRow<Control: View, Slot: View>: View {
     @ViewBuilder private var nameText: some View {
         let t = Text(name).font(PT.label).strikethrough(struck)
             .foregroundStyle(struck || nameDim ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-        if nameWraps {
-            t.fixedSize(horizontal: false, vertical: true).selectable(textSelectable).layoutPriority(1)
+        if nameWraps || controlWidth != nil {
+            // a row with a wide control (a choice showing every word) gives its name the room that is left, over two lines
+            t.lineLimit(nameWraps ? nil : 2).fixedSize(horizontal: false, vertical: true).help(name).selectable(textSelectable).layoutPriority(1)
         } else {
             t.nameFit(name).selectable(textSelectable).layoutPriority(1)
         }
@@ -764,7 +773,7 @@ struct KitToggle: View {
     @Environment(\.lineSpace) private var lineSpace
 
     var body: some View {
-        Toggle("", isOn: isOn).toggleStyle(RailSwitch()).labelsHidden()
+        Toggle("", isOn: isOn).toggleStyle(RailSwitch()).labelsHidden().environment(\.switchLocked, locked)
             .disabled(disabled || locked).allowsHitTesting(!locked)
     }
 }
@@ -1145,7 +1154,7 @@ struct KitSummaryLine: View {
 // ── A gallery of every part, for a picture ──────────────────────────────────
 
 /// Every Kit part in one view: a switch in each space's line colour, a segmented
-/// choice, a slider, the three kinds of second line and a board. It is drawn only by
+/// choice, a slider, the second lines being retired and a board. It is drawn only by
 /// `--snapshot-kit`, to check the parts against the platform controls in dark and light.
 struct KitGallery: View {
     @State private var on = true
@@ -1186,7 +1195,7 @@ struct KitGallery: View {
             }
             // drawn in Around's teal, so the line colour can be told from the accent
             .environment(\.lineSpace, "around")
-            KitSection(title: "Second lines")
+            KitSection(title: "Retiring")
             KitCard {
                 VStack(spacing: 0) {
                     KitRow(mark: .symbol("moon"), name: "Stay awake", state: KitState("On"),
