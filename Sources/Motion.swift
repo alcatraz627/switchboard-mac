@@ -16,6 +16,9 @@ enum Motion {
     /// True when macOS asks for less motion; every verb then shows its still form.
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    /// True while the display sleeps. AppKit's own animations do not run then, so a move made with one would never arrive.
+    static var asleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
     /// A value or a state changed, or a small thing moved.
     static var fast: Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: fastTime) }
     /// Something arrived or left.

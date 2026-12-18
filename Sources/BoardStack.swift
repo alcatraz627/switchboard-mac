@@ -320,13 +320,14 @@ final class BoardStack: NSObject {
         CATransaction.commit()
     }
 
-    /// Scrolls to a heading's stop the way the panel's other movements arrive: eased, and still when motion is reduced.
+    /// Scrolls to a heading's stop the way the panel's other movements arrive: eased, and still when motion is reduced
+    /// or the display is asleep.
     /// The clip's own notifications carry the pinned plates along, so they settle as the list does.
     private func glide(_ y: CGFloat) {
         guard let scroll, let doc = scroll.documentView else { return }
         let clip = scroll.contentView
         let target = max(0, min(y, doc.frame.height - clip.bounds.height))
-        guard !Motion.reduced, abs(target - clip.bounds.minY) > 1 else { seek(y); return }
+        guard !Motion.reduced, !Motion.asleep, abs(target - clip.bounds.minY) > 1 else { seek(y); return }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = Motion.slowTime
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)

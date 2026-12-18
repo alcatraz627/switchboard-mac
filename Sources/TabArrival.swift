@@ -771,16 +771,27 @@ func probeArrival() -> [String] {
     place(5, 780)
     wait(0.05)
     check("a native fold receives its group and keeps the anchor after collapse", folded == "Group 3" && abs(clip.bounds.minY - 670) < 1)
-    let from = clip.bounds.minY
+    /// Every position the list passes on its way to `y`, read until it is there or two seconds are up.
+    func passed(to y: CGFloat) -> [CGFloat] {
+        var seen: [CGFloat] = []
+        let end = Date().addingTimeInterval(2)
+        while Date() < end {
+            wait(0.005)
+            let now = clip.bounds.minY
+            if abs(now - y) < 1 { break }
+            if seen.last != now { seen.append(now) }
+        }
+        return seen
+    }
+    let from = clip.bounds.minY, stop = 480 - sc(44)
     plate(3)?.performClick(nil)
-    wait(0.04)
-    let mid = clip.bounds.minY
-    check("clicking a pinned plate eases back instead of jumping",
-          Motion.reduced || (mid != from && abs(mid - (480 - sc(44))) > 1), "from \(from), after 40 ms \(mid)")
-    wait(0.5)
-    check("the earlier of two visible plates goes back to its stop", abs(clip.bounds.minY - (480 - sc(44))) < 1)
+    let way = passed(to: stop).filter { $0 != from }
+    check(Motion.reduced || Motion.asleep ? "clicking a pinned plate goes straight back with no motion to show" : "clicking a pinned plate eases back instead of jumping",
+          way.isEmpty == (Motion.reduced || Motion.asleep), "from \(from), by way of \(way.prefix(4))")
+    check("the earlier of two visible plates goes back to its stop", abs(clip.bounds.minY - stop) < 1, "\(clip.bounds.minY)")
     plates.jump("test::Group 0")
-    wait(0.5)
+    _ = passed(to: 0)
+    wait(0.05)
     check("returning to the beginning clears the earlier menu", clip.bounds.minY == 0 && buttons().count == 1 && plate(0) != nil)
     return lines
 }

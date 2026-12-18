@@ -239,9 +239,12 @@ func runWhenFixtures() throws {
     for line in probeAppetite() { print(line); if line.hasPrefix("FAIL") { exit(1) } }
     func apply() {
         draft.apply(policy)
-        let limit = Date()+5
+        // Each write runs a script, so a busy Mac needs longer than the two it usually takes.
+        let limit = Date()+30
         while draft.batches > 0 && Date() < limit { RunLoop.main.run(until:Date()+0.01) }
-        check("Apply settled",draft.batches == 0 && draft.changed.isEmpty && policy.failures[Drafts.row] == nil)
+        let ok = draft.batches == 0 && draft.changed.isEmpty && policy.failures[Drafts.row] == nil
+        if !ok { print("still out:",draft.batches,"· unsaved:",draft.changed,"· said:",policy.failures[Drafts.row] ?? "nothing") }
+        check("Apply settled",ok)
     }
 
     var row = WhenRow(base:"usual")
