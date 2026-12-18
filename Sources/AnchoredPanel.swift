@@ -58,11 +58,12 @@ final class AnchoredPanel: NSObject {
 
     private weak var highlighted: NSButton?
 
-    /// A window that is part of the panel: a popover or menu opened from inside it.
-    private static func belongsToPanel(_ w: NSWindow, panel: NSWindow) -> Bool {
-        if w.parent === panel { return true }
+    /// A window that is part of the panel: a popover or menu opened from inside it, or a
+    /// question it asked (a confirm, a file chooser), so answering one keeps the panel open.
+    static func belongsToPanel(_ w: NSWindow, panel: NSWindow) -> Bool {
+        if w.parent === panel || w === NSApp.modalWindow { return true }
         let kind = String(describing: type(of: w))
-        return kind.contains("Popover") || kind.contains("Menu")
+        return kind.contains("Popover") || kind.contains("Menu") || kind.contains("Alert")
     }
 
     func performClose(_ sender: Any?) {

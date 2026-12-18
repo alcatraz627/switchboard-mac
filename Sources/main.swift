@@ -620,6 +620,10 @@ func probeAct() -> [String] {
     check("a confirm never shows two Cancel buttons",
           RowConfirm.verb("Cancel") != "Cancel" && RowConfirm.verb("Clear all") == "Clear all",
           RowConfirm.verb("Cancel"))
+    let alert = NSAlert().window, stranger = NSWindow()
+    check("answering a confirm does not close the panel",
+          AnchoredPanel.belongsToPanel(alert, panel: stranger) && !AnchoredPanel.belongsToPanel(NSWindow(), panel: stranger),
+          String(describing: type(of: alert)))
     check("--confirmed as a flag counts", actConfirmed(["--act", "t", "--key", "a", "--button", "Go", "--confirmed"]))
     check("--confirmed as the text after --key or --value does not count",
           !actConfirmed(["--act", "t", "--key", "--confirmed"]) && !actConfirmed(["--act", "t", "--key", "a", "--value", "--confirmed"]))
