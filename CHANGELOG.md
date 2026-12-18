@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Rules are built from parts.** A rule opens into one line for each condition, joined by and / or, with true indents for a group. Conditions, whole rules and a snooze drag up, down and into each other. Add a condition from one menu that names each kind with its icon and what it reads now; those in use elsewhere sit beside it, ready to use again.
+- **Every limit, permission and house rule takes rules.** They are tried first and saved with Apply, and the row shows what agents read now. The idle time of on-demand databases takes them too. A change made elsewhere since you began is named, and never written over without a second Apply.
+- **Numbers step.** Every bounded number has a minus and a plus, and times and dates use one picker with a month to choose from.
+- **Pace replays a past week on its own card.** It sits under Past weeks, leaves the chart at the top alone, and runs again when you change the schedule. Day, Days and Week answer at once.
+- **Between agents shows the messages.** Open a row to read what one agent sent and the answers to it.
+- **Local models is two groups.** Models holds the setting, what is loaded, downloads and files on disk; Memory holds the memory pressure and its guard.
+- **Recent pages.** The clock at the top right lists the last eight pages you opened. Approvals is the last tab under Agents.
+- A button's name shows in the panel's foot when you point at it. Facts in an opened row put the name over the value. All lights off and on is one switch that shows how they are.
+- Keep-warm's night hours can fade in and out.
 - **Lights, Remote and Tailscale share one picture.** The Mac stays in the middle, bulbs sit on a small ring around it and devices further out; on each tab the other kind shows as faint dots. Names that start with the same word sit together, each point keeps a small offset of its own, and the picture takes less height when there are few. Something that joins grows in, something that goes fades out, and the rest slide over once.
 - **Lists read like cards.** An opened row on Queue, Ledger, Hooks and Library leads with its text, once, in reading size, and puts its facts in two small columns below. It used to stack a heading, a value and a rule for each, and say a skill's description twice. Skills, docs, personas and scripts say what they are in one line before you open them.
 - **Queue shows Frontdesk's own stages.** Cards that wait on you and unsorted ones lead, then what is being worked on. A card with no agent yet said "with an agent", and one being worked on was folded away as settled. Each card shows its kind, project, agent and age. Agent asks is now Between agents: questions one agent left another, where nothing waits on you; what does is in Approvals. Deploy queue shows only while a deploy is running, waiting or a day old.
