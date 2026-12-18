@@ -351,7 +351,7 @@ if let out = argAfter("--snapshot-when") {
     let v = WhenPanel(title: repeats ? "Remind me" : "Switch later", presets: WhenPreset.short,
                       choices: repeats ? ["Once", "Every day", "Every week", "Every month"] : ["To Ask", "To Block"],
                       extra: [("Cancel the timed change", {})], templates: shared, typing: argAfter("--when-typing") ?? "", onPick: { _, _ in })
-    let ok = snapshotPanel(v, to: out, dark: !args.contains("--light"))
+    let ok = snapshotPanel(v.environment(\.controlActiveState, .key).environment(\.lineSpace, "agents"), to: out, dark: !args.contains("--light"))
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }
