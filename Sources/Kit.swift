@@ -799,26 +799,7 @@ extension KitSwitchRow where Extra == EmptyView, Slot == EmptyView {
     }
 }
 
-// ── Segmented choice, slider ────────────────────────────────────────────────
-
-/// A choice of two or three words that fills the control column, tinted in the line colour.
-struct KitSegment<ID: Hashable>: View {
-    let options: [(id: ID, label: String)]
-    let selection: Binding<ID>
-    /// Keeps the width its words need, for a choice that is wider than a switch's column; off, it fills the column.
-    var natural = false
-    @Environment(\.look) private var look
-    @Environment(\.lineSpace) private var lineSpace
-
-    var body: some View {
-        let picker = Picker("", selection: selection) {
-            ForEach(options.indices, id: \.self) { Text(options[$0].label).tag(options[$0].id) }
-        }
-        .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
-        .tint(look.line(lineSpace).color)
-        if natural { picker.fixedSize() } else { picker.frame(maxWidth: .infinity) }
-    }
-}
+// ── Slider ──────────────────────────────────────────────────────────────────
 
 /// A 0 to 1 slider in the line colour; with `ruler` a row of ticks under the track, drawn once.
 struct KitSlider: View {
@@ -1143,8 +1124,8 @@ struct KitGallery: View {
             KitCard {
                 VStack(spacing: 0) {
                     KitRow(mark: .symbol("lock.shield"), name: "Seats", state: nil,
-                           control: { KitSegment(options: [("prefer", "Prefer"), ("allow", "Allow"), ("block", "Block")],
-                                                 selection: $choice) })
+                           control: { KitChoice(title: "Seats", words: ["prefer", "allow", "block"], value: $choice, width: PT.control) })
+                        .controlWidth(PT.control)
                     KitRule()
                     KitRow(mark: .symbol("sun.max.fill"), name: "Built-in display", state: KitState("\(Int(level * 100))%"),
                            control: { KitSlider(value: $level) })

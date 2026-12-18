@@ -164,17 +164,8 @@ struct WhenPanel: View {
             Text(title).font(.sb(12, weight: .semibold))
             if choices.count > 1 {
                 // The same rule as every other choice: up to three side by side, more in a menu.
-                if choices.count <= PolicyItem.maxSegments {
-                    Picker("", selection: $choice) {
-                        ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().sbControlSize(.small)
-                } else {
-                    Picker("", selection: $choice) {
-                        ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-                    }
-                    .pickerStyle(.menu).labelsHidden().sbControlSize(.small)
-                }
+                KitChoice(title: title, options: choices.enumerated().map { ($0.offset, $0.element, Names.optionIcon($0.element)) },
+                          value: $choice, menu: choices.count > PolicyItem.maxSegments)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(presets) { p in

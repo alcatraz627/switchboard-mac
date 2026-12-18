@@ -1272,7 +1272,9 @@ struct SystemRowView: View, Equatable {
             // Up to three words sit side by side; more than that is a menu, as a policy's choices are.
             let pick = Binding(get: { row.selected }, set: { row.onChoose?($0) })
             if choices.count <= PolicyItem.maxSegments {
-                KitSegment(options: choices.enumerated().map { (id: $0.offset, label: $0.element) }, selection: pick, natural: true)
+                KitChoice(title: row.label,
+                          options: choices.enumerated().map { ($0.offset, $0.element, Names.optionIcon($0.element, fallback: row.icon ?? "circle")) },
+                          value: pick)
                     .disabled(!row.enabled)
             } else {
                 Picker("", selection: pick) {
@@ -1603,9 +1605,8 @@ struct PolicyRowContent: View, Equatable {
                 KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
                        pending: pendingChange?.since,
                        control: {
-                           KitSegment(options: opts.map { (id: $0, label: word(.text($0))) },
-                                      selection: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
-                                      natural: true)
+                           KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
+                                     width: PT.control)
                                .allowsHitTesting(pendingChange == nil)
                        },
                        slot: { clockSlot })
@@ -2635,15 +2636,12 @@ struct ScopedSearch: View {
         // SearchField brings its own outer padding; the picker matches its edges.
         VStack(spacing: 4) {
             if !scopeOnly { SearchField(text: Binding(get: { store.queries[id] ?? "" }, set: { store.queries[id] = $0 }), prompt: prompt) }
-            Picker("", selection: Binding(get: { store.queries[id + "::scope"] ?? "all" },
-                                          set: { store.queries[id + "::scope"] = $0 })) {
-                Text("All").tag("all")
-                Text("Everywhere").tag("everywhere")
-                Text("One project").tag("project")
+            HStack(spacing: 0) {
+                KitChoice(title: "Scope", options: [("all", "All", Names.optionIcon("All")), ("everywhere", "Everywhere", Names.optionIcon("Everywhere")),
+                                                    ("project", "One project", Names.optionIcon("One project"))],
+                          value: Binding(get: { store.queries[id + "::scope"] ?? "all" }, set: { store.queries[id + "::scope"] = $0 }))
+                Spacer(minLength: 0)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .sbControlSize(.small)
             .padding(.horizontal, PT.gap)
         }
     }

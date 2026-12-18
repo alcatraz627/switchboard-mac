@@ -381,8 +381,8 @@ struct KeepwarmBoard: View {
                     hours(before, after)
                     KitRule()
                     KitRow(name: "All of them for", failure: store.failure.map { f in KitFailure(message: f, dismiss: { store.failure = nil }) }, control: {
-                        KitSegment(options: [(0, "Usual"), (60, "1h"), (180, "3h"), (360, "6h"), (720, "12h")], selection: Binding(
-                            get: { span(lanes) }, set: { m in store.keep(lanes.map(\.session), m == 0 ? nil : m, knobs: knobs) }))
+                        KitChoice(title: "All of them for", options: [(0, "Usual", "equal"), (60, "1h", "clock"), (180, "3h", "clock"), (360, "6h", "clock"), (720, "12h", "clock")], value: Binding(
+                            get: { span(lanes) }, set: { m in store.keep(lanes.map(\.session), m == 0 ? nil : m, knobs: knobs) }), width: sc(248))
                     }).controlWidth(sc(248))
                 }
             }

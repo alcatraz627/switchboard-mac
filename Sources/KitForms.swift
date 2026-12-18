@@ -53,47 +53,99 @@ struct FormTitle: View {
     }
 }
 
-struct FormChoice<ID:Hashable>: View {
+/// A choice of two or three named values, each with its icon; four or more go in a menu.
+/// The chosen one takes the space's line colour and no other tone, so the control reads the
+/// same whatever the words mean. With `width` it is the row form: options of equal width fill
+/// that width, and when the words do not fit the unchosen ones shrink to their icons. Without
+/// it, the editor form keeps the width its words need. A `menu` or more than four options
+/// (unless `width` is set) draws one capsule that opens a list.
+struct KitChoice<ID:Hashable>: View {
     let title:String
     let options:[(ID,String,String)]
     @Binding var value:ID
     /// Words too long to stand side by side go in a menu however few there are.
     var menu = false
+    /// The width of the row form; nil draws the editor form at its natural width.
+    var width:CGFloat?
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
+    @Environment(\.isEnabled) var enabled
+
+    var body: some View {
+        Group {
+            if menu || (width == nil && options.count > 4) { menuForm }
+            else if let width {
+                ViewThatFits(in:.horizontal) {
+                    track(spread:true,collapsed:false)
+                    track(spread:true,collapsed:true)
+                }.frame(width:width)
+            } else { track(spread:false,collapsed:false) }
+        }.opacity(enabled ? 1 : 0.45)
+    }
+
+    private func track(spread:Bool,collapsed:Bool) -> some View {
+        HStack(spacing:1) {
+            ForEach(options,id:\.0) { item in
+                KitChoiceOption(title:title,word:item.1,icon:item.2,selected:value == item.0,
+                                spread:spread,roomy:!spread,wordShown:!collapsed || value == item.0) {
+                    if value != item.0 { value = item.0 }
+                }
+            }
+        }.padding(1).background(.primary.opacity(0.045),in:Capsule()).fixedSize(horizontal:!spread,vertical:true)
+    }
+
+    private var menuForm: some View {
+        let chosen = options.first { $0.0 == value }
+        return Menu {
+            ForEach(options,id:\.0) { item in
+                Button { value = item.0 } label: { Label(item.1,systemImage:item.0 == value ? "checkmark" : item.2) }
+            }
+        } label: {
+            HStack(spacing:sc(5)) {
+                Image(systemName:chosen?.2 ?? "list.bullet").font(.sbIcon(10)).foregroundStyle(look.line(space).color)
+                Text(chosen?.1 ?? title).font(.sb(11.5,weight:.medium))
+                Image(systemName:"chevron.up.chevron.down").font(.sbIcon(8,weight:.semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal,sc(8)).frame(height:sc(24)).background(.primary.opacity(0.06),in:Capsule())
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(title)
+    }
+}
+
+/// One option of a `KitChoice`: its icon and word, filled with the line colour when chosen.
+private struct KitChoiceOption: View {
+    let title, word, icon:String
+    let selected, spread, roomy, wordShown:Bool
+    let pick:()->Void
+    @State private var over = false
+    @Environment(\.look) var look
+    @Environment(\.lineSpace) var space
+
     var body: some View {
         let ink = look.line(space).color
-        if menu || options.count > 4 {
-            Menu {
-                ForEach(options,id:\.0) { item in
-                    Button { value = item.0 } label: { Label(item.1,systemImage:item.0 == value ? "checkmark" : item.2) }
+        Button(action:pick) {
+            HStack(spacing:sc(roomy ? 4 : 3)) {
+                Image(systemName:icon).font(.sbIcon(roomy ? 11 : 10)).foregroundStyle(selected ? ink : Color.secondary)
+                if wordShown {
+                    Text(word).font(.sb(roomy ? 11.5 : 11,weight:.medium)).fixedSize()
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
                 }
-            } label: {
-                let chosen = options.first { $0.0 == value }
-                HStack(spacing:sc(5)) {
-                    Image(systemName:chosen?.2 ?? "list.bullet").foregroundStyle(ink)
-                    Text(chosen?.1 ?? title)
+            }
+            .padding(.horizontal,sc(roomy ? 5 : 3)).frame(minWidth:roomy ? sc(56) : nil,minHeight:sc(24))
+            .frame(maxWidth:spread ? .infinity : nil)
+            .background(selected ? ink.opacity(0.17) : over ? look.cardHover.color : Color.clear,in:Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(KitPressStyle(radius:sc(12))).onHover { over = $0 }.help(word)
+            .accessibilityLabel(title+" "+word).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
 
-                }.padding(.horizontal,sc(7)).frame(height:sc(23)).background(.primary.opacity(0.06),in:Capsule())
-            }.menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-                .padding(.horizontal,sc(4)).frame(minHeight:sc(23)).background(.primary.opacity(0.05),in:Capsule())
-        } else {
-            HStack(spacing:1) {
-                ForEach(options,id:\.0) { item in
-                    let selected = value == item.0
-                    Button { if !selected { value = item.0 } } label: {
-                        HStack(spacing:sc(3)) {
-                            Image(systemName:item.2).font(.sbIcon(10))
-                            Text(item.1).font(.sb(11,weight:.medium)).fixedSize().help(Text(item.1))
-                        }.padding(.horizontal,sc(5)).frame(minHeight:sc(21))
-                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                            .background(ink.opacity(selected ? 0.17 : 0),in:Capsule())
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(title+" "+item.1)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }.padding(1).background(.primary.opacity(0.045),in:Capsule()).fixedSize()
-        }
+typealias FormChoice<ID:Hashable> = KitChoice<ID>
+
+extension KitChoice where ID == String {
+    /// A choice among stored words (a policy's options), each drawn with its icon from `Names.optionIcons`.
+    init(title:String,words:[String],value:Binding<String>,menu:Bool = false,width:CGFloat? = nil,fallbackIcon:String = "circle") {
+        self.init(title:title,options:words.map { ($0,PolicyWords.word(.text($0)),Names.optionIcon($0,fallback:fallbackIcon)) },
+                  value:value,menu:menu,width:width)
     }
 }
 

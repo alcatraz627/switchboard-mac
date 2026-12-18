@@ -327,13 +327,7 @@ struct DraftRow: View {
                            put(.text(opts[min(opts.count - 1, max(0, (opts.firstIndex(of: shown.cli) ?? 0) + by))]))
                        }), mark: mark, name: title, detail: was, detailLines: 2, indent: indent,
                        control: {
-                           if item.key == "ops.subagent_model" {
-                               FormChoice(title:title,options:opts.map { ($0,PolicyWords.word(.text($0)),$0 == "haiku" ? "leaf" : $0 == "sonnet" ? "text.quote" : "music.note") },
-                                          value:Binding(get:{shown.cli},set:{put(.text($0))}))
-                           } else {
-                           KitSegment(options: opts.map { (id: $0, label: PolicyWords.word(.text($0))) },
-                                      selection: Binding(get: { shown.cli }, set: { put(.text($0)) }), natural: true)
-                           }
+                           KitChoice(title:title,words:opts,value:Binding(get:{shown.cli},set:{put(.text($0))}),width:PT.control)
                        })
                     .wrapsName().changedDot(changed ? "Not applied yet" : nil).controlWidth(PT.control)
             case .hours:

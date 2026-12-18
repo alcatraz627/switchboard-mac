@@ -605,11 +605,8 @@ struct DevicePicker: View {
     @Binding var phone: Bool
 
     var body: some View {
-        Picker("", selection: $phone) {
-            Text("This Mac").tag(false)
-            Text("Phone").tag(true)
-        }
-        .pickerStyle(.segmented).labelsHidden().sbControlSize(.small).fixedSize()
+        KitChoice(title: "Device", options: [(false, "This Mac", Names.optionIcon("This Mac")), (true, "Phone", Names.optionIcon("Phone"))],
+                  value: $phone)
     }
 }
 

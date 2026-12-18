@@ -155,7 +155,16 @@ enum Names {
         "max": "flame", "small": "rectangle.compress.vertical", "large": "rectangle.expand.vertical",
         "finish": "flag.checkered", "hold": "pause.circle", "stop": "stop.circle",
         "through": "arrow.right.circle", "overnight": "moon.stars",
+        "once": "1.circle", "every day": "sun.max", "every week": "calendar", "every month": "calendar.badge.clock",
+        "contacts": "person.crop.circle", "everyone": "person.3", "this mac": "laptopcomputer", "phone": "iphone",
+        "all": "square.stack.3d.up", "everywhere": "globe", "one project": "folder",
     ]
+    /// The icon for an option word, however it is spelled on screen ("To Block" and "Block" read the same);
+    /// `fallback` for a word the table does not know, so no option is ever drawn bare.
+    static func optionIcon(_ word: String, fallback: String = "circle") -> String {
+        let key = word.lowercased()
+        return optionIcons[key] ?? optionIcons[key.hasPrefix("to ") ? String(key.dropFirst(3)) : key] ?? fallback
+    }
     /// A setting's line under its name, only where it adds what the name does not say. No entry, no line.
     static let policySubtitles: [String: String] = [
         "gates.prose_smell": "AI-sounding replies", "gh.commit_add_list": "4+ paths",

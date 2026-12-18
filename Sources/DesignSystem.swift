@@ -235,8 +235,8 @@ struct DesignSystemPage: View {
                     HStack(spacing: sc(6)) { KitToggle(isOn: $on); KitToggle(isOn: $off); KitToggle(isOn: $on, disabled: true); KitToggle(isOn: $on, locked: true) }
                 }
                 KitRule()
-                part("KitSegment", "three choices") {
-                    KitSegment(options: [("prefer", "Prefer"), ("allow", "Allow"), ("block", "Block")], selection: $choice)
+                part("KitChoice", "three words in a row") {
+                    KitChoice(title: "Seats", words: ["prefer", "allow", "block"], value: $choice, width: PT.control)
                 }
                 KitRule()
                 part("KitSlider", "with its ruler") { KitSlider(value: $level, ruler: true) }
@@ -251,7 +251,7 @@ struct DesignSystemPage: View {
                 KitRule()
                 part("KitCopyLine", "a command to copy") { KitCopyLine(text: "svc need redis") }
                 KitRule()
-                part("FormChoice", "the rule editor's choice") {
+                part("KitChoice", "the rule editor's form") {
                     FormChoice(title: "Answer", options: [("less", "Less", "minus"), ("usual", "Usual", "equal"), ("more", "More", "plus")], value: $answer)
                 }
                 KitRule()

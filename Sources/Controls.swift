@@ -546,9 +546,8 @@ struct ControlCards: View {
 
     @ViewBuilder private var airDrop: some View {
         if let current = mac.air {
-            Picker("AirDrop", selection: Binding(get: { current }, set: { request(.air($0)) })) {
-                ForEach(AirMode.allCases, id: \.rawValue) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().disabled(controls.busy.contains("air"))
+            KitChoice(title: "AirDrop", options: AirMode.allCases.map { ($0, $0.title, Names.optionIcon($0.title)) },
+                      value: Binding(get: { current }, set: { request(.air($0)) })).disabled(controls.busy.contains("air"))
              .choiceSteps("airdrop-choices", card) { by in
                  if let now = controls.mac.air, let mode = stepped(AirMode.allCases, from: now, by: by) { request(.air(mode)) }
              }
