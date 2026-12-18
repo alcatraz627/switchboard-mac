@@ -1147,31 +1147,34 @@ struct SystemRowView: View, Equatable {
         let failed = failure.map { f in
             KitFailure(message: f, retry: row.isSwitch ? { flip(to: !row.isOn) } : nil, dismiss: { failure = nil })
         }
-        var r = KitRow(key: "sys-" + (row.key ?? row.label) + "-\(Int(indent))", keys: keyActions,
-                       mark: deviceIcon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
-                       detail: detail, detailLines: row.noteLines, state: stateWord, note: timerNote,
-                       failure: failed, pending: pendingSince, indent: indent > 0, below: progressTrack,
-                       control: { controlView }, slot: { slotButtons })
-            .noteUnderName().copying(row.copies)
-            .wrapsName(!row.labelIsName)
-            .struckThrough(row.struck)
-            .dimmedName(row.isSwitch && !row.enabled)
-            .selectableText(readOnly)
-            .slotAlwaysShown(slotStaysVisible)
-            .withoutControl(!hasControlColumn)
-            .slotMinWidth(columns.slot)
-        if row.choices != nil { r = r.controlWidth(PT.control) }
-        if opens {
-            r = r.trailing(Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold))
-                .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: si(12)))
-        } else if let menu = row.menu {
-            r = r.trailing(Button { menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) } label: {
-                Image(systemName: "chevron.down").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
-                    .frame(width: si(12))
-            }.buttonStyle(.plain))
-        } else if columns.tail {
-            r = r.trailing(Color.clear.frame(width: si(12), height: 0))
-        }
+        var r = KitSettingRow(key: "sys-" + (row.key ?? row.label) + "-\(Int(indent))", keys: keyActions,
+                              mark: deviceIcon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
+                              subtitle: detail, subtitleLines: row.noteLines, state: stateWord, note: timerNote,
+                              failure: failed, pending: pendingSince, indent: indent > 0, below: progressTrack,
+                              control: { controlView }, slot: { slotButtons })
+            .tuned { base in
+                var t = base.copying(row.copies)
+                    .wrapsName(!row.labelIsName)
+                    .struckThrough(row.struck)
+                    .dimmedName(row.isSwitch && !row.enabled)
+                    .selectableText(readOnly)
+                    .slotAlwaysShown(slotStaysVisible)
+                    .withoutControl(!hasControlColumn)
+                    .slotMinWidth(columns.slot)
+                if row.choices != nil { t = t.controlWidth(PT.control) }
+                if opens {
+                    t = t.trailing(Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold))
+                        .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: si(12)))
+                } else if let menu = row.menu {
+                    t = t.trailing(Button { menu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) } label: {
+                        Image(systemName: "chevron.down").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                            .frame(width: si(12))
+                    }.buttonStyle(.plain))
+                } else if columns.tail {
+                    t = t.trailing(Color.clear.frame(width: si(12), height: 0))
+                }
+                return t
+            }
         return r
     }
 
@@ -1592,33 +1595,37 @@ struct PolicyRowContent: View, Equatable {
             switch item.kind {
             case .toggle(let on, let off):
                 // A permission reads Allowed / Blocked and tints a block; a plain switch reads On / Off.
-                KitSwitchRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label),
-                             isOn: Binding(get: { shown == .text(on) }, set: { store.set(item, .text($0 ? on : off)) }),
-                             permission: on == "allow", pending: pendingChange?.since, note: note, failure: failure,
-                             slot: { clockSlot })
-                    .wrapsName().changedDot(changedHelp)
+                KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
+                              value: item.value.cli, state: .switched(on: shown == .text(on), permission: on == "allow"),
+                              note: note, failure: failure, pending: pendingChange?.since,
+                              control: {
+                                  KitToggle(isOn: Binding(get: { shown == .text(on) }, set: { store.set(item, .text($0 ? on : off)) }),
+                                            locked: pendingChange != nil)
+                              },
+                              slot: { clockSlot })
+                    .changedDot(changedHelp)
             case .segmented(let opts):
-                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
-                       pending: pendingChange?.since,
-                       control: {
-                           KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
-                                     width: PT.control)
-                               .allowsHitTesting(pendingChange == nil)
-                       },
-                       slot: { clockSlot })
-                    .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
+                KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
+                              value: item.value.cli, note: note, failure: failure, pending: pendingChange?.since,
+                              control: {
+                                  KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
+                                            width: PT.control)
+                                      .allowsHitTesting(pendingChange == nil)
+                              },
+                              slot: { clockSlot })
+                    .changedDot(changedHelp).controlWidth(PT.control)
             case .menu(let opts):
-                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
-                       pending: pendingChange?.since,
-                       control: {
-                           KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
-                                     menu: true)
-                               .allowsHitTesting(pendingChange == nil)
-                       },
-                       slot: { clockSlot })
-                    .wrapsName().changedDot(changedHelp).controlWidth(PT.control)
+                KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
+                              value: item.value.cli, note: note, failure: failure, pending: pendingChange?.since,
+                              control: {
+                                  KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
+                                            menu: true)
+                                      .allowsHitTesting(pendingChange == nil)
+                              },
+                              slot: { clockSlot })
+                    .changedDot(changedHelp).controlWidth(PT.control)
             case .slider(let lo, let hi, let step, let unit):
-                KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label),
+                KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
                        state: KitState(PolicyItem.figure(dragging ? draft : numeric(shown), unit: unit, key: item.key)),
                        note: note, failure: failure, pending: pendingChange?.since,
                        control: {
@@ -1641,7 +1648,7 @@ struct PolicyRowContent: View, Equatable {
                                 }
                        },
                        slot: { clockSlot })
-                    .wrapsName().changedDot(changedHelp)
+                    .changedDot(changedHelp)
             case .hours:
                 EmptyView()   // drawn as blocks on the Pace tab
             }

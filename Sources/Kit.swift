@@ -357,6 +357,14 @@ struct KitState {
     }
 }
 
+extension KitState {
+    /// A permission reads Allowed or Blocked and tints a block; a plain switch reads On or Off.
+    static func switched(on: Bool, permission: Bool) -> KitState {
+        if permission { return on ? KitState("Allowed") : KitState("Blocked", aspect: .stop) }
+        return KitState(on ? "On" : "Off", dim: !on)
+    }
+}
+
 /// What failed under a row, with Retry when trying again could help.
 struct KitFailure {
     let message: String
@@ -467,6 +475,7 @@ struct KitRow<Control: View, Slot: View>: View {
     private var controlHidden = false
     private var slotMin: CGFloat = 0
     private var copies: String?
+    private var flashKey: String?
 
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
@@ -509,6 +518,8 @@ struct KitRow<Control: View, Slot: View>: View {
     func slotMinWidth(_ w: CGFloat) -> Self { with(\.slotMin, w) }
     /// Draws no control column although a control was passed, so the name keeps the room.
     func withoutControl(_ none: Bool = true) -> Self { with(\.controlHidden, none) }
+    /// The value the row's flash follows, for a row whose state word is not the value (a choice has none).
+    func flashing(on key: String?) -> Self { with(\.flashKey, key) }
 
     init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
          detail: String? = nil, detailLines: Int = 1, state: KitState? = nil, note: RowNote? = nil,
@@ -562,7 +573,7 @@ struct KitRow<Control: View, Slot: View>: View {
             }
         }
         .background(hover && !focused ? look.cardHover.color.opacity(0.55) : .clear)
-        .changeFlash(value: state?.text, hover: hover)
+        .changeFlash(value: flashKey ?? state?.text, hover: hover)
         .overlay(alignment: .leading) {
             if shownIndent {
                 Rectangle().fill(look.line(lineSpace).color.opacity(0.45)).frame(width: 2).padding(.leading, sc(14))
@@ -701,6 +712,48 @@ extension KitRow where Control == EmptyView, Slot == EmptyView {
     }
 }
 
+// ── Setting row ─────────────────────────────────────────────────────────────
+
+/// A row for a stored setting: its name, a subtitle under the name only when there is something
+/// to say that the name does not (no subtitle, no line), one control, a state word and a slot.
+/// Every setting on every tab is drawn with it, so a setting reads the same wherever it sits.
+/// The row's value, not a state word, drives its change flash, so a choice flashes when it is written.
+struct KitSettingRow<Control: View, Slot: View>: View {
+    private var row: KitRow<Control, Slot>
+
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         subtitle: String? = nil, subtitleLines: Int = 1, value: String? = nil, state: KitState? = nil,
+         note: RowNote? = nil, failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false,
+         below: AnyView? = nil, @ViewBuilder control: () -> Control, @ViewBuilder slot: () -> Slot) {
+        row = KitRow(key: key, keys: keys, mark: mark, name: name, detail: subtitle, detailLines: subtitleLines,
+                     state: state, note: note, failure: failure, pending: pending, indent: indent, below: below,
+                     control: control, slot: slot)
+            .noteUnderName().wrapsName().flashing(on: value)
+    }
+
+    /// Fine tuning that belongs to the row inside (a struck name, a copy line, a different control width).
+    func tuned(_ change: (KitRow<Control, Slot>) -> KitRow<Control, Slot>) -> Self {
+        var copy = self
+        copy.row = change(row)
+        return copy
+    }
+    func changedDot(_ help: String?) -> Self { tuned { $0.changedDot(help) } }
+    func controlWidth(_ w: CGFloat?) -> Self { tuned { $0.controlWidth(w) } }
+
+    var body: some View { row }
+}
+
+extension KitSettingRow where Slot == EmptyView {
+    init(key: String? = nil, keys: RowKeyActions? = nil, mark: KitMark = .none, name: String,
+         subtitle: String? = nil, subtitleLines: Int = 1, value: String? = nil, state: KitState? = nil,
+         note: RowNote? = nil, failure: KitFailure? = nil, pending: Date? = nil, indent: Bool = false,
+         below: AnyView? = nil, @ViewBuilder control: () -> Control) {
+        self.init(key: key, keys: keys, mark: mark, name: name, subtitle: subtitle, subtitleLines: subtitleLines,
+                  value: value, state: state, note: note, failure: failure, pending: pending, indent: indent,
+                  below: below, control: control, slot: { EmptyView() })
+    }
+}
+
 // ── Switch ──────────────────────────────────────────────────────────────────
 
 /// The platform switch in the space's line colour. `locked` ignores clicks while a change is still saving.
@@ -751,11 +804,7 @@ struct KitSwitchRow<Extra: View, Slot: View>: View {
         self.note = note; self.failure = failure; self.extra = extra(); self.slot = slot()
     }
 
-    private var word: KitState {
-        let on = isOn.wrappedValue
-        if permission { return on ? KitState("Allowed") : KitState("Blocked", aspect: .stop) }
-        return KitState(on ? "On" : "Off", dim: !on)
-    }
+    private var word: KitState { .switched(on: isOn.wrappedValue, permission: permission) }
 
     var body: some View {
         KitRow(key: key, keys: keys, mark: mark, name: name, detail: detail, state: word, note: note,
