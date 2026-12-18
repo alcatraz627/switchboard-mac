@@ -42,12 +42,12 @@ struct PaceNumberEditor: View, PaceFields {
     var body: some View {
         VStack(alignment:.leading,spacing:sc(5)) {
             if !base {
-                FormChoice(title:"Change aim",options:operations,value:$aim.op.defaulting("set"))
+                KitChoice(title:"Change aim",options:operations,value:$aim.op.defaulting("set"))
                     .help("Replace, adjust or bound the lower aim.")
             }
             FormLine("scope","Aim") {
                 HStack(spacing:sc(6)) {
-                    FormChoice(title:"Number",options:kinds,value:Binding(get:{aim.shape},set:reshape))
+                    KitChoice(title:"Number",options:kinds,value:Binding(get:{aim.shape},set:reshape))
                         .help("Choose where this number comes from.")
                     if aim.shape == "fixed" {
                         if aim.op == "add" {
@@ -60,7 +60,7 @@ struct PaceNumberEditor: View, PaceFields {
             }
             if aim.shape == "fixed" && aim.op == "add" {
                 FormLine("plusminus","Direction") {
-                    FormChoice(title:"Direction",options:[(false,"Add room","plus"),(true,"Cut","minus")],
+                    KitChoice(title:"Direction",options:[(false,"Add room","plus"),(true,"Cut","minus")],
                         value:Binding(get:{ (aim.value ?? 0) < 0 || (aim.value == 0 && cutZero) },set:{ cut in
                             cutZero = cut
                             aim.value = abs(aim.value ?? 0)*(cut ? -1 : 1)
@@ -69,7 +69,7 @@ struct PaceNumberEditor: View, PaceFields {
             }
             if aim.shape == "line" || aim.shape == "curve" {
                 FormLine("clock","Span") {
-                    FormChoice(title:"Span",options:base ? [("week","Whole week","calendar")] :
+                    KitChoice(title:"Span",options:base ? [("week","Whole week","calendar")] :
                         [("block","These hours","clock"),("week","Whole week","calendar")],value:$aim.basis.defaulting("week"))
                         .help("Choose when the line starts and ends.")
                 }
@@ -132,7 +132,7 @@ struct PaceNumberEditor: View, PaceFields {
         if let points = aim.points {
             HStack(spacing:sc(6)) {
                 let rise = points[points.count-1][1]-points[0][1]
-                FormChoice(title:"Shape",options:[(0,"Flat","minus"),(1,"Rising","arrow.up.right"),(-1,"Falling","arrow.down.right")],
+                KitChoice(title:"Shape",options:[(0,"Flat","minus"),(1,"Rising","arrow.up.right"),(-1,"Falling","arrow.down.right")],
                            value:Binding(get:{ rise == 0 ? 0 : rise > 0 ? 1 : -1 },set:{ slope in
                     var copy = points
                     let start = copy[0][1]
@@ -204,7 +204,7 @@ struct PaceNumberEditor: View, PaceFields {
             if let pts = aim.points {
                 ForEach(0..<(pts.count-1),id:\.self) { i in
                     FormLine("waveform.path",pts.count > 2 ? "Segment \(i+1)" : "Between values") {
-                        FormChoice(title:"Easing",options:[("straight","Straight","line.diagonal"),("round","Round the bends","waveform.path")],value:easing(i,pts.count-1))
+                        KitChoice(title:"Easing",options:[("straight","Straight","line.diagonal"),("round","Round the bends","waveform.path")],value:easing(i,pts.count-1))
                             .help("Soften both ends of this segment.")
                     }
                 }
@@ -290,7 +290,7 @@ struct PaceRuleEditor: View, PaceFields {
                 }
             }
             FormLine("gauge.with.dots.needle.50percent","Pressure") {
-                FormChoice(title:"Pressure",options:[(0.0,"Inherit","arrow.down"),(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
+                KitChoice(title:"Pressure",options:[(0.0,"Inherit","arrow.down"),(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
                            value:Binding(get:{rule.slowdown?.power ?? 0},set:changePower))
                     .help("Keep or replace the lower pressure curve.")
             }
@@ -372,7 +372,7 @@ struct ScheduleFields: View {
     }
     @ViewBuilder var hours:some View {
         HStack(spacing:sc(4)) {
-            FormChoice(title:"Hours",options:[(true,"Hours","clock"),(false,"All day","sun.max")],
+            KitChoice(title:"Hours",options:[(true,"Hours","clock"),(false,"All day","sun.max")],
                        value:Binding(get:{when.hours != nil},set:{when.hours = $0 ? ["08:00","20:00"] : nil}))
             if when.hours != nil {
                 clock(0,"Starts")

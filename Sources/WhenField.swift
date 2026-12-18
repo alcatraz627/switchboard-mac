@@ -37,7 +37,7 @@ struct WhenField: View {
                 }
                 let fraction = Double(m.number)/100
                 HStack(spacing:sc(4)) {
-                    FormChoice(title:"Usage",options:[("lt","Below","lessthan"),("gt","Above","greaterthan"),("gte","At least","greaterequal")],value:Binding(
+                    KitChoice(title:"Usage",options:[("lt","Below","lessthan"),("gt","Above","greaterthan"),("gte","At least","greaterequal")],value:Binding(
                         get:{m.gt != nil ? "gt" : m.lt == nil ? "gte" : "lt"},
                         set:comparison))
                     FormSpan(start:m.lt == nil ? fraction : 0,end:m.lt == nil ? 1 : fraction,
@@ -60,7 +60,7 @@ struct WhenField: View {
                     }
                     Spacer()
                     let available = (readings[r.id]?.reset ?? .distantPast) > now
-                    FormChoice(title:"Repeat",options:[(true,"Each reset","repeat"),(false,"Next reset only","1.circle")],value:Binding(get:{ r.bound == nil },set:{ repeatIt in
+                    KitChoice(title:"Repeat",options:[(true,"Each reset","repeat"),(false,"Next reset only","1.circle")],value:Binding(get:{ r.bound == nil },set:{ repeatIt in
                         guard repeatIt || available else { return }
                         var next = r
                         next.bound = repeatIt ? nil : readings[r.id]?.reset
@@ -74,7 +74,7 @@ struct WhenField: View {
                 let step = short ? 30.0 : 360.0
                 let cycle = short ? 300.0 : 10080.0
                 HStack {
-                    FormChoice(title:"Test",options:[("before","Until","arrow.left"),("from","From","arrow.right")],
+                    KitChoice(title:"Test",options:[("before","Until","arrow.left"),("from","From","arrow.right")],
                         value:Binding(get:{r.test},set:{ term.reset?.test = $0 })).disabled(r.bound != nil)
                     FormDial(key:key,title:"Time from the reset",value:early,range:-limit...limit,step:step,span:true,integral:true,width:112)
                     Text(r.offset_s > 0 ? "after reset" : "before reset").foregroundStyle(.secondary).fixedSize()
@@ -118,10 +118,10 @@ struct WhenField: View {
             }
             if let a = term.account {
                 HStack(spacing:sc(6)) {
-                    FormChoice(title:"Account",options:[(true,"Signed in as","person.crop.circle.badge.checkmark"),(false,"Any but","person.crop.circle.badge.xmark")],
+                    KitChoice(title:"Account",options:[(true,"Signed in as","person.crop.circle.badge.checkmark"),(false,"Any but","person.crop.circle.badge.xmark")],
                                value:Binding(get:{ a.match != nil },set:{ term.account = WhenAccount(match:$0 ? a.id : nil,except:$0 ? nil : a.id,name:a.name) }))
                     let known = accounts.contains { $0.id == a.id } ? accounts : [WhenSignedIn(id:a.id,name:a.name ?? "Another account")]+accounts
-                    FormChoice(title:"Account",options:known.map { ($0.id,WhenAccount.short[$0.id] ?? $0.name,"person.crop.circle") },value:Binding(get:{ a.id },set:{ id in
+                    KitChoice(title:"Account",options:known.map { ($0.id,WhenAccount.short[$0.id] ?? $0.name,"person.crop.circle") },value:Binding(get:{ a.id },set:{ id in
                         let name = known.first { $0.id == id }?.name
                         term.account = WhenAccount(match:a.match == nil ? nil : id,except:a.match == nil ? id : nil,name:name)
                     }),menu:true)
@@ -147,7 +147,7 @@ struct WhenField: View {
         }.padding(.horizontal,sc(6)).padding(.vertical,sc(4))
     }
     func meter(_ id:String,_ set:@escaping (String)->Void) -> some View {
-        FormChoice(title:"Meter",options:WhenReading.meters.map { ($0.0,$0.1,"gauge.with.dots.needle.33percent") },
+        KitChoice(title:"Meter",options:WhenReading.meters.map { ($0.0,$0.1,"gauge.with.dots.needle.33percent") },
                    value:Binding(get:{id},set:set)).help("Which limit to follow")
     }
 }

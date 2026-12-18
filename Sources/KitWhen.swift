@@ -198,7 +198,7 @@ struct WhenControl: View {
                         FormDial(key:id+"-answer",title:"Answer",value:Binding(get:{Double(choice.wrappedValue) ?? 0},set:{choice.wrappedValue = PolicyValue.number($0).cli}),
                                  range:number.range,step:number.step,unit:number.unit,integral:true,helpText:"Value when this rule wins")
                     } else {
-                        FormChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.icon) },value:choice)
+                        KitChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.icon) },value:choice)
                             .help(Text("Value when this rule wins. "+(choices.first { $0.id == rule.value }?.help ?? "")))
                     }
                     KitToggle(isOn:Binding(get:{on},set:{enable(rule,$0)})).accessibilityLabel("Rule \(i+1)")

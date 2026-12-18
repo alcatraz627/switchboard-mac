@@ -53,7 +53,7 @@ struct PaceTab: View {
                         if let legacy = plan.legacy {
                             Text(legacy.mode == "overnight" ? "In blocks" : legacy.mode.capitalized).font(PT.label)
                         } else {
-                            FormChoice(title:"Mode",options:[("off","Off","pause"),("in_blocks","In blocks","clock"),("always","Always","infinity")],
+                            KitChoice(title:"Mode",options:[("off","Off","pause"),("in_blocks","In blocks","clock"),("always","Always","infinity")],
                                        value:Binding(get:{plan.mode ?? "off"},set:{ mode in store.edit { $0.mode = mode } }))
                                 .help("Always includes gaps. Off pauses weekly pressure.")
                         }
@@ -95,7 +95,7 @@ struct PaceTab: View {
     }
     var rangeControls: some View {
         HStack(spacing:sc(6)) {
-            FormChoice(title:"Show",options:[("Day","Day","sun.max"),("Days","Days","square.stack"),("Week","Week","calendar")],
+            KitChoice(title:"Show",options:[("Day","Day","sun.max"),("Days","Days","square.stack"),("Week","Week","calendar")],
                        value:Binding(get:{store.zoom},set:{store.zoom = $0; store.preview()}))
                 .help("Show dates or the full reset week.")
             Spacer(minLength:0)
@@ -279,7 +279,7 @@ struct PaceTab: View {
                         }
                     }
                     FormLine("waveform.path","Pressure") {
-                        FormChoice(title:"Pressure",options:[(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
+                        KitChoice(title:"Pressure",options:[(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
                             value:Binding(get:{base.slowdown.power ?? 1},set:{ n in store.edit { $0.base?.slowdown.power = n } }))
                             .help("Choose how quickly reminders become frequent.")
                     }

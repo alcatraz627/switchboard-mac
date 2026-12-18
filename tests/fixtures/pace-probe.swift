@@ -546,7 +546,7 @@ func runWhenFixtures() throws {
                     HStack {
                         FormDays(days:.constant(i == 4 ? [] : i == 3 ? nil : Array(PaceWhen.days.prefix(5))),reset:week,zone:.current,over:i == 1 ? 3 : nil)
                         Spacer()
-                        FormChoice(title:"Hours",options:[(true,"Hours","clock"),(false,"All day","sun.max")],value:.constant(i != 4))
+                        KitChoice(title:"Hours",options:[(true,"Hours","clock"),(false,"All day","sun.max")],value:.constant(i != 4))
                     }
                     HStack {
                         FormDial(key:"from\(i)",title:"From",value:.constant(i == 3 ? 0 : 1230),range:0...1439,step:30,clock:true,over:i == 1,input:i == 2 ? "22:47" : nil)

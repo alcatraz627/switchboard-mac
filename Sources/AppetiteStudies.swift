@@ -152,10 +152,8 @@ struct AppetiteStudy: View {
                     HStack {
                         if topic == "Fable" { Text("Any task").font(PT.title) }
                         else {
-                            Picker("Task",selection:$reviewOnly) {
-                                Text("Reviews").tag(true)
-                                Text("Any task").tag(false)
-                            }.labelsHidden().fixedSize().help("Choose when to prefer this model")
+                            KitChoice(title:"Task",options:[(true,"Reviews","checkmark.seal"),(false,"Any task","infinity")],value:$reviewOnly)
+                                .help("Choose when to prefer this model")
                         }
                         Spacer()
                         Text(effective(topic)+" "+topic).font(PT.label)

@@ -546,7 +546,7 @@ struct AppetiteTab: View {
         if l.rules.isEmpty && store.board == nil {
         KitRow(key: "lean-when-" + l.id, mark: .symbol("clock"), name: "Applies", indent: true, control: {
             HStack(spacing: sc(6)) {
-                FormChoice(title:"Applies",options:[("always","Always","infinity"),("above","Above","greaterthan"),("until","Until","clock")],
+                KitChoice(title:"Applies",options:[("always","Always","infinity"),("above","Above","greaterthan"),("until","Until","clock")],
                            value: Binding(get: { kind(l.when) }, set: { w in
                                withAnimation(Motion.slow) {
                                    edit(about) { $0.when = w == "above" ? .above(meter: "week", pct: 80) : w == "until" ? .until(Date().addingTimeInterval(86400)) : .always }

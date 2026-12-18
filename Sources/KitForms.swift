@@ -139,8 +139,6 @@ private struct KitChoiceOption: View {
     }
 }
 
-typealias FormChoice<ID:Hashable> = KitChoice<ID>
-
 extension KitChoice where ID == String {
     /// A choice among stored words (a policy's options), each drawn with its icon from `Names.optionIcons`.
     init(title:String,words:[String],value:Binding<String>,menu:Bool = false,width:CGFloat? = nil,fallbackIcon:String = "circle") {

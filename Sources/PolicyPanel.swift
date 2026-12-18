@@ -1277,14 +1277,10 @@ struct SystemRowView: View, Equatable {
                           value: pick)
                     .disabled(!row.enabled)
             } else {
-                Picker("", selection: pick) {
-                    ForEach(Array(choices.enumerated()), id: \.offset) { i, c in Text(c).tag(i) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .sbControlSize(.small)
-                .fixedSize()
-                .disabled(!row.enabled)
+                KitChoice(title: row.label,
+                          options: choices.enumerated().map { ($0.offset, $0.element, Names.optionIcon($0.element, fallback: row.icon ?? "circle")) },
+                          value: pick, menu: true)
+                    .disabled(!row.enabled)
             }
         } else if row.isSwitch {
             let shown = pendingFlip?.target ?? row.isOn
@@ -1615,14 +1611,9 @@ struct PolicyRowContent: View, Equatable {
                 KitRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), note: note, failure: failure,
                        pending: pendingChange?.since,
                        control: {
-                           Picker("", selection: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) })) {
-                               ForEach(opts, id: \.self) { Text(word(.text($0))).tag($0) }
-                           }
-                           .pickerStyle(.menu)
-                           .labelsHidden()
-                           .sbControlSize(.small)
-                           .fixedSize()
-                           .allowsHitTesting(pendingChange == nil)
+                           KitChoice(title: item.label, words: opts, value: Binding(get: { shown.cli }, set: { store.set(item, .text($0)) }),
+                                     menu: true)
+                               .allowsHitTesting(pendingChange == nil)
                        },
                        slot: { clockSlot })
                     .wrapsName().changedDot(changedHelp).controlWidth(PT.control)

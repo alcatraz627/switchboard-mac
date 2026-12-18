@@ -252,7 +252,7 @@ struct DesignSystemPage: View {
                 part("KitCopyLine", "a command to copy") { KitCopyLine(text: "svc need redis") }
                 KitRule()
                 part("KitChoice", "the rule editor's form") {
-                    FormChoice(title: "Answer", options: [("less", "Less", "minus"), ("usual", "Usual", "equal"), ("more", "More", "plus")], value: $answer)
+                    KitChoice(title: "Answer", options: [("less", "Less", "minus"), ("usual", "Usual", "equal"), ("more", "More", "plus")], value: $answer)
                 }
                 KitRule()
                 part("FormDial", "a number to step") { FormDial(key: "ds-dial", title: "Threshold", value: $dial, range: 0...100, unit: "%", integral: true) }
