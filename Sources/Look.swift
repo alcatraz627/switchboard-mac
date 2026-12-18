@@ -131,34 +131,29 @@ enum Names {
     static let rowNotes: [String: String] = [
         "up to 3 sessions, bypass mode": "3 sessions, bypass",
     ]
-    /// The icon each option word of a choice wears, and the aspect its icon takes when chosen
-    /// (nil follows the line colour). Off and block never share an icon.
-    static let optionIcons: [String: (icon: String, tone: Aspect?)] = [
-        "off": ("minus.circle", .idle), "nudge": ("bell", .caution), "warn": ("exclamationmark.triangle", .caution),
-        "block": ("hand.raised.fill", .stop), "enforce": ("lock.fill", .stop), "allow": ("checkmark.circle", .clear),
-        "ask": ("questionmark.circle", .caution), "prefer": ("star", .clear), "on": ("checkmark.circle", .clear),
-        "smart": ("wand.and.stars", nil), "always": ("infinity", nil), "never": ("nosign", .idle),
-        "lean": ("hare", nil), "balanced": ("scalemass", nil), "thorough": ("tortoise", nil),
-        "haiku": ("leaf", nil), "sonnet": ("text.quote", nil), "opus": ("music.note", nil),
-        "less": ("minus", nil), "usual": ("equal", nil), "more": ("plus", nil),
-        "encourage": ("hand.thumbsup", .clear), "luna": ("moon", nil), "sol": ("sun.max", nil), "astra": ("sparkles", nil),
-        "low": ("gauge.with.dots.needle.0percent", nil), "medium": ("gauge.with.dots.needle.33percent", nil),
-        "high": ("gauge.with.dots.needle.67percent", nil), "xhigh": ("gauge.with.dots.needle.100percent", nil),
-        "max": ("flame", nil), "small": ("rectangle.compress.vertical", nil), "large": ("rectangle.expand.vertical", nil),
-        "finish": ("flag.checkered", nil), "hold": ("pause.circle", .caution), "stop": ("stop.circle", .stop),
-        "through": ("arrow.right.circle", nil), "overnight": ("moon.stars", nil),
+    /// The icon each option word of a choice wears; a chosen one takes the line colour like
+    /// the rest of the choice. Off and block never share an icon.
+    static let optionIcons: [String: String] = [
+        "off": "minus.circle", "nudge": "bell", "warn": "exclamationmark.triangle",
+        "block": "hand.raised.fill", "enforce": "lock.fill", "allow": "checkmark.circle",
+        "ask": "questionmark.circle", "prefer": "star", "on": "checkmark.circle",
+        "smart": "wand.and.stars", "always": "infinity", "never": "nosign",
+        "lean": "hare", "balanced": "scalemass", "thorough": "tortoise",
+        "haiku": "leaf", "sonnet": "text.quote", "opus": "music.note",
+        "less": "minus", "usual": "equal", "more": "plus",
+        "encourage": "hand.thumbsup", "luna": "moon", "sol": "sun.max", "astra": "sparkles",
+        "low": "gauge.with.dots.needle.0percent", "medium": "gauge.with.dots.needle.33percent",
+        "high": "gauge.with.dots.needle.67percent", "xhigh": "gauge.with.dots.needle.100percent",
+        "max": "flame", "small": "rectangle.compress.vertical", "large": "rectangle.expand.vertical",
+        "finish": "flag.checkered", "hold": "pause.circle", "stop": "stop.circle",
+        "through": "arrow.right.circle", "overnight": "moon.stars",
     ]
-    /// A setting's terse line under its name: what it does, in 26 characters or fewer.
+    /// A setting's line under its name, only where it adds what the name does not say. No entry, no line.
     static let policySubtitles: [String: String] = [
-        "gates.prose_smell": "Holds AI-sounding replies", "gh.commit_no_ai_signature": "No AI sign-off in commits",
-        "gh.commit_index": "Keeps your staged files", "gh.commit_add_list": "Flags 4+ path adds",
-        "gh.push_actions_budget": "Actions under 20% budget", "gh.commit_package_tarball": "No .tgz in commits",
-        "gh.tidy_destructive_git": "Force push, reset, clean", "gh.tidy_worktree_place": "New worktrees in _wt/",
-        "gh.pr_local_review": "Review before opening PR", "gh.pr_title_tags": "Adds the repo's tags",
-        "gh.gh_attribution": "Your line on GitHub posts", "gh.gh_prose": "Plain, short GitHub text",
-        "gh.pr_screenshots": "UI changes show a picture", "gh.pr_body_shape": "No verdict lines, no wraps",
-        "gh.use_gcc_gh": "Names the gcc-gh verb", "gh.wait_foreground": "No turn held on reviews",
-        "gh.merge_verdict": "Merges need CLEAR status", "gh.merge_who": "Agents merge listed repos",
+        "gates.prose_smell": "AI-sounding replies", "gh.commit_add_list": "4+ paths",
+        "gh.push_actions_budget": "Under 20%", "gh.tidy_destructive_git": "Force push, reset, clean",
+        "gh.gh_attribution": "On GitHub posts", "gh.pr_screenshots": "On UI changes",
+        "gh.pr_body_shape": "No verdicts, no wraps", "gh.merge_who": "Listed repos",
     ]
     /// The mark a policy row wears wherever it is drawn. The two Codex review lanes each have one
     /// icon, so a quick and a premium review read apart at a glance on every tab.
