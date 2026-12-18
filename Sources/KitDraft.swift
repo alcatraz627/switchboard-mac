@@ -163,42 +163,54 @@ final class Drafts: ObservableObject {
             send(pace) { done in policy.startTimed(changes, until: until, failure: Self.row, done: done) }
         }
         let plain = paceUntil == nil ? values : values.filter { !Self.isPace($0.key) }
-        guard !plain.isEmpty else { return applyRules(policy) }
+        // what Apply was pressed on; a change made while it is being saved waits for the next one
+        let tried = Tried(settings: settings, leans: leans, library: library, seen: LeansStore.shared.leans)
+        guard !plain.isEmpty else { return applyRules(tried, policy) }
         // setting a plain value can change the rule document too, so the rules are saved on what that leaves
         batches += 1
         send(plain) { done in
             policy.setAll(plain, failure: Self.row) { ok in
                 done(ok)
-                if ok, !self.settings.isEmpty { SettingRules.shared.reload { self.applyRules(policy); self.batches -= 1 } }
-                else { if ok { self.applyRules(policy) }; self.batches -= 1 }
+                if ok, !tried.settings.isEmpty { SettingRules.shared.reload { self.applyRules(tried, policy); self.batches -= 1 } }
+                else { if ok { self.applyRules(tried, policy) }; self.batches -= 1 }
             }
         }
     }
 
+    private struct Tried {
+        let settings: [String: WhenRow], leans: [Lean]?, library: [WhenRule]?
+        /// The saved leans the tried ones were made from.
+        let seen: [Lean]
+    }
+
     /// Both kinds of rule live in one document, saved at the revision it was read at, so one waits for the other. A
     /// condition can be shared by both, so when the settings are turned down the leans wait with them.
-    private func applyRules(_ policy: PolicyStore) {
-        let leansToo = leans != nil || library != nil
-        if settings.isEmpty { if leansToo { applyLeans(policy) }; return }
-        let sent = settings
+    private func applyRules(_ tried: Tried, _ policy: PolicyStore) {
+        let leansToo = tried.leans != nil || tried.library != nil, sent = tried.settings
+        if sent.isEmpty { if leansToo { applyLeans(tried, policy) }; return }
         batches += 1
-        SettingRules.shared.save(sent, begun: begun) { complaint in
+        SettingRules.shared.save(sent, begun: begun) { complaint, moved in
             if let complaint {
                 policy.failures[Self.row] = complaint
-                // the saved rules are known now, so a second Apply means it
-                for k in sent.keys { self.begun[k] = SettingRules.shared.settings[k]?.row }
-            } else { for (k, v) in sent where self.settings[k] == v { self.settings[k] = nil } }
+                // these were named as changed, so a second Apply means it for them and for no others
+                for k in moved { self.begun[k] = SettingRules.shared.settings[k]?.row }
+            } else {
+                for (k, v) in sent {
+                    if self.settings[k] == v { self.settings[k] = nil } else { self.begun[k] = SettingRules.shared.settings[k]?.row }
+                }
+            }
             LeansStore.shared.reload {
-                if leansToo, complaint == nil { self.applyLeans(policy) }
+                if leansToo, complaint == nil { self.applyLeans(tried, policy) }
                 self.batches -= 1
             }
             policy.reload()
         }
     }
 
-    private func applyLeans(_ policy: PolicyStore) {
+    private func applyLeans(_ tried: Tried, _ policy: PolicyStore) {
         batches += 1
-        LeansStore.shared.save(leans ?? LeansStore.shared.leans) { [weak self] complaint in
+        let saved = LeansStore.shared.leans
+        LeansStore.shared.save(tried.leans.map { Lean.rebase($0, from: tried.seen, onto: saved) } ?? saved, library: tried.library) { [weak self] complaint in
             self?.batches -= 1
             if let complaint { policy.failures[Self.row] = complaint }
             SettingRules.shared.reload()
@@ -568,7 +580,7 @@ func probeDrafts(paceOnly: Bool = false) -> [String] {
             nudged.value = "35"
             d.setRules(due, WhenRow(base: "45", rules: [nudged], snooze: nil), stored: s.row)
             var turned = false
-            rules.save([due: WhenRow(base: "45", rules: [off], snooze: nil)], begun: [due: s.row]) { turned = $0 == nil }
+            rules.save([due: WhenRow(base: "45", rules: [off], snooze: nil)], begun: [due: s.row]) { complaint, _ in turned = complaint == nil }
             wait { turned }
             store.failures[Drafts.row] = nil
             d.apply(store)
@@ -577,6 +589,25 @@ func probeDrafts(paceOnly: Bool = false) -> [String] {
             d.apply(store)
             wait { d.changed.isEmpty && d.batches == 0 }
             check("and a second Apply is the owner's word on it", rules.settings[due]?.rules.first?.value == "35")
+            // another rule is tried while Apply is still saving a plain value
+            let other = "keepwarm.max_pings"
+            if let o = rules.settings[other], let item = store.everywhere.first(where: { $0.key == due }) {
+                d.set(due, .number(41), stored: rules.plain(item).value)
+                d.apply(store)
+                d.setRules(other, WhenRow(base: o.plain ?? "", rules: [WhenRule(id: "late", enabled: true, value: "1", when: WhenTerm(all: []))], snooze: nil), stored: o.row)
+                wait { d.values.isEmpty && d.batches == 0 || store.failures[Drafts.row] != nil }
+                check("a rule tried while Apply is saving waits for the next Apply", d.ruled == [other] && rules.settings[other]?.rules.isEmpty == true, store.failures[Drafts.row] ?? "")
+                // both were changed elsewhere; the first is named, and so is the second
+                d.reset()
+                let first = rules.settings[due]!.row, second = rules.settings[other]!.row
+                func one(_ id: String, _ v: String) -> WhenRow { WhenRow(base: "", rules: [WhenRule(id: id, enabled: true, value: v, when: WhenTerm(all: []))], snooze: nil) }
+                var done = false
+                rules.save([due: one("a", "31"), other: one("b", "1")], begun: [:]) { _, _ in done = true }
+                wait { done }
+                var named = [String]()
+                rules.save([due: one("a", "32"), other: one("b", "2")], begun: [due: first, other: second]) { _, moved in named = moved }
+                check("every setting changed elsewhere is named at once", named == [due, other].sorted(), named.joined(separator: " "))
+            } else { check("a second Keep-warm setting takes rules", false) }
         } else { check("a rule on Keep-warm is saved", false, store.failures[Drafts.row] ?? "") }
         d.reset()
 

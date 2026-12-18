@@ -6,6 +6,8 @@ struct WhenField: View {
     let readings: [String:WhenReading]
     var accounts = [WhenSignedIn]()
     let now: Date
+    /// Told which limit's reset was picked as the end, where the end is to follow that limit.
+    var picked: ((String, Date) -> Void)?
     @Environment(\.look) var look
     @Environment(\.whenBars) private var bars
     @State private var resetOrigin:Double?
@@ -136,7 +138,9 @@ struct WhenField: View {
                     Menu("Reset") {
                         ForEach(WhenReading.meters,id:\.0) { id,name in
                             let next = readings[id]?.reset
-                            Button(name+(next.map { " · "+whenTime($0) } ?? "")) { term.until = next }.disabled((next ?? .distantPast) <= now)
+                            Button(name+(next.map { " · "+whenTime($0) } ?? "")) {
+                                if let next, let picked { picked(id, next) } else { term.until = next }
+                            }.disabled((next ?? .distantPast) <= now)
                         }
                     }.menuStyle(.button).menuIndicator(.hidden).fixedSize()
                     Button("A week") { term.until = cal.date(byAdding:.day,value:7,to:now) }
@@ -161,6 +165,8 @@ struct WhenWeek: View, Equatable {
     var reset: Date?
     /// The rule the pointer is on above, whose lane stands out.
     var rule: String?
+    /// The rules behind the bands. Two that make the same week can still differ in what the line below says.
+    var rules: [WhenRule] = []
     /// What a band's times do not say about it, if anything.
     var why: (WhenAnswer) -> String? = { _ in nil }
     /// The conditions behind a band, for where its reason is too long for the line.
@@ -174,13 +180,13 @@ struct WhenWeek: View, Equatable {
     static var preview: Int?
     static let lane: CGFloat = 18
 
-    init(slices: [WhenSlice], ids: [String], base: String, choices: [WhenChoice], reset: Date? = nil, rule: String? = nil,
+    init(slices: [WhenSlice], ids: [String], base: String, choices: [WhenChoice], reset: Date? = nil, rule: String? = nil, rules: [WhenRule] = [],
          why: @escaping (WhenAnswer) -> String?, terms: @escaping (WhenSlice) -> [WhenTerm] = { _ in [] }, over: @escaping (String?) -> Void = { _ in }) {
-        self.why = why; self.terms = terms; self.slices = slices; self.ids = ids; self.base = base; self.choices = choices; self.reset = reset; self.rule = rule; self.over = over
+        self.why = why; self.terms = terms; self.slices = slices; self.ids = ids; self.base = base; self.choices = choices; self.reset = reset; self.rule = rule; self.rules = rules; self.over = over
         _at = State(initialValue: Self.preview)
     }
     static func == (a: Self, b: Self) -> Bool {
-        a.slices == b.slices && a.ids == b.ids && a.base == b.base && a.choices == b.choices && a.reset == b.reset && a.rule == b.rule
+        a.slices == b.slices && a.ids == b.ids && a.base == b.base && a.choices == b.choices && a.reset == b.reset && a.rule == b.rule && a.rules == b.rules
     }
 
     private func choice(_ value: String) -> WhenChoice { choices.first { $0.id == value } ?? WhenChoice(id: value, name: value.first?.isNumber == true ? value : value.capitalized, help: "", icon: "circle.fill") }

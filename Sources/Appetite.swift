@@ -159,14 +159,14 @@ final class LeansStore: ObservableObject {
     }
 
     /// Makes the saved list equal to `new`, against what is stored at that moment. `done` gets the first complaint, or nil.
-    func save(_ new: [Lean], _ done: @escaping (String?) -> Void) {
+    func save(_ new: [Lean], library tried: [WhenRule]? = nil, _ done: @escaping (String?) -> Void) {
         let seen = leans
         guard new.count <= 20, new.allSatisfy({ $0.rules.count <= 16 && $0.rules.allSatisfy { $0.when.valid } }) else {
             done("Check your hours, reset offsets and row count.")
             return
         }
         if let board {
-            let doc = WhenDocument(revision:revision,rows:new.map(WhenDocument.Entry.init),library:Drafts.shared.library ?? library,
+            let doc = WhenDocument(revision:revision,rows:new.map(WhenDocument.Entry.init),library:tried ?? library,
                                    legacy_stamp:(board as? EngineBoard)?.stamp)
             queue.async {
                 let result = Result { try board.save(doc) }
@@ -188,7 +188,7 @@ final class LeansStore: ObservableObject {
             }
             return
         }
-        guard Drafts.shared.library == nil, !new.contains(where:{ !$0.rules.isEmpty || $0.pause != nil }) else {
+        guard tried == nil, !new.contains(where:{ !$0.rules.isEmpty || $0.pause != nil }) else {
             done("Rule storage unavailable. Your changes are still here.")
             return
         }

@@ -165,6 +165,13 @@ enum WhenShelf {
             WhenChain(rule.when).all.enumerated().filter { $0.element == term }.map { WhenPlace(row: r.id, rule: rule.id, at: $0.offset) }
         } }
     }
+    /// Whether a linked change would give one of its rules a second end, which that rule has no room for.
+    static func full(_ places: [WhenPlace], for new: WhenTerm, was old: WhenTerm, in rows: [(id: String, row: WhenRow)]) -> Bool {
+        guard new.end != nil, old.end == nil else { return false }
+        return places.contains { p in
+            rows.first { $0.id == p.row }?.row.rules.first { $0.id == p.rule }.map { !WhenChain($0.when).ends.isEmpty } ?? false
+        }
+    }
     static func put(_ new: WhenTerm, for old: WhenTerm, at places: [WhenPlace], in row: WhenRow, now: Date) -> WhenRow {
         var next = row
         for p in places {
@@ -564,6 +571,11 @@ func probeWhenChain(picture: String? = nil) -> [String] {
     check("a linked drag that passes another rule's number leaves that rule alone", dragged.rules[2].when == WhenTerm(all: [raised]) && WhenShelf.Tally([dragged]).count[on] == 2)
     let every = WhenTerm(reset: WhenReset(id: "claude.week", offset_s: -3600)), full = WhenRow(base: "usual", rules: [WhenRule(id: "f", value: "less", when: WhenTerm(all: [every, end]))])
     check("a linked change never gives a rule a second end", WhenShelf.put(WhenTerm(reset: once), for: every, at: WhenShelf.places(of: every, in: [("f", full)]), in: full, now: now) == full)
+    check("and says so before any rule it reaches has changed", WhenShelf.full(WhenShelf.places(of: every, in: [("f", full)]), for: WhenTerm(reset: once), was: every, in: [("f", full)]))
+    let home = WhenTerm(account: WhenAccount(match: "home", name: "Home")), opened = WhenTerm(reset: WhenReset(id: "codex.five_hour", edge: "start", offset_s: 3600, test: "from"))
+    let unread = WhenRow(base: "block", rules: [WhenRule(id: "u", enabled: true, value: "allow", when: WhenTerm(any: [home, opened]))])
+    check("a condition the app cannot judge never names another as the reason",
+          unread.holding(WhenAnswer(value: "allow", winner: "u", reason: ""), WhenPreview(readings: ["codex.five_hour": WhenReading(percent: 5, reset: now + 9000)], account: WhenSignedIn(id: "work", name: "Work")), at: now).isEmpty)
     let either = WhenRow(base: "usual", rules: [WhenRule(id: "o", value: "less", when: WhenTerm(any: [a, every]))])
     check("a condition made the end leaves its or", WhenShelf.put(WhenTerm(reset: once), for: every, at: WhenShelf.places(of: every, in: [("o", either)]), in: either, now: now).rules[0].when == WhenTerm(all: [a, WhenTerm(reset: once)]))
     let past = WhenTerm(until: now - 60), ended = WhenRow(base: "usual", rules: [WhenRule(id: "e", enabled: true, value: "less", when: WhenTerm(all: [a, past]))])

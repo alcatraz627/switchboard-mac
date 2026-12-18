@@ -92,6 +92,14 @@ def display_rule(rule, preset=None):
     return result
 
 
+def shown(row, links):
+    """The row as the app draws it, and whether it could be: rules written by hand may ask for more than it has room for."""
+    try:
+        return display(row, links), True
+    except w.Invalid:
+        return display(dict(row, rules=[]), {}), False
+
+
 def display(row, links):
     result = dict(id=row["id"], target=row["target"], scope="global",
                   about=row.get("about") or row["target"][9:], words=row.get("words", ""),
@@ -100,15 +108,23 @@ def display(row, links):
     return result
 
 
-def timer_for(value, facts, now):
-    if value.get("reset"):
+def same_window(meter, when, facts):
+    """Whether the reset the owner saw is still the next one, give or take the limit moving it a little."""
+    coming = (facts.get(meter) or {}).get("resets_at")
+    return w.number(coming) and abs(coming - when) < (9000 if ".five_hour" in meter else 302400)
+
+
+def timer_for(value, facts, now, old=None):
+    if old and pause(old) == value:
+        return old
+    if value.get("reset") and same_window(value["reset"], value["until"], facts):
         return w.prepare_timer({"reset": {"id": value["reset"]}}, facts, now)
     return w.prepare_timer({"until": value["until"]}, facts, now)
 
 
 def rule_for(source, target, facts, now, previous=None, registry=None):
     rule = {k: source[k] for k in ("id", "value", "enabled", "name") if k in source}
-    timers = []
+    timers, seen = [], []
     whole = source["when"]
     def convert(term, top=True):
         if "until" in term:
@@ -119,6 +135,7 @@ def rule_for(source, target, facts, now, previous=None, registry=None):
             w.require(top, "Keep the end time outside the groups")
             r = term["reset"]
             timers.append({"reset": {"id": r["id"], "offset_s": r["offset_s"]}})
+            seen.append(r["bound"])
             return None
         for group in ("all", "any"):
             if group in term:
@@ -133,18 +150,31 @@ def rule_for(source, target, facts, now, previous=None, registry=None):
         rule["end"] = timers[0]
     if registry:
         rule["value"] = meant(target, rule.get("value"), registry)
+    old = (previous or {}).get("end", {})
+    kept = bool(seen and old.get("anchor") and old["anchor"]["reset_at"] == seen[0] and old.get("reset") == timers[0]["reset"])
+    over = None
+    if seen and rule["enabled"] and not kept:
+        spec = timers[0]["reset"]
+        if seen[0] + spec["offset_s"] <= now:
+            # the reset picked has come and gone, so the rule is over; it must not take the next one instead
+            over = seen[0] + spec["offset_s"]
+            rule["enabled"] = False
+        else:
+            w.require(same_window(spec["id"], seen[0], facts), "That reset has moved. Pick the end again.")
     w.prepare_rule(rule, target, registry or {}, facts, now)
-    if not rule["enabled"] and source.get("ended_at") is not None:
+    if over is not None:
+        rule["ended_at"] = over
+        rule["end"] = dict(timers[0], anchor={"reset_at": seen[0], "window_id": None, "deadline": over})
+    elif not rule["enabled"] and source.get("ended_at") is not None:
         rule["ended_at"] = source["ended_at"]
-    if previous and "end" in previous and timers and "reset" in timers[0]:
-        old = previous["end"]
+    if over is None and old and timers and "reset" in timers[0]:
         if old.get("reset") == timers[0]["reset"] and old.get("anchor"):
             if "ended_at" in previous and rule["enabled"]:
                 rule["end"] = w.arm(timers[0], facts, now, old["anchor"])
             elif previous.get("enabled") or not rule["enabled"]:
                 rule["end"] = old
     if source.get("snooze") and source["snooze"]["until"] > now:
-        rule["snooze"] = timer_for(source["snooze"], facts, now)
+        rule["snooze"] = timer_for(source["snooze"], facts, now, (previous or {}).get("snooze"))
     return rule
 
 
@@ -156,7 +186,7 @@ def row_for(entry, facts, now, previous=None):
     w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
               "Choose at most 16 distinct rules")
     if entry.get("snooze") and entry["snooze"]["until"] > now:
-        row["snooze"] = timer_for(entry["snooze"], facts, now)
+        row["snooze"] = timer_for(entry["snooze"], facts, now, (previous or {}).get("snooze"))
     return row
 
 
@@ -208,7 +238,7 @@ def read_board(doc, legacy, facts, at, prior):
     for target, row in rows.items():
         if target in ui.get("removed", []) and row.get("base") == "usual" and not row["rules"]:
             continue
-        entries.append(display(row, ui.get("links", {}).get(row["id"], {})))
+        entries.append(shown(row, ui.get("links", {}).get(row["id"], {}))[0])
         previews.append(project(row, facts, at, prior.get(row["id"])) if row["rules"] else [])
     return dict(version=1, revision=doc["revision"], rows=entries, library=ui.get("library"),
                 readings=readings(facts, at), previews=previews, legacy_stamp=stamp(legacy))
@@ -230,9 +260,11 @@ def apply(doc, data, legacy, facts, now):
         links[entry["id"]] = {r["id"]: r["preset"] for r in entry["rules"] if "preset" in r}
         if target in old:
             origin = doc.get("appetite_ui", {}).get("links", {}).get(entry["id"], {})
-            if display(old[target], origin) == {"snooze": None, **entry}:
+            now_shown, whole = shown(old[target], origin)
+            if now_shown == {"snooze": None, **entry}:
                 new.append(old[target])
                 continue
+            w.require(whole, "Edit the rules for %s in When first" % now_shown["about"])
         if target in legacy and target not in old:
             original = display(legacy[target], {})
             if {k:v for k,v in original.items() if v is not None} == entry:
@@ -327,7 +359,7 @@ def setting_row(entry, registry, facts, now, before):
     w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
               "Choose at most 16 distinct rules")
     if entry.get("snooze") and entry["snooze"]["until"] > now:
-        row["snooze"] = timer_for(entry["snooze"], facts, now)
+        row["snooze"] = timer_for(entry["snooze"], facts, now, before.get("snooze"))
     return row
 
 

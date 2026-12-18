@@ -230,5 +230,43 @@ code, whole = board("list", at=AT + 230)
 code, whole = board("apply", dict(version=1, revision=whole["revision"], legacy_stamp=whole["legacy_stamp"], rows=[entry]), AT + 230)
 ok("Appetite keeps an account rule too, and leaves the settings' rules alone", code == 0 and whole["rows"][0]["rules"][0]["when"] == entry["rules"][0]["when"]
    and any(r["target"] == "ops.usage5h_amber_pct" for r in json.load(open(ROOT + "/when.json"))["rows"]), whole)
+topic = json.load(open(ROOT + "/when.json"))
+for r in topic["rows"]:
+    if r["target"] == "appetite.claude.fable":
+        r["rules"] = [{"id": "odd", "enabled": True, "value": "less", "when": {"any": [{"account": {"is": "org-home", "name": "Home"}}, {"until": AT + 90000}]}}]
+topic["revision"] += 1
+with open(ROOT + "/when.json", "w") as f:
+    json.dump(topic, f)
+code, whole = board("list", at=AT + 370)
+ok("one topic the app cannot draw leaves the rest of Appetite on screen, with the answer agents read", code == 0 and whole["previews"][0][0]["answer"]["value"] == "less", whole)
+same = dict(version=1, revision=whole["revision"], legacy_stamp=whole["legacy_stamp"], rows=whole["rows"]) if code == 0 else {}
+ok("a change to it is turned down", board("apply", dict(same, rows=[dict(whole["rows"][0], base="more")]), AT + 371)[0] == 2 if code == 0 else False)
+ok("and saving the list keeps its rules", code == 0 and board("apply", same, AT + 372)[0] == 0
+   and [r["id"] for r in next(r for r in json.load(open(ROOT + "/when.json"))["rows"] if r["target"] == "appetite.claude.fable")["rules"]] == ["odd"])
+
+
+def until_reset(bound, **more):
+    return dict({"id": "open", "enabled": True, "value": "allow",
+                 "when": {"all": [{"reset": {"id": "claude.five_hour", "edge": "end", "test": "before", "offset_s": 0, "bound": bound}}]}}, **more)
+
+
+policy(value="block")
+by_hand("git.push", None, AT + 1000)
+meter("claude.five_hour", 5, AT + 18900, AT + 1000, window_id="two")
+code, doc = board("settings", at=AT + 1001)
+code, doc = board("settings-apply", saved(doc, "git.push", [until_reset(AT + 900)]), AT + 1001)
+ok("an exception applied after its reset has passed is over, not open until the next one", code == 0
+   and agent_reads("git.push", AT + 1002) == "block" and not setting(doc, "git.push")["rules"][0]["enabled"], doc)
+ok("one whose reset has moved to another window is turned down", board("settings-apply", saved(doc, "git.push", [until_reset(AT + 2000)]), AT + 1003)[0] == 2)
+code, doc = board("settings-apply", saved(doc, "git.push", [until_reset(AT + 18600)]), AT + 1004)
+ok("a reset that moved a few minutes is followed", code == 0 and setting(doc, "git.push")["rules"][0]["when"]["all"][0]["reset"]["bound"] == AT + 18900
+   and agent_reads("git.push", AT + 1005) == "allow", doc)
+nap = {"until": AT + 18900, "reset": "claude.five_hour"}
+code, doc = board("settings-apply", saved(doc, "git.push", [rule("here", "allow", work) | {"snooze": nap}]), AT + 1006)
+ok("a sleep bound to a limit keeps that limit", code == 0 and setting(doc, "git.push")["rules"][0]["snooze"] == nap, doc)
+code, doc = board("settings-apply", saved(doc, "git.push", [rule("here", "allow", work) | {"snooze": {"until": AT + 4000, "reset": "claude.five_hour"}}]), AT + 1007)
+ok("a sleep never runs past the time shown for it", code == 0 and setting(doc, "git.push")["rules"][0]["snooze"] == {"until": AT + 4000}, doc)
+by_hand("git.push", None, AT + 1010)
+
 print("\n%d failed" % fails)
 sys.exit(bool(fails))

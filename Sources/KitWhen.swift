@@ -23,7 +23,7 @@ struct WhenNumber: Equatable {
 /// drag never redraws the rules under it.
 final class WhenCarry: ObservableObject {
     /// A sleep is lifted from a rule, from the whole setting (an empty name) or from the shelf (none).
-    enum Load: Equatable { case rule(String), term(String, Int, WhenTerm), fresh(WhenTerm), sleep(String?, Date) }
+    enum Load: Equatable { case rule(String), term(String, Int, WhenTerm), fresh(WhenTerm), sleep(String?, WhenPause) }
     enum Drop: Equatable { case rule(Int), term(String, Int), newRule }
     @Published var load: Load?
     @Published var at = CGPoint.zero
@@ -103,7 +103,7 @@ struct WhenControl: View {
                 if !row.rules.isEmpty {
                     KitRule()
                     WhenWeek(slices: projection, ids: row.rules.map(\.id), base: row.base, choices: choices, reset: readings["claude.week"]?.reset,
-                             rule: hoverRule ?? picked, why: { row.why($0, at: now) }, terms: { row.holding($0.answer, engine, at: $0.start) }, over: { weekRule = $0 }).equatable()
+                             rule: hoverRule ?? picked, rules: row.rules, why: { row.why($0, at: now) }, terms: { row.holding($0.answer, engine, at: $0.start) }, over: { weekRule = $0 }).equatable()
                 }
             }
         }
@@ -156,6 +156,10 @@ struct WhenControl: View {
         guard let old = term(rule, i) else { return }
         let next = edit(old)
         guard next != old else { return }
+        if let places = linked[token(rule, i)], WhenShelf.full(places, for: next, was: old, in: WhenShelf.rows) {
+            warning = "A linked rule already has an end time."
+            return
+        }
         if let places = linked[token(rule, i)] { WhenShelf.replace(old, with: next, at: places, now: now) }
         if term(rule, i) == old { change(rule) { $0[i] = next } }
         guard term(rule, i) != next else { return }
@@ -180,8 +184,8 @@ struct WhenControl: View {
         return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)).flatMap { cal.date(bySettingHour: 8, minute: 0, second: 0, of: $0) } ?? now.addingTimeInterval(43200)
     }
     /// Puts one rule to sleep, or every rule of the setting when none is named.
-    private func sleep(_ id: String?, until: Date) {
-        if let id { if let i = row.rules.firstIndex(where: { $0.id == id }) { row.rules[i].snooze = WhenPause(until: until) } } else { row.snooze = WhenPause(until: until) }
+    private func sleep(_ id: String?, _ pause: WhenPause) {
+        if let id { if let i = row.rules.firstIndex(where: { $0.id == id }) { row.rules[i].snooze = pause } } else { row.snooze = pause }
     }
     /// A sleep as a line of its own, with the track and the exact time every condition has.
     @ViewBuilder private func asleep(_ id: String, _ pause: Binding<WhenPause?>) -> some View {
@@ -189,16 +193,18 @@ struct WhenControl: View {
             let place = id + "-sleep", term = WhenTerm(until: until)
             let edit = { (f: (WhenTerm) -> WhenTerm) in
                 guard let was = pause.wrappedValue, let next = f(WhenTerm(until: was.until)).until, next != was.until else { return }
-                // a sleep that ends with a limit's reset moves with it
-                pause.wrappedValue = WhenPause(until: next, reset: WhenReading.meters.first { readings[$0.0]?.reset == next }?.0)
+                // put on a reset it moves with that limit, unless two limits reset then and either could be meant
+                let there = WhenReading.meters.map(\.0).filter { readings[$0]?.reset == next }
+                pause.wrappedValue = WhenPause(until: next, reset: there.count == 1 ? there[0] : nil)
             }
             WhenTermRow(term: term, key: key + place, readings: readings, accounts: [], now: now, holds: false, shared: 0, linked: false, open: editing == place,
                         edit: edit, link: {}, detail: { withAnimation(Motion.slow) { editing = editing == place ? nil : place } },
                         remove: { withAnimation(Motion.slow) { pause.wrappedValue = nil } }, asleep: true,
-                        carry: { e, done in if done { drop() } else { lift(.sleep(id, until), e.location) } }, space: space)
+                        carry: { e, done in if done { drop() } else { lift(.sleep(id, pause.wrappedValue ?? WhenPause(until: until)), e.location) } }, space: space)
                 .padding(.leading, sc(26))
             if editing == place {
-                WhenField(term: Binding(get: { term }, set: { next in edit { _ in next } }), key: key + place, readings: readings, now: now)
+                WhenField(term: Binding(get: { term }, set: { next in edit { _ in next } }), key: key + place, readings: readings, now: now,
+                          picked: { pause.wrappedValue = WhenPause(until: $1, reset: $0) })
                     .environment(\.whenBars, false).padding(.leading, sc(26)).transition(Motion.arrive)
             }
         }
@@ -462,7 +468,7 @@ struct WhenControl: View {
                 WhenShelfItem(label: Image(systemName: "moon.zzz").font(.sbIcon(12)).foregroundStyle(.secondary).frame(width: sc(40), height: sc(26)))
                     .footerTip(open == nil ? "Snooze every rule" : "Snooze this rule").accessibilityLabel(open == nil ? "Snooze every rule" : "Snooze this rule").accessibilityAddTraits(.isButton)
                     .onTapGesture { snooze(open?.id) }.accessibilityAction { snooze(open?.id) }
-                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(space)).onChanged { lift(.sleep(nil, morning), $0.location) }.onEnded { _ in drop() })
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(space)).onChanged { lift(.sleep(nil, WhenPause(until: morning)), $0.location) }.onEnded { _ in drop() })
                     .opacity(row.rules.isEmpty ? 0.35 : 1).allowsHitTesting(!row.rules.isEmpty)
             }.background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: sc(7)))
             if !used.isEmpty {
@@ -484,7 +490,7 @@ struct WhenControl: View {
     /// One click sleeps until tomorrow morning; on a rule already asleep it opens the exact time.
     private func snooze(_ id: String?) {
         let was = id.flatMap { id in row.rules.first { $0.id == id } }.map(\.snooze) ?? row.snooze
-        withAnimation(Motion.slow) { if (was?.until ?? .distantPast) > now { editing = (id ?? "") + "-sleep" } else { sleep(id, until: morning) } }
+        withAnimation(Motion.slow) { if (was?.until ?? .distantPast) > now { editing = (id ?? "") + "-sleep" } else { sleep(id, WhenPause(until: morning)) } }
     }
     private func shelfItem(_ term: WhenTerm, tip: String, @ViewBuilder _ label: () -> some View) -> some View {
         WhenShelfItem(label: label()).footerTip(tip).accessibilityLabel(tip + ": " + term.label).accessibilityAddTraits(.isButton)
@@ -546,8 +552,8 @@ struct WhenControl: View {
                 row.move(id, by: (i > from ? i - 1 : i) - from)
             case (.fresh(let term), .term(let id, let i)): change(id) { $0.insert(term, at: i) }; picked = id
             case (.fresh(let term), .newRule): insert(term)
-            case (.sleep(let from, let until), .term(let id, _)): wake(from); sleep(id, until: until)
-            case (.sleep(let from, let until), .newRule): wake(from); sleep(nil, until: until)
+            case (.sleep(let from, let pause), .term(let id, _)): wake(from); sleep(id, pause)
+            case (.sleep(let from, let pause), .newRule): wake(from); sleep(nil, pause)
             case (.term(let from, let j, _), .term(let id, let i)) where from == id: change(id) { $0.move(j, to: i > j ? i - 1 : i) }
             case (.term(let from, let j, let term), .term(let id, let i)):
                 change(id) { $0.insert(term, at: i) }
@@ -619,7 +625,7 @@ private struct CarryGhost: View {
         switch carry.load {
         case .rule: return ("line.3.horizontal", "Rule")
         case .term(_, _, let t), .fresh(let t): return (t.icon, t.short)
-        case .sleep(_, let until): return ("moon.zzz.fill", "Asleep until " + whenTime(until))
+        case .sleep(_, let pause): return ("moon.zzz.fill", "Asleep until " + whenTime(pause.until))
         case nil: return nil
         }
     }

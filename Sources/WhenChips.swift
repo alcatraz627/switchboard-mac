@@ -47,8 +47,12 @@ extension WhenRow {
     func holding(_ a: WhenAnswer, _ engine: any WhenEngine, at now: Date) -> [WhenTerm] {
         guard let rule = rules.first(where: { $0.id == a.winner }) else { return [] }
         let chain = WhenChain(rule.when), runs = chain.groups.map { $0.map { chain.terms[$0] } }
-        if chain.tightOr { return runs.compactMap { run in run.first { engine.holds($0, at: now) } } }
-        return runs.first { $0.allSatisfy { engine.holds($0, at: now) } } ?? runs.first ?? []
+        // the engine can know more than the app's readings do; then the reason is left to its own words, never guessed
+        if chain.tightOr {
+            let found = runs.map { run in run.first { engine.holds($0, at: now) } }
+            return found.contains { $0 == nil } ? [] : found.compactMap { $0 }
+        }
+        return runs.first { $0.allSatisfy { engine.holds($0, at: now) } } ?? []
     }
 }
 
