@@ -235,7 +235,7 @@ enum NeedsYou {
     /// Clears every item, carrying on past one that fails, and names each
     /// failure rather than stopping at the first.
     private static func clearAll(_ items: [NeedItem], refresh: @escaping () -> Void) -> RowButton {
-        RowButton(label: "Cancel", kind: .run({
+        RowButton(label: "Clear all", kind: .run({
             let errs = items.compactMap { i in cancel(i).map { "\(i.title): \($0)" } }
             DispatchQueue.main.async(execute: refresh)
             return errs.isEmpty ? nil : "\(errs.count) of \(items.count) not cleared. " + errs.joined(separator: "; ")

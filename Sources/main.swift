@@ -617,6 +617,9 @@ func probeAct() -> [String] {
     func row(_ key: String, enabled: Bool = true, kind: RowButton.Kind = .run({ nil })) -> SystemRow {
         SystemRow(label: key, state: .ok, note: "", enabled: enabled, key: key, buttons: [RowButton(label: "Go", kind: kind)])
     }
+    check("a confirm never shows two Cancel buttons",
+          RowConfirm.verb("Cancel") != "Cancel" && RowConfirm.verb("Clear all") == "Clear all",
+          RowConfirm.verb("Cancel"))
     check("--confirmed as a flag counts", actConfirmed(["--act", "t", "--key", "a", "--button", "Go", "--confirmed"]))
     check("--confirmed as the text after --key or --value does not count",
           !actConfirmed(["--act", "t", "--key", "--confirmed"]) && !actConfirmed(["--act", "t", "--key", "a", "--value", "--confirmed"]))

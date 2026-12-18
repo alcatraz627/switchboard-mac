@@ -1206,12 +1206,7 @@ struct QuickNeedRow: View {
                     if case .run(let act) = b.kind {
                         Button {
                             // the same question the tab asks before an action that is easy to regret
-                            if let q = b.confirm {
-                                let a = NSAlert(); a.messageText = q
-                                a.addButton(withTitle: b.label); a.addButton(withTitle: "Cancel")
-                                Front.activate()
-                                guard a.runModal() == .alertFirstButtonReturn else { return }
-                            }
+                            if let q = b.confirm, !RowConfirm.ask(q, verb: b.label) { return }
                             busy = b.label; failed = nil
                             DispatchQueue.global(qos: .userInitiated).async {
                                 let err = act()

@@ -29,3 +29,23 @@ enum Front {
     /// The windows a person could see now. A quiet run keeps this empty.
     static var seen: [NSWindow] { NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0 } }
 }
+
+/// The question a row button asks before an action that is easy to regret.
+enum RowConfirm {
+    /// The word on the button that goes ahead. A button already named Cancel would put two
+    /// Cancels side by side, so it reads Continue.
+    static func verb(_ label: String) -> String {
+        label.caseInsensitiveCompare("Cancel") == .orderedSame ? "Continue" : label
+    }
+
+    /// True when the owner chose to go ahead.
+    static func ask(_ question: String, verb label: String) -> Bool {
+        let a = NSAlert()
+        a.messageText = question
+        a.alertStyle = .warning
+        a.addButton(withTitle: verb(label))
+        a.addButton(withTitle: "Cancel")
+        Front.activate()
+        return a.runModal() == .alertFirstButtonReturn
+    }
+}

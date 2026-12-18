@@ -1436,15 +1436,7 @@ struct SystemRowView: View, Equatable {
         case .menu:
             break
         case .run(let work):
-            if let question = b.confirm {
-                let a = NSAlert()
-                a.messageText = question
-                a.alertStyle = .warning
-                a.addButton(withTitle: b.label)
-                a.addButton(withTitle: "Cancel")
-                Front.activate()
-                guard a.runModal() == .alertFirstButtonReturn else { return }
-            }
+            if let question = b.confirm, !RowConfirm.ask(question, verb: b.label) { return }
             runWork(b, b.doing ?? "\(b.label.lowercased()) \(row.label)", work)
         }
     }
