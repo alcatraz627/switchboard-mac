@@ -538,10 +538,11 @@ struct ControlCards: View {
         alert.messageText = title
         alert.informativeText = detail
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Cancel")
+        // the action is the trailing, default button and Cancel answers Escape, as every other confirm here
         alert.addButton(withTitle: verb)
+        alert.addButton(withTitle: "Cancel")
         Front.activate()
-        return alert.runModal() == .alertSecondButtonReturn
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     @ViewBuilder private var airDrop: some View {

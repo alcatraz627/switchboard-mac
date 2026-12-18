@@ -164,6 +164,34 @@ The never list. The N numbers are the control spec's own, kept so a finding can 
 | N18 | A target under 24 by 24 | frame of each part | Kit parts pass; screens open |
 | N19 | A literal radius | `rg "cornerRadius: ?[0-9]" Sources` | open: 66 sites in 28 files |
 
+Six more come from Apple's macOS guidelines and agree with rulings already made here.
+
+| Never | Check | Now |
+|---|---|---|
+| Text under 10 pt, Apple's macOS floor | `rg -c "\.sb\((9\|9\.5)[,)]" Sources` | open: 10 sites in 7 files |
+| State told by colour alone | a greyscale picture: every lamp, ring and toggle still reads by a word, glyph or shape | not checked yet |
+| A hover response on a visual that does nothing on click | hover each meter, ring and lamp | not checked yet |
+| Motion or translucency that ignores Reduce Motion and Reduce Transparency | `rg "accessibilityReduceMotion" Sources` | open: no part reads either setting |
+| A confirm whose default button is Cancel, or whose action is not a verb | each alert adds its action first, in one or two words, and Cancel second | passes at all 6 alerts |
+| Text under 4.5 to 1 contrast on its ground in either theme, or 3 to 1 at 18 pt or bold | measure the dark and light pictures | open: the slider thumb and copy line in light |
+
+A confirm is for an uncommon action that cannot be undone. A common or undoable action gets none, and so does one whose loss is the point. The title says what will happen. A second line appears only when it adds a fact.
+
+Which control a setting gets is decided by what it is, not by taste. The table is the control spec's W list (`20261218-switchboard-feedback/control-spec.md`, section 2):
+
+| It is | Part |
+|---|---|
+| Two states, one of them off | `KitToggle` |
+| 2 or 3 named options | `KitChoice` |
+| 4 or more named options | `KitChoice`, menu form; never a native picker |
+| A number with bounds | `KitSlider` in a row, `FormDial` in an editor |
+| Changeable for a while, then back | `KitWhenSlot` at the row's right end |
+| Has rules or a schedule | `KitWhenBlock` |
+| Lists or writes per scope | `KitScopeMenu` |
+| 2 to 6 sibling places at the top of a tab | `KitCardTabs` |
+| Deletes, reaches another service or device, or widens access | `KitConfirm` |
+| Only reports | `KitRow` with a state word |
+
 N6, N8 to N12 and N14 to N16 belong to the timing slot, scope menu, card tabs and confirm work (spec steps 5 to 8). Those are not built.
 
 ## Inconsistencies still open
