@@ -317,6 +317,12 @@ struct SystemRow: Identifiable {
     var copies: String? = nil
     /// A failure line the row opens with, for a picture of one before anything has failed.
     var failure: String? = nil
+    /// How far along a thing that is arriving has come, 0 to 1, drawn as a track under the name.
+    var progress: Double? = nil
+    /// The track is for a thing that has stopped for now, so it draws in the held colour.
+    var progressHeld = false
+    /// Keeps the row's buttons drawn at rest: a thing the owner steers (a download, a warm model) is not found by hovering.
+    var buttonsShown = false
 
     var id: String { key ?? label }
     /// A plain on/off with a single action renders as a switch.
@@ -377,7 +383,8 @@ extension SystemRow {
     var signature: String {
         var s = [label, note, tip, link ?? "", key ?? "", icon ?? "", word ?? "", failure ?? "", copies ?? "", buttonLabel ?? "",
                  enabled ? "e" : "", labelIsName ? "n" : "", broken ? "b" : "", struck ? "s" : "", startsOpen ? "o" : "",
-                 showsBadge ? "" : "nb", "\(noteLines)", timerKey ?? ""]
+                 showsBadge ? "" : "nb", "\(noteLines)", timerKey ?? "",
+                 progress.map { "p\(Int($0 * 100))\(progressHeld ? "h" : "")" } ?? "", buttonsShown ? "bs" : ""]
         switch state {
         case .on(let c): s.append("on\(c.hashValue)")
         case .off: s.append("off")

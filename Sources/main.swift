@@ -507,6 +507,7 @@ if let out = argAfter("--snapshot") {
     // Tabs that draw Machine groups, their own or ones moved to them, need the probe.
     let usesSystem = tab == "system" || tab == "remote" || tab == "tailscale" || tab == "localmodels" || SystemTabView.groupHome.values.contains(tab)
     let fresh = usesSystem ? delegate.panelSystemGroupsFresh() : []
+    if tab == "localmodels" { LocalModelsStore.shared.readSync() }
     // these two ask the rules engine, so the picture waits for its answer
     func wait(_ ready: () -> Bool) {
         let until = Date().addingTimeInterval(12)

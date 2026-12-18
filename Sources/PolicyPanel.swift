@@ -646,6 +646,7 @@ struct AgentsTabView: View {
             ForEach(groups, id: \.name) { g in PolicyGroupView(name: g.name, items: g.items, store: store) }
             // What is loaded now, the same rows Services lists. One Mac has one set, whatever the scope.
             if part == .models {
+                LocalModelsLive(store: store)
                 ForEach(store.systemGroups.filter { $0.title == "Models" }) { g in
                     KitFoldSection(title: "On this Mac", count: g.rows.count, lamp: SectionState.lamp(for: g.rows)) {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
@@ -1149,7 +1150,7 @@ struct SystemRowView: View, Equatable {
         var r = KitRow(key: "sys-" + (row.key ?? row.label) + "-\(Int(indent))", keys: keyActions,
                        mark: deviceIcon.map { KitMark.symbol($0) } ?? KitMark.none, name: row.label,
                        detail: detail, detailLines: row.noteLines, state: stateWord, note: timerNote,
-                       failure: failed, pending: pendingSince, indent: indent > 0,
+                       failure: failed, pending: pendingSince, indent: indent > 0, below: progressTrack,
                        control: { controlView }, slot: { slotButtons })
             .noteUnderName().copying(row.copies)
             .wrapsName(!row.labelIsName)
@@ -1174,9 +1175,16 @@ struct SystemRowView: View, Equatable {
         return r
     }
 
+    /// The track under a row's name for something arriving: the week bar's strip, in the held colour while it waits.
+    private var progressTrack: AnyView? {
+        guard let p = row.progress else { return nil }
+        let hue = row.progressHeld ? look.rings.model : look.rings.short
+        return AnyView(KitWeekBar(ring: KitRing(pct: Int((p * 100).rounded()), hue: hue), size: .strip).padding(.trailing, sc(4)))
+    }
+
     /// A button that carries a decision or a labelled word stays in view; the rest wait for the pointer.
     private var slotStaysVisible: Bool {
-        if row.presence != nil { return true }
+        if row.presence != nil || row.buttonsShown { return true }
         if row.buttons.contains(where: { $0.words || $0.label == "Approve" || $0.label == "Deny" }) { return true }
         // a row with nothing else to act on keeps its buttons in view
         return stateWord == nil && !hasControlColumn && !opens && row.menu == nil
