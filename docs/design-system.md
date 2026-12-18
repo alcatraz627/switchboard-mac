@@ -37,6 +37,35 @@ for each, for the owner to rule on. Nothing below has been changed yet.
 | 12 | Ring and aspect greens are near twins | `rings.week.to` dark = `aspect.clear` dark (#3FD890); light values differ (#2A9D61 vs #1B8C52) | Either the same token or clearly different hues |
 | 14 | An "on" toggle reads as off in the records space | Settings sits in records, whose line (#A8B8CB / #5B6C7F) gives a grey on-state next to a grey off-state (Design system › Primitives) | A records toggle draws its on-state in `clear`, or records gets a line with more chroma |
 | 13 | Idle changes hue between themes | `idle` is cool grey-blue in dark (#6D7888) and warm brown-grey in light (#8B8270) | Intended (warm paper light theme)? Confirm, or keep one hue |
+| 15 | No control height exists | Controls are 16, 21, 23, 24 or 28 high (`KitForms.swift:77`, `:88`) | One height, below |
+
+## Metrics (draft, for the owner's ruling)
+
+| Token | Value | Applies to |
+|---|---|---|
+| `PT.hit` | 24 | Every control in the panel |
+| `PT.rowPad` | 6 | Row padding, top and bottom. A row is 36 high |
+| Gap | 4 or 8 | Between controls |
+| Group gap | 12 | Between groups, and the card inset |
+| Section gap | 16 | Between sections |
+| Left edge | Row name's x | Anything opened under a row |
+| Nesting | One level | A card holds rows. An opened block gets a rule, not a second well |
+
+Weight order, heaviest first:
+
+1. The row's value control.
+2. The opened block's actions.
+3. Presets and hints. These are plain text or one menu.
+
+An opened block has one filled control at most.
+
+A picture fails when:
+
+- Two controls on one line differ in height.
+- A block's left edge misses the row name's x.
+- A secondary control is filled, or larger than the value control.
+- A container sits in a container inside a card.
+- A gap is not 4, 8, 12 or 16.
 
 ## Pictures
 
