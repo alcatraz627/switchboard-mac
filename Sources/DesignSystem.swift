@@ -26,13 +26,14 @@ struct DesignSystemPage: View {
     private var line: String { Visibility.spaces.first { $0.tabs.contains("settings") }?.id ?? "records" }
 
     var body: some View {
+        // What the page is for comes first: the parts. Tokens follow, as compact grids.
         VStack(alignment: .leading, spacing: PT.gapL) {
-            theme
+            primitives
+            composites
             colours
             type
             metrics
-            primitives
-            composites
+            theme
         }
         .environment(\.lineSpace, line)
     }
@@ -117,37 +118,50 @@ struct DesignSystemPage: View {
         ]
     }
 
+    /// One swatch in a colour grid: the dark and light values side by side, the token's name under them,
+    /// and its hex values on hover.
+    private func swatch(_ name: String, dark: NSColor?, light: NSColor) -> some View {
+        VStack(spacing: PT.gapXS) {
+            HStack(spacing: 2) {
+                if let dark { chip(dark, dark: true) }
+                chip(light, dark: false)
+            }
+            Text(name).font(PT.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        }
+        .frame(maxWidth: .infinity)
+        .help(Text(dark.map { describe($0) + " · " } .map { $0 + describe(light) } ?? describe(light)))
+    }
+
+    private func grid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Card {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: PT.gapS), count: 4), spacing: PT.gapS) {
+                content()
+            }
+            .padding(PT.gapS)
+        }
+    }
+
     private var colours: some View {
         section("Colour") {
             ForEach(palette, id: \.0) { title, icon, tokens in
                 block(title, icon) {
-                    Card {
-                        ForEach(Array(tokens.enumerated()), id: \.element.id) { i, t in
-                            if i > 0 { KitRule() }
-                            KitRow(name: t.name, detail: describe(t.tone.dark) + "  ·  " + describe(t.tone.light), control: {
-                                HStack(spacing: PT.gapXS) { chip(t.tone.dark, dark: true); chip(t.tone.light, dark: false) }
-                            })
-                        }
-                    }
+                    grid { ForEach(tokens) { t in swatch(t.name, dark: t.tone.dark, light: t.tone.light) } }
                 }
             }
             block("Outside the look, light only", "paintpalette") {
-                Card {
-                    ForEach(Array(PaletteToken.allCases.enumerated()), id: \.element) { i, t in
-                        if i > 0 { KitRule() }
-                        KitRow(name: t.rawValue, detail: describe(PaletteStore.shared.color(for: t)), control: {
-                            chip(PaletteStore.shared.color(for: t), dark: false)
-                        })
+                grid {
+                    ForEach(PaletteToken.allCases, id: \.self) { t in
+                        swatch(t.rawValue, dark: nil, light: PaletteStore.shared.color(for: t))
                     }
                 }
             }
             block("Settings page icons, system colours", "gearshape") {
-                Card {
-                    ForEach(Array(SettingsPageInfo.all.enumerated()), id: \.element.id) { i, p in
-                        if i > 0 { KitRule() }
-                        KitRow(mark: .symbol(p.icon), name: p.title, control: {
+                grid {
+                    ForEach(SettingsPageInfo.all, id: \.id) { p in
+                        VStack(spacing: PT.gapXS) {
                             RoundedRectangle(cornerRadius: look.radius.keycap).fill(p.tint).frame(width: sc(30), height: sc(18))
-                        })
+                            Label(p.title, systemImage: p.icon).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }.frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -326,9 +340,9 @@ struct DesignSystemPage: View {
                     held("Menu") { KitChoice(title: "Model", words: ["haiku", "sonnet", "opus", "lean", "thorough"], value: $model, menu: true) }
                 }
                 primitive("KitSlider") {
-                    held("Default") { KitSlider(value: $level) }; KitRule()
-                    held("Ruler") { KitSlider(value: $level, ruler: true) }; KitRule()
-                    held("Disabled") { KitSlider(value: $level).disabled(true) }
+                    held("Default") { KitSlider(value: $level).frame(width: PT.control) }; KitRule()
+                    held("Ruler") { KitSlider(value: $level, ruler: true).frame(width: PT.control) }; KitRule()
+                    held("Disabled") { KitSlider(value: $level).disabled(true).frame(width: PT.control) }
                 }
                 primitive("FormDial") {
                     held("Number") { FormDial(key: "ds-dial", title: "Threshold", value: $dial, range: 0...100, unit: "%", integral: true) }; KitRule()
