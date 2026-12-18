@@ -10,8 +10,13 @@ import SwiftUI
 /// A named moment relative to now, such as "in 1 hour" or "tomorrow 9 AM".
 struct WhenPreset: Identifiable {
     let label: String
+    /// Names a day rather than a length, so what was shown is what is picked, even after midnight.
+    var named = false
     let date: () -> Date
     var id: String { label }
+
+    /// The time a click gives: a named day as it was shown, a length counted from the click.
+    func picked(shown: Date, now: Date = Date()) -> Date { named && shown > now ? shown : date() }
 
     static func inMinutes(_ m: Int) -> WhenPreset {
         WhenPreset(label: m < 60 ? "\(m) min" : m % 60 == 0 ? (m == 60 ? "1 hour" : "\(m / 60) hours") : "\(m / 60) h \(m % 60) m") {
@@ -22,7 +27,7 @@ struct WhenPreset: Identifiable {
         WhenPreset(label: d == 7 ? "1 week" : d == 30 ? "1 month" : "\(d) days") { Date().addingTimeInterval(TimeInterval(d * 86400)) }
     }
     static func at(_ label: String, dayOffset: Int, hour: Int, minute: Int = 0) -> WhenPreset {
-        WhenPreset(label: label) {
+        WhenPreset(label: label, named: true) {
             let day = Calendar.current.date(byAdding: .day, value: dayOffset, to: Date()) ?? Date()
             return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
         }
@@ -101,7 +106,7 @@ enum WhenText {
         let cal = Calendar.current
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0
         let f = DateFormatter()
-        f.dateFormat = days == 0 ? "h:mm a" : days < 7 ? "EEE h:mm a" : "EEE d MMM"
+        f.dateFormat = days == 0 ? "h:mm a" : (1..<7).contains(days) ? "EEE h:mm a" : "EEE d MMM"
         return f.string(from: d)
     }
 
@@ -138,10 +143,17 @@ func probeWhen() -> [String] {
         line("fri 5pm is the coming Friday", at("fri 5pm") == "1/17 17:00", at("fri 5pm")),
         line("wed 9am, today's weekday but passed, is next week", at("wed 9am") == "1/22 9:00", at("wed 9am")),
         line("an absolute date is kept as written", at("2 Oct 14:30") == "10/2 14:30", at("2 Oct 14:30")),
-        line("an end today has no day, this week names it, later is a date", {
-            let e = [90, 2880, 10080].map { WhenText.end(now.addingTimeInterval(Double($0) * 60), now: now) }
-            return e[0].hasSuffix("30") || e[0].contains("30 ") ? e[1].hasPrefix("Fri ") && e[2] == "Wed 22 Jan" : false
-        }(), [90, 2880, 10080].map { WhenText.end(now.addingTimeInterval(Double($0) * 60), now: now) }.joined(separator: ", ")),
+        line("an end today has no day, this week names it, later or past is a date", {
+            [(90, "h:mm a"), (2880, "EEE h:mm a"), (10080, "EEE d MMM"), (-7200, "EEE d MMM")].allSatisfy { m, format in
+                let d = now.addingTimeInterval(Double(m) * 60), f = DateFormatter()
+                f.dateFormat = format
+                return WhenText.end(d, now: now) == f.string(from: d)
+            }
+        }(), [90, 2880, 10080, -7200].map { WhenText.end(now.addingTimeInterval(Double($0) * 60), now: now) }.joined(separator: ", ")),
+        line("a named day picked after midnight stays the day that was shown", {
+            let shown = Date().addingTimeInterval(3600)
+            return WhenPreset.tomorrowMorning.picked(shown: shown) == shown && WhenPreset.inMinutes(30).picked(shown: shown) != shown
+        }(), "another day"),
         line("nonsense reads as nothing", WhenText.parse("blah", now: now) == nil, "a date"),
         line("zero is not a time", WhenText.parse("0m", now: now) == nil, "a date")]
 }
@@ -221,7 +233,7 @@ struct WhenPanel: View {
                 .onExitCommand { fieldFocused = false }
             if !typed.isEmpty {
                 Text(typedDate.map { WhenText.end($0) } ?? "Not a time").font(PT.caption).monospacedDigit().lineLimit(1).fixedSize()
-                    .foregroundStyle(typedDate == nil ? AnyShapeStyle(look.word(.caution).color) : AnyShapeStyle(.secondary))
+                    .foregroundStyle((typedDate ?? .distantPast) <= Date() ? AnyShapeStyle(look.word(.caution).color) : AnyShapeStyle(.secondary))
                     .help(typedDate.map { WhenText.describe($0) } ?? "")
             }
             Button { withAnimation(Motion.slow) { showCalendar.toggle() } } label: {
@@ -240,7 +252,8 @@ struct WhenPanel: View {
 
     @ViewBuilder private var lengths: some View {
         ForEach(presets) { p in
-            WhenMenuRow(title: p.label, date: p.date()) { pick(p.date()) }
+            let shown = p.date()
+            WhenMenuRow(title: p.label, date: shown) { pick(p.picked(shown: shown)) }
         }
         if !templates.isEmpty {
             KitRule().padding(.vertical, PT.gapXS)
@@ -252,7 +265,7 @@ struct WhenPanel: View {
 
     private var templateList: some View {
         VStack(spacing: 0) {
-            ForEach(templates) { t in WhenMenuRow(icon: "bookmark", title: t.title, date: t.date()) { pick(t.date()) } }
+            ForEach(templates) { t in WhenMenuRow(icon: "bookmark", title: t.title, date: t.date(), full: t.title) { pick(t.date()) } }
         }
     }
 
@@ -281,6 +294,8 @@ private struct WhenMenuRow: View {
     var icon: String? = nil
     let title: String
     var date: Date? = nil
+    /// A name that may be cut short on the row, read whole in the tooltip.
+    var full: String? = nil
     let pick: () -> Void
     @State private var hover = false
     @Environment(\.look) private var look
@@ -301,7 +316,7 @@ private struct WhenMenuRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(date.map { WhenText.describe($0) } ?? "")
+        .help([full, date.map { WhenText.describe($0) }].compactMap { $0 }.joined(separator: " · "))
     }
 }
 

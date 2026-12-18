@@ -64,6 +64,25 @@ struct FormTitle: View {
     }
 }
 
+/// A free line of the owner's own words, the last thing in an opened row. Its prompt is thin, so an empty one stays quiet.
+struct KitWords: View {
+    let prompt: String
+    @Binding var value: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: sc(8)) {
+            Image(systemName: "quote.opening").font(.sbIcon(9)).foregroundStyle(look.faint.color).frame(width: si(16)).accessibilityHidden(true)
+            // a field that grows draws its own prompt in the text's weight and colour, so this one is drawn behind it
+            TextField("", text: $value, axis: .vertical)
+                .textFieldStyle(.plain).font(PT.caption).lineLimit(1...4).accessibilityLabel(prompt)
+                .background(alignment: .leading) {
+                    if value.isEmpty { Text(prompt).font(.sb(11.5, weight: .light)).foregroundStyle(look.faint.color).allowsHitTesting(false).accessibilityHidden(true) }
+                }
+        }
+    }
+}
+
 /// The gap between a choice's track and its options; the track as a whole is one control high.
 private let kitTrackInset: CGFloat = 1
 
@@ -183,8 +202,69 @@ private struct KitChoiceOption: View {
             .frame(maxWidth:spread ? .infinity : nil)
             .background(selected ? ink.opacity(0.17) : over ? look.cardHover.color : Color.clear,in:Capsule())
             .contentShape(Capsule())
-        }.buttonStyle(KitPressStyle(radius:sc(12))).onHover { over = $0 }.help(word)
+        }.buttonStyle(KitPressStyle(radius:sc(12))).onHover { over = $0 }.footerTip(wordShown ? nil : word)
             .accessibilityLabel(title+" "+word).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A preference in three steps, each an icon whose word shows in the panel's foot. It looks like a `KitChoice` with no
+/// words, takes a drag across it and the wheel, and is one drawing, since a page holds a dozen of them.
+/// Where rules have a say, `now` is what they make of it: that step is filled and the chosen one is outlined.
+struct KitLean: View {
+    let key: String
+    var title = "Preference"
+    var now: String?
+    @Binding var value: String
+    @State private var over: Int?
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+
+    static let step: CGFloat = 32
+
+    /// The tone of a preference wherever it is drawn: on its control, in the week and on the board.
+    static func tone(_ value: String, _ look: Look, _ space: String) -> Tone {
+        value == "less" ? look.tone(.caution) : value == "more" ? look.tone(.clear) : look.line(space)
+    }
+
+    var body: some View {
+        let options = WhenChoice.appetite, answer = now ?? value
+        let width = sw(Self.step), chosen = value
+        Canvas { context, size in
+            for (i, option) in options.enumerated() {
+                let box = CGRect(x: CGFloat(i) * width, y: 0, width: width, height: size.height).insetBy(dx: 1, dy: 1)
+                let pill = Path(roundedRect: box, cornerRadius: box.height / 2)
+                let tone = Self.tone(option.id, look, space).color
+                if answer == option.id { context.fill(pill, with: .color(tone.opacity(0.2))) }
+                else if over == i { context.fill(pill, with: .color(look.cardHover.color)) }
+                if chosen == option.id, chosen != answer { context.stroke(pill, with: .color(tone.opacity(0.8)), lineWidth: 1) }
+                var mark = context.resolve(Image(systemName: option.icon).symbolRenderingMode(.monochrome))
+                mark.shading = .color(answer == option.id ? tone : .secondary)
+                let side = si(11), scale = side / max(mark.size.width, mark.size.height, 1)
+                let drawn = CGSize(width: mark.size.width * scale, height: mark.size.height * scale)
+                context.draw(mark, in: CGRect(x: box.midX - drawn.width / 2, y: box.midY - drawn.height / 2, width: drawn.width, height: drawn.height))
+            }
+        }
+        .frame(width: width * 3, height: PT.hit - 2 * kitTrackInset)
+        .background(.primary.opacity(0.045), in: Capsule()).contentShape(Capsule())
+        .onContinuousHover { p in
+            var at: Int?
+            if case .active(let l) = p { at = min(2, max(0, Int(l.x / width))) }
+            if over != at { over = at }
+        }
+        .footerTip(over.map { i in options[i].id == chosen && chosen != answer ? "Usual: " + options[i].name : options[i].name })
+        .gesture(DragGesture(minimumDistance: 0).onChanged { e in
+            let next = options[min(2, max(0, Int(e.location.x / width)))].id
+            if next != value { value = next }
+        })
+        .scrollSteps("lean-scale-" + key, inContent: true, stepper: .slider()) { by in move(-by) }
+        .accessibilityElement(children: .ignore).accessibilityLabel(title)
+        .accessibilityValue("Now " + answer.capitalized + ". Usual setting " + chosen.capitalized)
+        .accessibilityAdjustableAction { move($0 == .increment ? 1 : -1) }
+    }
+
+    private func move(_ by: Int) {
+        let options = WhenChoice.appetite
+        value = options[min(2, max(0, (options.firstIndex { $0.id == value } ?? 1) + by))].id
     }
 }
 

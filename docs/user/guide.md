@@ -252,11 +252,13 @@ Each line on the board is a real idle session: the pings still ahead of it, and 
 
 Answers: what would I like agents to use more or less of?
 
-The board counts the last seven days of sub-agents by model. Under it, set anything to Less, Usual or More. Add takes anything else you name. Agents hear these when a session starts and again when they change, and decide for themselves.
+The board counts the last seven days of sub-agents by model. Under it, set anything to less (−), usual (=) or more (+). The line at the panel's foot names whatever the pointer is on. Where rules have a say, the filled step is what they make of it now and the outlined one is your usual setting. A click anywhere else on a row opens it. Add takes anything else you name. Agents hear these when a session starts and again when they change, and decide for themselves.
 
 Open a row to give it rules. A rule has a choice and the conditions it needs: hours and days, a Claude or Codex meter above or below a level, time left before a reset, or an end time. The first rule that fits wins, and with none the row keeps its plain choice. The row then says what applies now and until when, and a strip shows the next seven days as they would go at today's readings. A rule can be switched off, snoozed, copied and put in another order. One that has ended stays in the list, switched off, so you can use it again.
 
-The library holds a dozen ready rules, all off. Use one on a row, change it, and save it back or as your own.
+Under the rules, a week shows which rule decides when, coloured by its answer. Point at a band and the line below gives its times, and its rule lights up.
+
+The library holds a dozen ready rules, all off. Point at one and the panel's foot says the one thing its name does not. Use one on a row, change it, and save it back or as your own.
 
 The Claude tab's Warn, Danger and Stand down limits and Fable take rules the same way, from the chevron at the end of their row. Their rules can also ask which Claude account this Mac is signed in to. The row keeps showing its own value, and the line under its name says what a rule makes of it now. Settings lists every rule from Claude, Appetite and Pace on its Usage and rules page, with a switch for each and a jump to where it is edited. The same page names the accounts this Mac has used, and lets you give each a short name that the rules then use.
 

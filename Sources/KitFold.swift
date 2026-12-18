@@ -40,6 +40,17 @@ extension View {
     }
 }
 
+/// Content that is drawn again only when `shows` changes, so one row opening does not redraw the rest of its page.
+/// `live` content, such as the row that is open, is always drawn again.
+struct KitStill<Shows: Equatable, Content: View>: View, Equatable {
+    let shows: Shows
+    var live = false
+    @ViewBuilder let content: () -> Content
+    static func == (a: Self, b: Self) -> Bool { !a.live && !b.live && a.shows == b.shows }
+    // what slides when a row opens above it slides as one piece, not as each word and icon on its own
+    var body: some View { content().geometryGroup() }
+}
+
 // ── Sections that fold and stay folded ──────────────────────────────────────
 
 private struct FoldScopeKey: EnvironmentKey { static let defaultValue = "" }
@@ -228,6 +239,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             }
             rows(open)
         }
+        .geometryGroup()
         .onAppear {
             memory.noteSeen(scope: scope, title: title)
             // A kept tab is taken out of the window when another opens, which unregisters its plates;

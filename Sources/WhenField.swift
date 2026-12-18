@@ -152,65 +152,104 @@ struct WhenField: View {
     }
 }
 
+/// The coming week as lanes, a lane for each rule and one for the usual setting, with a band wherever that lane decides.
+/// The band under the pointer lights up, the line below says what it is, and the rule it belongs to lights with it.
 struct WhenWeek: View, Equatable {
     let slices: [WhenSlice]
     let ids: [String]
-    @State var fraction: Double?
-    var reset:Date?
-    @Environment(\.look) var look
-    static func ==(a:Self,b:Self) -> Bool { a.slices == b.slices && a.ids == b.ids && a.reset == b.reset }
+    let base: String
+    let choices: [WhenChoice]
+    var reset: Date?
+    /// The rule the pointer is on above, whose lane stands out.
+    var rule: String?
+    /// What a band's times do not say about it, if anything.
+    var why: (WhenAnswer) -> String? = { _ in nil }
+    var over: (String?) -> Void = { _ in }
+    @State private var at: Int?
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+
+    /// A band drawn as if the pointer were on it, for a picture.
+    static var preview: Int?
+    static let lane: CGFloat = 18
+
+    init(slices: [WhenSlice], ids: [String], base: String, choices: [WhenChoice], reset: Date? = nil, rule: String? = nil,
+         why: @escaping (WhenAnswer) -> String?, over: @escaping (String?) -> Void = { _ in }) {
+        self.why = why; self.slices = slices; self.ids = ids; self.base = base; self.choices = choices; self.reset = reset; self.rule = rule; self.over = over
+        _at = State(initialValue: Self.preview)
+    }
+    static func == (a: Self, b: Self) -> Bool {
+        a.slices == b.slices && a.ids == b.ids && a.base == b.base && a.choices == b.choices && a.reset == b.reset && a.rule == b.rule
+    }
+
+    private func choice(_ value: String) -> WhenChoice { choices.first { $0.id == value } ?? WhenChoice(id: value, name: value.capitalized, help: "", icon: "circle.fill") }
+    private func light(_ i: Int?) {
+        guard at != i else { return }
+        at = i
+        over(i.flatMap { slices.indices.contains($0) ? slices[$0].answer.winner : nil })
+    }
+
     var body: some View {
         if let first = slices.first, let last = slices.last {
             let length = last.end.timeIntervalSince(first.start)
-            let date = first.start.addingTimeInterval((fraction ?? 0)*length)
-            let answer = slices.last { $0.start <= date }?.answer ?? first.answer
-            VStack(alignment:.leading,spacing:sc(4)) {
-                HStack(alignment:.bottom,spacing:sc(4)) {
-                    VStack(spacing:0) {
-                        ForEach(ids.indices,id:\.self) { i in Text("\(i+1)").font(.sb(10,weight:.medium)).frame(height:sc(13)) }
-                    }.frame(width:sc(16))
-                    VStack(spacing:sc(3)) {
+            let shown = at.flatMap { slices.indices.contains($0) ? slices[$0] : nil }
+            VStack(alignment: .leading, spacing: sc(4)) {
+                HStack(alignment: .bottom, spacing: sc(6)) {
+                    VStack(spacing: 0) {
+                        ForEach(ids.indices, id: \.self) { i in
+                            Text("\(i + 1)").fontWeight((shown?.answer.winner ?? rule) == ids[i] ? .bold : .regular).frame(height: sc(Self.lane))
+                        }
+                        Image(systemName: choice(base).icon).font(.sbIcon(8)).frame(height: sc(Self.lane)).footerTip("Usual setting")
+                    }
+                    .font(.sb(10)).foregroundStyle(.secondary).frame(width: sc(16))
+                    VStack(spacing: sc(2)) {
+                        days(first.start, last.end, length).frame(height: sc(14))
                         GeometryReader { g in
-                            let intervals = weekDays(first.start,last.end)
-                            ForEach(intervals.indices,id:\.self) { i in
-                                let interval = intervals[i]
-                                let center = g.size.width*(interval.start.timeIntervalSince(first.start)+interval.duration/2)/length
-                                // a part day too narrow for its name goes without one, its neighbour names it
-                                if g.size.width*interval.duration/length > sw(36) {
-                                    Text(interval.start.formatted(.dateTime.weekday(.abbreviated))+" "+interval.start.formatted(.dateTime.day()))
-                                        .font(.sb(10)).fixedSize().position(x:center,y:sc(7))
+                            let unit = g.size.width / length
+                            WeekLanes(slices: slices, ids: ids, names: choices.map(\.name), values: choices.map(\.id), reset: reset, lit: at, rule: rule).equatable()
+                                .contentShape(Rectangle())
+                                .onContinuousHover { p in
+                                    if case .active(let l) = p { light(slice(at: first.start.addingTimeInterval(l.x / unit))) } else { light(nil) }
                                 }
-                            }
-                        }.frame(height:sc(14)).foregroundStyle(.secondary)
-                        GeometryReader { g in
-                            let w = g.size.width
-                            ZStack(alignment:.leading) {
-                                WeekLanes(slices:slices,ids:ids).equatable()
-                                Rectangle().fill(.primary).frame(width:1)
-                                if let reset, reset >= first.start && reset < last.end {
-                                    Rectangle().fill(look.line("around").color).frame(width:1.5)
-                                        .offset(x:w*reset.timeIntervalSince(first.start)/length)
-                                }
-                                if let fraction { Rectangle().fill(.primary).frame(width:1).offset(x:fraction*w) }
-                            }.contentShape(Rectangle())
-                            .onContinuousHover { p in
-                                if case .active(let point) = p { fraction = min(0.99999,max(0,point.x/w)) }
-                                else { fraction = nil }
-                            }
-                            .gesture(DragGesture(minimumDistance:0).onChanged { fraction = min(0.99999,max(0,$0.location.x/w)) })
-                            .scrollSteps("week-"+(ids.first ?? ""),inContent:true,stepper:.slider()) { step in
-                                fraction = min(0.99999,max(0,(fraction ?? 0)-Double(step)/168))
-                            }
-                        }.frame(height:sc(CGFloat(ids.count)*13))
+                                .gesture(DragGesture(minimumDistance: 0).onChanged { light(slice(at: first.start.addingTimeInterval($0.location.x / unit))) })
+                                .scrollSteps("week-" + (ids.first ?? ""), inContent: true, stepper: .slider()) { light(min(slices.count - 1, max(0, (at ?? 0) - $0))) }
+                        }
+                        .frame(height: sc(Self.lane) * CGFloat(ids.count + 1))
                     }
                 }
-                HStack(spacing:sc(5)) {
-                    Text(fraction == nil ? "Now" : whenTime(date)).fontWeight(.medium)
-                    if let id = answer.winner, let i = ids.firstIndex(of:id) { Text("· \(i+1)") }
-                    Text(answer.text).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).help(answer.text)
-                }.monospacedDigit()
-            }.help("Tracks show which rule wins each hour")
+                legend(shown ?? first, hovered: shown != nil)
+            }
         }
+    }
+
+    private func slice(at t: Date) -> Int? { slices.lastIndex { $0.start <= t } ?? 0 }
+
+    private func days(_ start: Date, _ end: Date, _ length: TimeInterval) -> some View {
+        GeometryReader { g in
+            let all = weekDays(start, end)
+            ForEach(all.indices, id: \.self) { i in
+                let w = g.size.width * all[i].duration / length
+                // a part day too narrow for its name goes without one, its neighbour names it
+                if w > sw(30) {
+                    Text(all[i].start.formatted(.dateTime.weekday(.abbreviated))).font(.sb(10)).fixedSize()
+                        .position(x: g.size.width * (all[i].start.timeIntervalSince(start) + all[i].duration / 2) / length, y: sc(7))
+                }
+            }
+        }.foregroundStyle(.secondary)
+    }
+
+    /// What the lit band is, or what holds now.
+    private func legend(_ s: WhenSlice, hovered: Bool) -> some View {
+        let c = choice(s.answer.value)
+        let tone = KitLean.tone(s.answer.value, look, space).color
+        return HStack(spacing: sc(5)) {
+            Image(systemName: c.icon).font(.sbIcon(9, weight: .bold)).foregroundStyle(tone).frame(width: sc(16))
+            Text(c.name).fontWeight(.semibold)
+            if let why = why(s.answer) { Text(why).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
+            Spacer(minLength: sc(6))
+            Text(hovered ? whenTime(s.start) + " – " + whenTime(s.end) : s.answer.next.map { "until " + whenTime($0) } ?? "All week")
+                .foregroundStyle(.secondary).fixedSize()
+        }.monospacedDigit()
     }
 }
 
@@ -225,26 +264,54 @@ private func weekDays(_ start:Date,_ end:Date) -> [DateInterval] {
     }
 }
 
+/// The bands themselves, one drawing however many rules there are.
 private struct WeekLanes: View, Equatable {
     let slices: [WhenSlice]
     let ids: [String]
-    @Environment(\.look) var look
-    static func ==(a:Self,b:Self) -> Bool { a.slices == b.slices && a.ids == b.ids }
+    let names: [String]
+    let values: [String]
+    let reset: Date?
+    let lit: Int?
+    let rule: String?
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+    @Environment(\.colorScheme) private var scheme
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.slices == b.slices && a.ids == b.ids && a.names == b.names && a.values == b.values && a.reset == b.reset && a.lit == b.lit && a.rule == b.rule
+    }
     var body: some View {
-        Canvas { ctx,size in
+        Canvas { ctx, size in
             guard let start = slices.first?.start, let end = slices.last?.end else { return }
-            let unit = size.width/end.timeIntervalSince(start)
-            let h = size.height/CGFloat(max(ids.count,1))
-            for i in ids.indices {
-                let rect = CGRect(x:0,y:CGFloat(i)*h+1,width:size.width,height:h-2)
-                ctx.fill(Path(roundedRect:rect,cornerRadius:2),with:.color(look.trackRail.color.opacity(0.4)))
-                for slice in slices where slice.answer.winner == ids[i] {
-                    let run = CGRect(x:slice.start.timeIntervalSince(start)*unit,y:rect.minY,width:slice.end.timeIntervalSince(slice.start)*unit,height:rect.height)
-                    ctx.fill(Path(roundedRect:run,cornerRadius:2),with:.color(look.line("claude").color))
-                }
+            let unit = size.width / end.timeIntervalSince(start), lanes = ids.count + 1
+            let h = size.height / CGFloat(lanes)
+            func x(_ d: Date) -> CGFloat { d.timeIntervalSince(start) * unit }
+            for day in weekDays(start, end).dropFirst() {
+                ctx.fill(Path(CGRect(x: x(day.start), y: 0, width: 1, height: size.height)), with: .color(.primary.opacity(0.08)))
             }
-            for day in weekDays(start,end).dropFirst() {
-                ctx.fill(Path(CGRect(x:day.start.timeIntervalSince(start)*unit,y:0,width:1,height:size.height)),with:.color(look.cardFill.color))
+            // the track each lane's bands stand on
+            for i in 0..<lanes {
+                ctx.fill(Path(CGRect(x: 0, y: (CGFloat(i) + 0.5) * h, width: size.width, height: 1)), with: .color(look.trackRail.color.opacity(0.6)))
+            }
+            for (i, s) in slices.enumerated() {
+                let usual = s.answer.winner == nil
+                let lane = s.answer.winner.flatMap { ids.firstIndex(of: $0) } ?? ids.count
+                let box = CGRect(x: x(s.start) + 0.5, y: CGFloat(lane) * h + 2, width: max(2, x(s.end) - x(s.start) - 1), height: h - 4)
+                let on = lit == i, dim = lit.map { $0 != i } ?? (rule != nil && s.answer.winner != rule)
+                let tone = usual ? Color.secondary : KitLean.tone(s.answer.value, look, space).color
+                let band = Path(roundedRect: box, cornerRadius: min(4, box.width / 2))
+                // the card shows through a band, so the track is painted out first
+                ctx.fill(band, with: .color(look.cardFill.color))
+                ctx.fill(band, with: .color(tone.opacity(on ? 0.62 : dim ? 0.14 : usual ? 0.2 : 0.38)))
+                if on { ctx.stroke(band, with: .color(tone), lineWidth: 1) }
+                guard !usual, let k = values.firstIndex(of: s.answer.value) else { continue }
+                let word = ctx.resolve(Text(names[k]).font(.sb(10, weight: .medium)).foregroundColor(.primary.opacity(dim ? 0.5 : 1)))
+                if word.measure(in: size).width + 8 < box.width { ctx.draw(word, at: CGPoint(x: box.midX, y: box.midY)) }
+            }
+            if let reset, reset > start, reset < end {
+                let at = x(reset), ink = look.line("around").color
+                ctx.fill(Path(CGRect(x: at - 0.75, y: 0, width: 1.5, height: size.height)), with: .color(ink))
+                ctx.fill(Path { p in p.addLines([CGPoint(x: at - 4, y: 0), CGPoint(x: at + 4, y: 0), CGPoint(x: at, y: 5)]) }, with: .color(ink))
             }
         }
     }

@@ -290,7 +290,7 @@ private struct HandedOverBoard: View {
 
     private func line(_ m: String) -> some View {
         let counts = week.counts[m] ?? [], w = way(m)
-        let ink = w == "less" ? look.tone(.caution) : w == "more" ? look.tone(.clear) : look.line(lineSpace)
+        let ink = KitLean.tone(w, look, lineSpace)
         return HStack(spacing: sc(10)) {
             Text(m.capitalized).font(PT.label).frame(width: sc(58), alignment: .leading)
             GeometryReader { g in
@@ -384,7 +384,12 @@ struct AppetiteTab: View {
 
     var body: some View {
         KitBoardPage {
-            if let w = week.value { HandedOverBoard(week: w, way: { resolved(lean($0)).way }) }
+            if let w = week.value {
+                let ways = HandedOver.models.map { resolved(lean($0)).way }
+                KitStill(shows: [w.days.description, w.counts.description] + ways) {
+                    HandedOverBoard(week: w, way: { m in HandedOver.models.firstIndex(of: m).map { ways[$0] } ?? "usual" })
+                }.equatable()
+            }
         } rows: {
             if let f = store.failure { ReadingStatus(state: .failed(f), retry: { store.reload() }).padding(.horizontal, 4) }
             else if !store.known { ReadingStatus(state: .loading).padding(.horizontal, 4) }
@@ -433,8 +438,8 @@ struct AppetiteTab: View {
                         InTurn(rows: 5) { row(o.about, o.name, o.icon) }
                     }
                     if defaults {
-                        if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")) }
-                        if let w = policy.everywhere.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); DraftRow(item: w, name: "Biggest team", mark: .symbol("person.3")) }
+                        if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")).kitRowDecor(tail: AnyView(RuledRow.blank)) }
+                        if let w = policy.everywhere.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); DraftRow(item: w, name: "Biggest team", mark: .symbol("person.3")).kitRowDecor(tail: AnyView(RuledRow.blank)) }
                     }
                 }
                 .foldMotion(offers.map { open == $0.about })
@@ -491,38 +496,48 @@ struct AppetiteTab: View {
 
     // ── One row ──
 
+    /// What a closed row draws from.
+    private struct Shows: Equatable { let lean, was: Lean, answer: WhenAnswer? }
+
     func row(_ about: String, _ name: String, _ icon: String, mine: Bool = false, expanded: Bool = false) -> some View {
         let l = lean(about), on = expanded || open == about
-        let ways = ["less", "usual", "more"]
         let answer = l.rules.isEmpty ? nil : store.engine.preview(l.plan,at:policy.now).first?.answer
-        let current = answer?.value ?? l.way
-        let toggle = { withAnimation(Motion.slow) { open = open == about ? nil : about } }
         let was = store.leans.first { $0.id == l.id } ?? Lean(about: about)
+        return KitStill(shows: Shows(lean: l, was: was, answer: answer), live: on) {
+            rowBody(l, was, answer, on, about, name, icon, mine)
+        }.equatable().id("lean-"+l.id)
+    }
+
+    private func rowBody(_ l: Lean, _ was: Lean, _ answer: WhenAnswer?, _ on: Bool, _ about: String, _ name: String, _ icon: String, _ mine: Bool) -> some View {
+        let ways = ["less", "usual", "more"]
+        let toggle = { withAnimation(Motion.slow) { open = open == about ? nil : about } }
         let changed = l != was
         let keys = RowKeyActions(primary: toggle, step: { by in
             edit(about) { $0.way = ways[min(2, max(0, (ways.firstIndex(of: $0.way) ?? 1) + by))] }
-        }, isOpen: { open == about }, setOpen: { want in open = want ? about : nil })
+        }, isOpen: { open == about }, setOpen: { want in withAnimation(Motion.slow) { open = want ? about : nil } })
         return VStack(spacing: 0) {
-            let reason = answer.map { [$0.reason.hasPrefix("Until ") ? "" : $0.reason.replacingOccurrences(of:" week ",with:" "),$0.next.map { "until "+whenTime($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ") }
+            let reason = answer.map { a in
+                let why = l.plan.why(a,at:policy.now)
+                return [why,a.next.map { (why == nil ? "Until " : "until ")+whenTime($0) }].compactMap { $0 }.joined(separator:" · ")
+            }
             KitRow(key: "lean-" + l.id, keys: keys,
                    mark: .symbol(icon),
-                   name: name, detail: reason ?? l.subtitle, detailLines: 2,
+                   name: name, detail: reason.flatMap { $0.isEmpty ? nil : $0 } ?? l.subtitle, detailLines: 2,
                    control: {
-                       LeanScale(key:l.id,answer:current,value:Binding(get:{lean(about).way},set:{ w in edit(about) { $0.way = w } }))
+                       KitLean(key:l.id,title:name,now:answer.map(\.value),value:Binding(get:{lean(about).way},set:{ w in edit(about) { $0.way = w } }))
                    })
-                .controlWidth(sw(138))
+                .controlWidth(sw(KitLean.step) * 3)
                 .slotMinWidth(0)
                 .changedDot(changed ? "Not applied yet" : nil)
                 .trailing(Button(action: toggle) {
                     Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(on ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
-                }.buttonStyle(KitPressStyle()).help("Say why, or when"))
-                .help(Text([name,answer?.text,l.subtitle,"Default when no rule matches"].compactMap { $0 }.joined(separator:" · ")))
+                }.buttonStyle(KitPressStyle()).accessibilityLabel(on ? "Close" : "Open"))
             if on {
                 KitRule()
-                editor(l, about, mine).transition(Motion.arrive)
+                VStack(spacing: 0) { editor(l, about, mine) }.geometryGroup().transition(Motion.arrive)
             }
-        }.id("lean-"+l.id)
+        }
     }
 
     private func kind(_ w: Lean.When) -> String {
@@ -530,16 +545,9 @@ struct AppetiteTab: View {
     }
 
     @ViewBuilder func editor(_ l: Lean, _ about: String, _ mine: Bool) -> some View {
-        HStack(spacing: sc(8)) {
-            Image(systemName: "quote.opening").font(.sbIcon(10)).foregroundStyle(look.faint.color).frame(width: si(16))
-            TextField("In your words", text: Binding(get: { l.words }, set: { t in edit(about) { $0.words = String(t.prefix(240)) } }), axis: .vertical)
-                .textFieldStyle(.plain).font(PT.label).lineLimit(1...4)
-        }
-        .padding(.horizontal, sc(24)).padding(.vertical, sc(8))
-        KitRule()
         WhenControl(row:Binding(get:{lean(about).plan},set:{ next in edit(about) { $0.replace(next) } }),
                     key:"when-"+l.id,choices:WhenChoice.appetite,engine:store.engine,now:policy.now,
-                    libraryOpen:Reveal.shared.key?.hasPrefix("preset-") == true)
+                    libraryOpen:WhenControl.startInLibrary || Reveal.shared.key?.hasPrefix("preset-") == true)
         if store.board == nil && !l.rules.isEmpty {
             Text("Preview only. Enable When to save rules.").font(PT.caption).foregroundStyle(.secondary)
         }
@@ -563,15 +571,15 @@ struct AppetiteTab: View {
         .controlWidth(PT.control)
         if case .above(let m, let p) = l.when { above(l, about, m, p) }
         }
-        if mine || !l.isPlain {
-            KitRule()
-            HStack {
-                Spacer()
+        KitRule()
+        HStack(alignment: .firstTextBaseline, spacing: sc(8)) {
+            KitWords(prompt: "In your words", value: Binding(get: { l.words }, set: { t in edit(about) { $0.words = String(t.prefix(240)) } }))
+            if mine || !l.isPlain {
                 Button(mine ? "Remove" : "Back to usual") { withAnimation(Motion.slow) { open = nil; put(leans.filter { $0.id != l.id }) } }
                     .buttonStyle(.borderless).font(PT.caption)
             }
-            .padding(.horizontal, sc(12)).frame(height: sc(26))
         }
+        .padding(.horizontal, sc(12)).padding(.vertical, sc(6))
     }
 
     private func above(_ l: Lean, _ about: String, _ meter: String, _ pct: Int) -> some View {
@@ -584,48 +592,6 @@ struct AppetiteTab: View {
                 ForEach(Lean.meters, id: \.id) { k in Button(k.name) { edit(about) { $0.when = .above(meter: k.id, pct: pct) } } }
             } label: { Image(systemName: "gauge.with.dots.needle.33percent") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Which meter"))
-    }
-}
-
-/// One hit area handles dragging across the three preferences.
-private struct LeanScale: View {
-    let key: String
-    let answer:String
-    @Binding var value: String
-    @Environment(\.look) private var look
-    @Environment(\.lineSpace) private var space
-    var body: some View {
-        let options = WhenChoice.appetite
-        let width = sw(46)
-        let selected = value
-        let tint = look.line(space).color
-        return Canvas { context, size in
-            for (i,choice) in options.enumerated() {
-                let rect = CGRect(x:CGFloat(i)*width,y:0,width:width,height:size.height)
-                let active = answer == choice.id
-                if active {
-                    context.fill(Path(roundedRect:rect,cornerRadius:sc(6)),with:.color(tint.opacity(0.25)))
-                } else if selected == choice.id {
-                    context.stroke(Path(roundedRect:rect.insetBy(dx:1,dy:1),cornerRadius:sc(6)),with:.color(tint),lineWidth:1)
-                }
-                let text = Text(choice.name).font(PT.caption).fontWeight(active ? .semibold : .regular)
-                    .foregroundColor(active ? .primary : .secondary)
-                context.draw(text,at:CGPoint(x:rect.midX,y:rect.midY))
-            }
-        }.frame(width:width*3,height:sc(21)).contentShape(Rectangle())
-            .help("Now "+answer.capitalized+" · Usual setting "+value.capitalized+". Click to change the usual setting. Use sparingly, leave unchanged or prefer when suitable.")
-            .gesture(DragGesture(minimumDistance:0).onChanged { event in
-                let next = options[min(2,max(0,Int(event.location.x/width)))].id
-                if next != value { value = next }
-            })
-            .scrollSteps("lean-scale-"+key,inContent:true,stepper:.slider()) { by in
-                value = options[min(2,max(0,(options.firstIndex { $0.id == value } ?? 1)-by))].id
-            }
-            .accessibilityElement(children:.ignore).accessibilityLabel("Preference").accessibilityValue("Now "+answer.capitalized+", usual setting "+value.capitalized)
-            .accessibilityAdjustableAction { direction in
-                let index = options.firstIndex { $0.id == value } ?? 1
-                value = options[min(2,max(0,index+(direction == .increment ? 1 : -1)))].id
-            }
     }
 }
 
@@ -654,5 +620,59 @@ func probeAppetite() -> [String] {
     {"day": "2026-12-15", "subagents": {"by_model": {"sonnet": 2}}}
     """)
     check("sessions of one day add up, newest day last", week?.counts["sonnet"] == [0, 0, 0, 0, 0, 3, 6] && week?.total("opus") == 1)
+
+    final class Seen: ObservableObject { @Published var open = false; @Published var way = "usual" }
+    struct Row: View {
+        @ObservedObject var seen: Seen
+        var body: some View {
+            KitRow(key: "probe-row", keys: RowKeyActions(isOpen: { seen.open }, setOpen: { seen.open = $0 }), name: "A row",
+                   control: { KitLean(key: "probe", value: $seen.way) })
+                .controlWidth(sw(KitLean.step) * 3).frame(width: 400)
+        }
+    }
+    let seen = Seen(), size = NSSize(width: 400, height: 60)
+    let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size), styleMask: [.titled], backing: .buffered, defer: false)
+    final class Host: NSHostingView<Row> { override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } }
+    let host = Host(rootView: Row(seen: seen))
+    window.contentView = host
+    window.setContentSize(size)
+    Front.show(window)
+    func pump() { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+    func click(_ x: CGFloat) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: host.bounds.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(e) }
+            pump()
+        }
+    }
+    host.layoutSubtreeIfNeeded(); pump()
+    click(60)
+    check("a click on a row's name opens it", seen.open)
+    click(60)
+    check("and a second click closes it", !seen.open)
+    // the control ends where the row's own trailing room starts
+    let plus = 400 - KitCol.trail - KitCol.slot - KitCol.gap - sw(KitLean.step) / 2
+    click(plus)
+    check("a click on More sets it and leaves the row shut", seen.way == "more" && !seen.open)
+
+    let tips = FooterTips(), row = UUID(), button = UUID()
+    window.orderOut(nil)
+    tips.enter(row, "Excludes Friday night")
+    tips.enter(button, "Clone")
+    let inner = tips.text
+    tips.leave(button)
+    check("a button's tip shows over its row's, and the row's comes back", inner == "Clone" && tips.text == "Excludes Friday night")
+    check("every ready-made rule has its one fact, until the owner changes it", WhenLibrary.shipped.allSatisfy { rule in
+        var changed = rule
+        changed.when = WhenTerm(all: [WhenTerm(until: Date())])
+        return WhenLibrary.fact(rule, rule) != nil && WhenLibrary.fact(rule, changed) == nil
+    })
+    let hours = WhenRule(id: "h", enabled: true, value: "less", when: WhenTerm(all: [WhenTerm(schedule: WhenSchedule(hours: ["09:00", "18:00"]))]))
+    let meter = WhenRule(id: "m", enabled: true, value: "less", when: WhenTerm(all: [WhenTerm(meter: WhenMeter(lt: 70))]))
+    let plan = WhenRow(base: "usual", rules: [hours, meter])
+    check("hours are not said twice, a reading is said once",
+          plan.why(WhenAnswer(value: "less", winner: "h", reason: "09:00 to 18:00"), at: Date()) == nil
+              && plan.why(WhenAnswer(value: "usual", reason: "Default"), at: Date()) == nil
+              && plan.why(WhenAnswer(value: "less", winner: "m", reason: "Codex 40%"), at: Date()) == "Codex 40%")
     return lines
 }

@@ -326,6 +326,7 @@ struct PolicyPanel: View {
         }
         // every row, switch, section icon, key ring and the palette wear the current space's line colour
         .environment(\.lineSpace, Visibility.space(of: current.id) ?? "")
+        .environment(\.hasFooterTip, true)
         .frame(width: PT.width)
         .coordinateSpace(name: ScrollTargets.space)
     }

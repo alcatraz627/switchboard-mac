@@ -217,6 +217,13 @@ struct WhenRow: Codable, Equatable {
         let rule = rules.remove(at:i)
         rules.insert(rule,at:to)
     }
+    /// Why an answer holds, where its times do not already say it: a reading, a reset, an account or a snooze.
+    /// A rule made only of hours, and the usual setting, have nothing to add.
+    func why(_ answer:WhenAnswer,at now:Date) -> String? {
+        guard let id = answer.winner else { return answer.stale || (snooze?.until ?? .distantPast) > now ? answer.reason : nil }
+        let rule = rules.first { $0.id == id }
+        return rule?.when.leaves.allSatisfy { $0.schedule != nil || $0.until != nil } == true ? rule?.name : answer.reason
+    }
     mutating func settle(at now:Date) {
         for i in rules.indices {
             if let end = rules[i].ended(now) {

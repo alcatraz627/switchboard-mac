@@ -27,12 +27,16 @@ struct WhenControl: View {
     let engine: any WhenEngine
     let now: Date
     @State var editing: String?
-    @State var libraryOpen = false
+    /// Opens on the ready-made rules, for a picture.
+    static var startInLibrary = false
+    @State var libraryOpen = Self.startInLibrary
     @State private var warning: String?
     @State private var dragging: String?
     @Environment(\.look) private var look
 
     @State var hoverRule:String?
+    /// The rule whose band in the week the pointer is on.
+    @State private var weekRule:String?
     @State private var grip:String?
     @Environment(\.panelSpace) var panel
     @FocusState private var focus:String?
@@ -49,7 +53,7 @@ struct WhenControl: View {
                 HStack(spacing:sc(12)) {
                     if choices == WhenChoice.appetite {
                         Button { libraryOpen = true } label: { Label("Library",systemImage:"books.vertical") }
-                            .help("Save, clone or restore rules")
+                            .footerTip("Ready-made rules")
                     }
                     pause($row.snooze,title:"Snooze row")
                     Spacer(minLength:0)
@@ -63,7 +67,7 @@ struct WhenControl: View {
                         }
                     } label: { Label("Add rule",systemImage:"plus") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(row.rules.count >= 16)
-                    .help("New rules start switched off.")
+                    .footerTip("New rules start off")
                 }.buttonStyle(.plain).font(PT.caption.weight(.medium)).foregroundStyle(.primary).tint(.primary)
             if row.rules.isEmpty {
                 Text("Start with a rule, then switch it on.").foregroundStyle(.secondary)
@@ -77,7 +81,8 @@ struct WhenControl: View {
             if let warning { Text(warning).foregroundStyle(look.word(.caution).color) }
             if !row.rules.isEmpty {
                 KitRule()
-                WhenWeek(slices:projection,ids:row.rules.map(\.id),reset:readings["claude.week"]?.reset).equatable()
+                WhenWeek(slices:projection,ids:row.rules.map(\.id),base:row.base,choices:choices,reset:readings["claude.week"]?.reset,
+                         rule:hoverRule,why:{ row.why($0,at:now) },over:{ weekRule = $0 }).equatable()
             }
             }
         }.font(PT.caption).sbControlSize(.small).padding(.horizontal,sc(10)).padding(.vertical,sc(8))
@@ -145,7 +150,7 @@ struct WhenControl: View {
                 if let active, title == "Snooze row" { Text("until "+whenTime(active.until,day:!Calendar.current.isDate(now,inSameDayAs:active.until))) }
                 else if title == "Snooze row" { Text(title) }
             }
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(Text(title))
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().footerTip(title)
     }
 
     func binding(_ rule:WhenRule) -> Binding<WhenRule> {
@@ -188,7 +193,7 @@ struct WhenControl: View {
                 .gesture(DragGesture(minimumDistance:4).onChanged { _ in dragging = rule.id }.onEnded { v in
                     row.move(rule.id,by:Int((v.translation.height/sc(55)).rounded()))
                     dragging = nil
-                }).help("First match wins. Drag to change priority.")
+                }).footerTip("First match wins + drag")
                 .accessibilityLabel("Rule \(i+1). First match wins. Otherwise use the row’s usual setting. Drag to change priority.")
                 .scrollSteps("order-"+rule.id,inContent:true,stepper:.slider()) { row.move(rule.id,by:-$0) }
             VStack(alignment:.leading,spacing:sc(3)) {
@@ -197,12 +202,13 @@ struct WhenControl: View {
                     if let number {
                         FormDial(key:id+"-answer",title:"Answer",value:Binding(get:{Double(choice.wrappedValue) ?? 0},set:{choice.wrappedValue = PolicyValue.number($0).cli}),
                                  range:number.range,step:number.step,unit:number.unit,integral:true,helpText:"Value when this rule wins")
+                    } else if choices == WhenChoice.appetite {
+                        KitLean(key:id,title:"Answer",value:choice)
                     } else {
                         KitChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.icon) },value:choice)
-                            .help(Text("Value when this rule wins. "+(choices.first { $0.id == rule.value }?.help ?? "")))
                     }
                     KitToggle(isOn:Binding(get:{on},set:{enable(rule,$0)})).accessibilityLabel("Rule \(i+1)")
-                        .help("Keep this rule when switched off")
+                        .footerTip(on ? "Rule on" : "Rule off")
                     Spacer(minLength:0)
                     FormActions(key:id,over:hoverRule == rule.id || focus == id,rows:KeyRows.forSpace(panel)) {
                         pause(ref.snooze,title:"Snooze rule")
@@ -219,7 +225,7 @@ struct WhenControl: View {
                             Button("Move down") { row.move(rule.id,by:1) }.disabled(i+1 == row.rules.count)
                             Button("Remove rule") { row.rules.removeAll { $0.id == rule.id }; warning = nil }
                         } label: { Image(systemName:"plus.circle") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Add condition, move or remove")
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().footerTip("Add + move + remove")
                     }.focused($focus,equals:id)
                     RuleLamp(wins:i == winner,fits:fits,end:end,sleep:on ? asleep : nil)
                 }.frame(minHeight:PT.hit)
@@ -248,7 +254,7 @@ struct WhenControl: View {
                 }
             }
         }
-        .background(ink.opacity(dragging == rule.id || selected != nil ? 0.055 : 0),in:RoundedRectangle(cornerRadius:sc(8)))
+        .background(ink.opacity(weekRule == rule.id ? 0.12 : dragging == rule.id || selected != nil ? 0.055 : 0),in:RoundedRectangle(cornerRadius:sc(8)))
         .contentShape(Rectangle()).onHover { hoverRule = $0 ? rule.id : nil }
         .keyRow(id,actions(rule),name:"Rule \(i+1)")
     }
@@ -319,7 +325,7 @@ struct WhenControl: View {
                         .overlay(alignment:.bottom) {
                             if selected { Rectangle().fill(color).frame(width:sc(6),height:sc(6)).rotationEffect(.degrees(45)).offset(y:sc(3)) }
                         }
-                }.buttonStyle(KitPressStyle()).help(Text(term.label))
+                }.buttonStyle(KitPressStyle())
                 if path.count == 2 && path[1]+1 == group.children.count { Text(")") }
             }.opacity(editing?.hasPrefix(rule.id+"-") == true && !selected ? 0.72 : 1)
             if selected { fieldEditor(rule,path,term) }
@@ -327,7 +333,7 @@ struct WhenControl: View {
     }
     func joiner(_ rule:WhenRule,_ path:[Int],_ word:String) -> some View {
         Button(word) { binding(rule).wrappedValue.when.change(path) { $0.flip() } }
-            .buttonStyle(.borderless).help("Switch between and / or")
+            .buttonStyle(.borderless).footerTip("Switch and + or")
     }
 }
 
@@ -338,9 +344,8 @@ struct FormActions<Content:View>:View {
     @ViewBuilder var content:()->Content
     @FocusState private var active:Bool
     var body:some View {
-        let shown = over || active || rows.focused == key
-        HStack(spacing:sc(5),content:content).focused($active)
-            .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+        // a hidden menu costs as much to build as a shown one, and an opened row has two for every rule
+        if over || active || rows.focused == key { HStack(spacing:sc(5),content:content).focused($active) }
     }
 }
 
@@ -355,7 +360,7 @@ private struct RuleLamp:View {
             else if let sleep { Text(whenTime(sleep,day:false)); Image(systemName:"moon.fill") }
             else if wins { KitLamp(aspect:.clear) }
             else { Circle().strokeBorder(fits ? look.line("claude").color : Color.secondary.opacity(0.45),lineWidth:fits ? 2 : 1).frame(width:sc(9),height:sc(9)) }
-        }.font(.sb(10)).fixedSize().frame(minWidth:sc(12),alignment:.trailing).help(word).accessibilityElement(children:.combine).accessibilityLabel(word)
+        }.font(.sb(10)).fixedSize().frame(minWidth:sc(12),alignment:.trailing).footerTip(word).accessibilityElement(children:.combine).accessibilityLabel(word)
     }
 }
 

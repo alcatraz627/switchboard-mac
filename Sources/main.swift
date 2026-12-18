@@ -539,6 +539,10 @@ if let out = argAfter("--snapshot") {
     let tab = argAfter("--tab") ?? "agents"
     BulbRow.startExpanded = args.contains("--expand")
     UsageTabView.startExpanded = args.contains("--expand")
+    // --tip "Excludes Friday night" draws that in the foot, --week-band 2 lights that band, --when-library opens the ready-made rules
+    FooterTips.preview = argAfter("--tip")
+    WhenWeek.preview = argAfter("--week-band").flatMap(Int.init)
+    WhenControl.startInLibrary = args.contains("--when-library")
     // --point-at shows one limit of the meter (its window id, e.g. five_hour) as if the pointer were on it
     KitMeter.startLit = argAfter("--point-at")
     // --demo-draft tries changes on the Usage tabs, so the picture shows them beside what is saved and the bar that applies them
@@ -758,6 +762,7 @@ if let out = argAfter("--drive-notes") {
 
 if let out = argAfter("--drive-smooth") {
     // How long the panel holds the main thread, driven off screen on the real rows; writes go to a scratch policy folder
+    FooterTips.preview = argAfter("--tip")
     let drive = SmoothDrive(out: out, run: Int(argAfter("--smooth-run") ?? "") ?? 1, label: argAfter("--smooth-label") ?? "run")
     drive.prepare()
     DispatchQueue.main.async { drive.begin() }

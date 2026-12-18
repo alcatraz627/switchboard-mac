@@ -1,6 +1,7 @@
 """Keeps Switchboard's controls short: a button, toggle or menu row says what it
 does in four words or fewer, and a tooltip adds one short line of eight words or
-fewer. Reads Sources/, so a wordy control fails here before anyone sees it.
+fewer. A tip in the panel's foot says ONE thing: five words or fewer and no comma,
+with + or "Key: value" where a list or a pair is the fact. Reads Sources/, so a wordy control fails here before anyone sees it.
 Prints each offender as file:line and exits 1 when there are any.
 
     python3 tests/ui_words.py [Sources dir]
@@ -9,9 +10,12 @@ import pathlib
 import re
 import sys
 
-MAX_LABEL, MAX_TIP = 4, 8
+MAX_LABEL, MAX_TIP, MAX_FOOT = 4, 8, 5
 LABEL = re.compile(r'\b(?:Button|Toggle|Label|Menu|Link)\(\s*"')
 TIP = re.compile(r'(?:\.help\(|\bhelp:)\s*"')
+FOOT = re.compile(r'\.footerTip\([^"]*"')
+FACTS = re.compile(r'static let facts\b')
+FACT = re.compile(r'^\s*"[^"]*":\s*"')
 
 
 def literal(line: str, start: int) -> str:
@@ -50,7 +54,16 @@ def words(s: str) -> int:
 def scan(root: pathlib.Path) -> list[str]:
     bad = []
     for f in sorted(root.glob('*.swift')):
+        facts = False
         for n, line in enumerate(f.read_text().splitlines(), 1):
+            # a table named `facts` holds one footer tip per row
+            facts = bool(FACTS.search(line)) or (facts and line.strip() != ']')
+            for m in [*FOOT.finditer(line), *(FACT.finditer(line) if facts else ())]:
+                # every string in the call, since a tip may pick one of two
+                for start in [m.end(), *(m.end() + k.end() for k in re.finditer(r'[?:]\s*"', line[m.end():]) if not facts)]:
+                    text = literal(line, start)
+                    if words(text) > MAX_FOOT or ',' in text:
+                        bad.append(f'{f.name}:{n} footer tip says more than one thing: {text}')
             for rx, cap, kind in ((LABEL, MAX_LABEL, 'label'), (TIP, MAX_TIP, 'tooltip')):
                 for m in rx.finditer(line):
                     text = literal(line, m.end())

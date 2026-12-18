@@ -194,7 +194,7 @@ struct RuledRow: View {
             let engine = SettingRules.Engine(store: rules, target: item.key)
             VStack(spacing: 0) {
                 PolicyRowView(item: plain, store: policy)
-                    .kitRowDecor(mark: mark, indent: indent, detail: detail(row, engine), tail: AnyView(chevron))
+                    .kitRowDecor(mark: mark, indent: indent, detail: detail(row, engine), tail: AnyView(chevron), click: toggle)
                 if open {
                     KitRule()
                     WhenControl(row: Binding(get: { drafts.rules(item.key) ?? saved.row }, set: { drafts.setRules(item.key, $0, stored: saved.row) }),
@@ -211,8 +211,10 @@ struct RuledRow: View {
     /// Keeps a row without rules in line with the rows that have them.
     static var blank: some View { Color.clear.frame(width: sc(16), height: 1) }
 
+    private func toggle() { withAnimation(Motion.slow) { open.toggle() } }
+
     private var chevron: some View {
-        Button { withAnimation(Motion.slow) { open.toggle() } } label: {
+        Button(action: toggle) {
             Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
                 .rotationEffect(.degrees(open ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
         }

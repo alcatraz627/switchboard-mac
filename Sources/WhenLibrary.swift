@@ -14,6 +14,8 @@ struct WhenLibrary: View {
     @State private var cloning: WhenRule?
     @State private var name = ""
     @State private var warning: String?
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
 
     static let shipped: [WhenRule] = {
         func preset(_ id:String,_ name:String,_ value:String,_ terms:WhenTerm...) -> WhenRule {
@@ -40,6 +42,25 @@ struct WhenLibrary: View {
             preset("day","Working hours","more",WhenTerm(schedule:WhenSchedule(hours:["09:00","18:00"],weekdays:Array(PaceWhen.days.prefix(5)))))
         ]
     }()
+    /// The ONE thing about a preset that its name and its conditions do not say: what it leaves out, or what it will not follow.
+    static let facts: [String:String] = [
+        "switch": "Skips Fridays",
+        "friday": "Must sit above other rules",
+        "monday": "Fixed day: ignores real reset",
+        "room": "Stops 3h before reset",
+        "fable": "Meter: Fable week only",
+        "astra": "Meter: Astra week only",
+        "short": "Clears when 5h resets",
+        "codex": "Ignores Codex week",
+        "last": "Starts 24h before reset",
+        "night": "Includes weekend nights",
+        "weekend": "Excludes Friday night",
+        "day": "Counts public holidays"
+    ]
+    /// A preset the owner has changed no longer has a fact anyone checked.
+    static func fact(_ item:WhenRule,_ current:WhenRule) -> String? {
+        shipped.first { $0.id == item.id }?.when == current.when ? facts[item.id] : nil
+    }
     static func template(_ rule:WhenRule,id:String,name:String) -> WhenRule {
         WhenRule(id:id,name:name,value:rule.value,when:rule.when)
     }
@@ -96,23 +117,26 @@ struct WhenLibrary: View {
                 }.opacity(enabled ? 1 : 0.76)
                 Spacer(minLength:0)
                 FormActions(key:key,over:hover == item.id,rows:KeyRows.forSpace(panel)) {
-                    Button { open(item) } label: { Image(systemName:"pencil") }.help("Edit on row")
+                    Button { open(item) } label: { Image(systemName:"pencil") }.footerTip("Edit on row")
                     Button { cloning = item; name = (item.name ?? "Rule")+" copy" } label: {
                         Image(systemName:"plus.square.on.square")
-                    }.help("Clone")
+                    }.footerTip("Clone")
                     if changed {
                         Button { put(Self.template(current,id:item.id,name:item.name ?? "Rule")) } label: {
                             Image(systemName:"square.and.arrow.down")
-                        }.help("Save changes").disabled(!current.when.valid)
+                        }.footerTip("Save changes").disabled(!current.when.valid)
                     }
                     if let original = Self.shipped.first(where:{ $0.id == item.id }), original != item {
-                        Button { put(original) } label: { Image(systemName:"arrow.uturn.backward") }.help("Restore original")
+                        Button { put(original) } label: { Image(systemName:"arrow.uturn.backward") }.footerTip("Restore original")
                     }
                 }.buttonStyle(.plain)
-                Text(current.value.capitalized).frame(width:sw(40),alignment:.trailing)
+                let answer = WhenChoice.appetite.first { $0.id == current.value }
+                Image(systemName:answer?.icon ?? "circle").font(.sbIcon(11,weight:.semibold))
+                    .foregroundStyle(KitLean.tone(current.value,look,space).color.opacity(enabled ? 1 : 0.7))
+                    .frame(width:sw(20)).accessibilityLabel(answer?.name ?? current.value)
                 KitToggle(isOn:Binding(get:{enabled},set:{switchRule(item,$0)}))
-                    .accessibilityLabel("Use "+(item.name ?? "preset")).help("Switch this rule on this row")
-            }.help(Text(current.when.label))
+                    .accessibilityLabel("Use "+(item.name ?? "preset"))
+            }
             if cloning?.id == item.id {
                 HStack {
                     FormTitle(prompt:"Preset name",value:$name)
@@ -124,13 +148,13 @@ struct WhenLibrary: View {
                 }
             }
         }.padding(.vertical,sc(3)).contentShape(Rectangle())
-            .onHover { hover = $0 ? item.id : nil }
+            .onHover { hover = $0 ? item.id : nil }.footerTip(Self.fact(item,current))
             .keyRow(key,RowKeyActions(primary:{open(item)},toggle:{switchRule(item,!enabled)}),name:item.name ?? "Rule").id(key)
     }
     var body:some View {
         VStack(alignment:.leading,spacing:sc(3)) {
             Button(action:back) { Label("Library",systemImage:"chevron.left").font(PT.label.bold()) }
-                .buttonStyle(.plain).help("Back to rules")
+                .buttonStyle(.plain).accessibilityHint("Back to rules")
             if let warning { Text(warning).foregroundStyle(.secondary) }
             ForEach(["Usage","Days and hours","Resets"],id:\.self) { label in
                 KitSection(title:label).padding(.top,label == "Usage" ? 0 : sc(8))

@@ -32,6 +32,8 @@ struct KitRowDecor {
     /// A line under the name, and something at the row's end such as a chevron, for a row the group draws more under.
     var detail: String?
     var tail: AnyView?
+    /// What a click on the row does, outside its controls, for a row the group opens.
+    var click: (() -> Void)?
 }
 
 private struct KitRowDecorKey: EnvironmentKey { static let defaultValue = KitRowDecor() }
@@ -44,8 +46,8 @@ extension EnvironmentValues {
 
 extension View {
     /// Rows inside this view get a mark and an indent unless they bring their own.
-    func kitRowDecor(mark: KitMark = .none, indent: Bool = false, detail: String? = nil, tail: AnyView? = nil) -> some View {
-        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent, detail: detail, tail: tail))
+    func kitRowDecor(mark: KitMark = .none, indent: Bool = false, detail: String? = nil, tail: AnyView? = nil, click: (() -> Void)? = nil) -> some View {
+        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent, detail: detail, tail: tail, click: click))
     }
 }
 
@@ -313,6 +315,7 @@ struct KitCard<Content: View>: View {
         .background(shape.fill((board ? look.boardFill : look.cardFill).color))
         .overlay(shape.strokeBorder(look.cardLine.color))
         .clipShape(shape)
+        .geometryGroup()
     }
 
     private func head(_ title: String) -> some View {
@@ -543,6 +546,12 @@ struct KitRow<Control: View, Slot: View>: View {
         if let key, let keys { laidOut(focused).keyRow(key, keys, name: name) } else { laidOut(focused) }
     }
 
+    /// A row that opens does so on a click anywhere its controls are not.
+    private var click: (() -> Void)? {
+        guard let keys, let open = keys.isOpen, let set = keys.setOpen else { return decor.click }
+        return { set(!open()) }
+    }
+
     /// A row with a wide control and no state word gives the state column's room to the control.
     private var reservesState: Bool { state != nil || controlWidth == nil }
 
@@ -589,6 +598,7 @@ struct KitRow<Control: View, Slot: View>: View {
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
+        .gesture(click.map { act in TapGesture().onEnded(act) })
     }
 
     /// The slot's column is always reserved, even when nothing is in it, so state words line up down a card.
@@ -1249,19 +1259,84 @@ struct KitGallery: View {
     init() { FoldMemory.shared.preview("kit::A folded section", folded: true) }
 }
 
+// ── Footer tip ──────────────────────────────────────────────────────────────
+
+/// The few words the line at a panel's foot shows for what the pointer is on, in place of a tooltip that floats over
+/// the next row. One panel shows one tip: the innermost thing under the pointer.
+final class FooterTips: ObservableObject {
+    private static var spaces: [String: FooterTips] = [:]
+    static func forSpace(_ s: String) -> FooterTips {
+        if let t = spaces[s] { return t }
+        let t = FooterTips(); spaces[s] = t; return t
+    }
+    /// A tip shown with no pointer on anything, for a picture.
+    static var preview: String?
+    @Published private(set) var text: String? = preview
+    private var over: [(id: UUID, text: String)] = []
+
+    func enter(_ id: UUID, _ tip: String) {
+        if let i = over.firstIndex(where: { $0.id == id }) { over[i].text = tip } else { over.append((id, tip)) }
+        show()
+    }
+    func leave(_ id: UUID) {
+        guard over.contains(where: { $0.id == id }) else { return }
+        over.removeAll { $0.id == id }
+        show()
+    }
+    private func show() { if text != over.last?.text { text = over.last?.text } }
+}
+
+private struct HasFooterKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The window has a hint line, so tips go there. Elsewhere they stay tooltips.
+    var hasFooterTip: Bool {
+        get { self[HasFooterKey.self] }
+        set { self[HasFooterKey.self] = newValue }
+    }
+}
+
+private struct FooterTip: ViewModifier {
+    let text: String?
+    @State private var id = UUID()
+    @State private var over = false
+    @Environment(\.panelSpace) private var space
+    @Environment(\.hasFooterTip) private var footer
+
+    private func follow() {
+        let tips = FooterTips.forSpace(space)
+        if over, let text { tips.enter(id, text) } else { tips.leave(id) }
+    }
+    func body(content: Content) -> some View {
+        content
+            .onHover { over = $0; if footer { follow() } }
+            .onChange(of: text) { if over, footer { follow() } }
+            .onDisappear { FooterTips.forSpace(space).leave(id) }
+            .help(footer ? "" : text ?? "")
+            .accessibilityHint(text ?? "")
+    }
+}
+
+extension View {
+    /// Says this in the panel's foot while the pointer is here. One fact the screen does not already show,
+    /// in five words or fewer and no comma: `tests/ui_words.py` holds it to that. Nil says nothing.
+    func footerTip(_ text: String?) -> some View { modifier(FooterTip(text: text)) }
+}
+
 // ── Hint line ───────────────────────────────────────────────────────────────
 
 /// The permanent row above the panel's footer: it names the row the keyboard is on and shows
 /// the keys that row answers to. With the keyboard on no row it shows the panel's own keys,
-/// and for a moment after a key does something it says what happened. Every key it draws comes
+/// and for a moment after a key does something it says what happened. While the pointer is on
+/// something with a footer tip, that takes the line. Every key it draws comes
 /// from what the row registered or from `KeyTable`, so it cannot show a key that does nothing.
 struct HintLine: View {
     @Environment(\.panelSpace) private var space
-    var body: some View { HintLineBody(rows: KeyRows.forSpace(space)) }
+    var body: some View { HintLineBody(rows: KeyRows.forSpace(space), tips: FooterTips.forSpace(space)) }
 }
 
 private struct HintLineBody: View {
     @ObservedObject var rows: KeyRows
+    @ObservedObject var tips: FooterTips
     @ObservedObject private var toast = Toast.shared
 
     private typealias Hint = (keys: [String], word: String)
@@ -1295,6 +1370,8 @@ private struct HintLineBody: View {
         HStack(spacing: PT.gap) {
             if let t = toast.text {
                 Text(t).font(.sb(11.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+            } else if let tip = tips.text {
+                Text(tip).font(.sb(11.5, weight: .medium)).foregroundStyle(.primary).lineLimit(1).accessibilityHidden(true)
             } else {
                 if !name.isEmpty {
                     Text(name).font(.sb(11.5, weight: .semibold)).foregroundStyle(.primary)

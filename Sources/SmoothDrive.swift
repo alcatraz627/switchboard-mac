@@ -339,6 +339,23 @@ final class SmoothDrive {
 
     private func plan() {
         if let spec = ProcessInfo.processInfo.environment["SMOOTH_SCROLL"] { scrollPlan(spec); return }
+        // SMOOTH_ROWS=appetite:lean-fable,lean-opus opens the tab, then opens and closes each row three times over
+        if let spec = ProcessInfo.processInfo.environment["SMOOTH_ROWS"] {
+            let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, concerns.contains(where: { $0.id == parts[0] }) else { fail("SMOOTH_ROWS needs a shown tab and rows") }
+            steps.append(("(setup) \(parts[0]) tab", { [self] in openTab(parts[0]) }, 3.0))
+            for _ in 0..<3 {
+                for key in parts[1].split(separator: ",").map(String.init) {
+                    for verb in ["open", "close"] {
+                        add("\(verb) \(key)", settle: 0.6) { [self] in
+                            guard let row = KeyRows.forSpace(ScrollTargets.space).rows[key]?.actions.primary else { fail("no row \(key) on \(parts[0])") }
+                            row()
+                        }
+                    }
+                }
+            }
+            return
+        }
         // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
         if let only = loopTabs {
             let repeats = ProcessInfo.processInfo.environment["SMOOTH_REPEAT"].flatMap(Int.init) ?? 12
