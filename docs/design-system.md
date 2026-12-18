@@ -126,7 +126,7 @@ A composite is a row, card or group made of primitives.
 | `KitGallery` | `Kit.swift:1159` | every row kind together; also `--snapshot-kit` |
 | `KitCardTabs` | `KitCardTabs.swift:26` | `.go` (one ringed) and `.jump` (none ringed); a card with a lamp; an empty card with no action; subtitle of one or two parts |
 | `KitScopeMenu`, `KitScopeLine`, `KitMenuRow` | `KitScopeMenu.swift:53`, `:264`, `:220` | `.target` (a click writes: Everywhere, projects) and `.filter` (narrows: All, Everywhere, projects); the open list is drawn by `--tab scopes` and `--tab scopes-filter`, the closed face on the page |
-| `KitConfirm`, `KitConfirmView` | `KitConfirm.swift:9`, `:197` | destructive (stop fill, white verb), plain (line colour verb), notice (one button), form (text boxes); the sheet's content is drawn by `--snapshot-confirm --kind destructive\|plain\|long\|notice\|form`, the page shows two |
+| `KitConfirm`, `KitConfirmView` | `KitConfirm.swift:9`, `:197` | destructive (the darker stop red in both modes, white verb), plain (line colour verb), notice (one button), form (text boxes); the sheet's content is drawn by `--snapshot-confirm --kind destructive\|plain\|long\|notice\|form`, the page shows two |
 
 ## Not on the page
 

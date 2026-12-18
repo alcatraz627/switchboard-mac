@@ -237,7 +237,8 @@ struct KitConfirmView: View {
         let line = look.line(space).color
         let button = Button { session.answer(true) } label: {
             if ask.destructive {
-                face(session.verb, fill: look.aspect.stop.color, stroke: .clear, ink: .white)
+                // The darker of the two stop reds in both modes: white on the bright one is 3:1, too faint to read.
+                face(session.verb, fill: Color(nsColor: look.aspect.stop.light), stroke: .clear, ink: .white)
             } else {
                 face(session.verb, fill: line.opacity(0.22), stroke: line, ink: .primary)
             }
