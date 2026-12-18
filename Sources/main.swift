@@ -343,11 +343,12 @@ if let out = argAfter("--snapshot-when") {
     let shared = args.contains("--with-templates")
         ? [WhenTemplate(id: "t-1", title: "10 min Pasta", minutes: 10), WhenTemplate(id: "t-2", title: "2 h Oven roast with a rather long label", minutes: 120),
            WhenTemplate(id: "t-3", title: "45 min Laundry", minutes: 45)] : []
+    // --when-typing "fri 5pm" draws it with that in the field
     // --when-choices 4 draws the reminder's repeat, which is more than three choices and so a menu
     let repeats = argAfter("--when-choices") == "4"
     let v = WhenPanel(title: repeats ? "Remind me" : "Switch later, keeping Allow until then", presets: WhenPreset.short,
                       choices: repeats ? ["Once", "Every day", "Every week", "Every month"] : ["To Ask", "To Block"],
-                      extra: [("Cancel the timed change", {})], templates: shared, onPick: { _, _ in })
+                      extra: [("Cancel the timed change", {})], templates: shared, typing: argAfter("--when-typing") ?? "", onPick: { _, _ in })
     let ok = snapshotPanel(v, to: out, dark: !args.contains("--light"))
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)

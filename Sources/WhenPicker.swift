@@ -1,8 +1,8 @@
 // WhenPicker.swift
 // The one control for picking a time, used by every snooze, timed flip, note
-// expiry, reminder and timer: preset chips for the usual "in n hours / days",
-// a field that reads "in 90m", "3h", "tomorrow 9am" or "fri 5pm", and a
-// calendar with a time field, all previewing the result before it is set.
+// expiry, reminder and timer: a menu that opens under the pointer. Its first
+// line is a field that reads "in 90m", "3h", "tomorrow 9am" or "fri 5pm", with a
+// calendar beside it; the usual lengths follow, each with the time it ends.
 
 import AppKit
 import SwiftUI
@@ -14,7 +14,7 @@ struct WhenPreset: Identifiable {
     var id: String { label }
 
     static func inMinutes(_ m: Int) -> WhenPreset {
-        WhenPreset(label: m < 60 ? "\(m) min" : m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) m") {
+        WhenPreset(label: m < 60 ? "\(m) min" : m % 60 == 0 ? (m == 60 ? "1 hour" : "\(m / 60) hours") : "\(m / 60) h \(m % 60) m") {
             Date().addingTimeInterval(TimeInterval(m * 60))
         }
     }
@@ -28,8 +28,8 @@ struct WhenPreset: Identifiable {
         }
     }
     static let endOfToday = at("End of day", dayOffset: 0, hour: 23, minute: 59)
-    static let tomorrowMorning = at("Tmrw 9 AM", dayOffset: 1, hour: 9)
-    static let tonight = at("Tonight 8 PM", dayOffset: 0, hour: 20)
+    static let tomorrowMorning = at("Tomorrow", dayOffset: 1, hour: 9)
+    static let tonight = at("Tonight", dayOffset: 0, hour: 20)
 
     /// For switches and snoozes: the next hours and days.
     static let short: [WhenPreset] = [inMinutes(30), inMinutes(60), inMinutes(120), inMinutes(240),
@@ -96,6 +96,15 @@ enum WhenText {
         }
     }
 
+    /// When it ends, in as few words as tell it apart: "5:00 PM" today, "Thu 9:00 AM" this week, "Thu 2 Oct" beyond.
+    static func end(_ d: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0
+        let f = DateFormatter()
+        f.dateFormat = days == 0 ? "h:mm a" : days < 7 ? "EEE h:mm a" : "EEE d MMM"
+        return f.string(from: d)
+    }
+
     /// "Thu 2 Oct, 5:00 PM · in 3h 20m".
     static func describe(_ d: Date, now: Date = Date()) -> String {
         let f = DateFormatter()
@@ -129,12 +138,16 @@ func probeWhen() -> [String] {
         line("fri 5pm is the coming Friday", at("fri 5pm") == "1/17 17:00", at("fri 5pm")),
         line("wed 9am, today's weekday but passed, is next week", at("wed 9am") == "1/22 9:00", at("wed 9am")),
         line("an absolute date is kept as written", at("2 Oct 14:30") == "10/2 14:30", at("2 Oct 14:30")),
+        line("an end today has no day, this week names it, later is a date", {
+            let e = [90, 2880, 10080].map { WhenText.end(now.addingTimeInterval(Double($0) * 60), now: now) }
+            return e[0].hasSuffix("30") || e[0].contains("30 ") ? e[1].hasPrefix("Fri ") && e[2] == "Wed 22 Jan" : false
+        }(), [90, 2880, 10080].map { WhenText.end(now.addingTimeInterval(Double($0) * 60), now: now) }.joined(separator: ", ")),
         line("nonsense reads as nothing", WhenText.parse("blah", now: now) == nil, "a date"),
         line("zero is not a time", WhenText.parse("0m", now: now) == nil, "a date")]
 }
 
-/// The popover's body. `choices` adds a pick above (Switch to Allow / Block):
-/// segmented for up to three, a menu for more; `extra` adds actions below such as "Clear" or "End now".
+/// The menu's body. `choices` adds a pick under the field (Switch to Allow / Block):
+/// segmented for up to three, a menu for more; `extra` adds actions at the end such as "No expiry" or "End now".
 struct WhenPanel: View {
     let title: String
     let presets: [WhenPreset]
@@ -144,6 +157,8 @@ struct WhenPanel: View {
     var templates: [WhenTemplate] = []
     var initial: Date? = nil
     var initialChoice = 0
+    /// Text already in the field, for a picture of the menu while someone types.
+    var typing = ""
     let onPick: (Date, Int) -> Void
     var dismiss: () -> Void = {}
 
@@ -152,98 +167,141 @@ struct WhenPanel: View {
     @State private var custom = Date().addingTimeInterval(3600)
     @State private var showCalendar = false
     @FocusState private var fieldFocused: Bool
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+
+    static var pad: CGFloat { sc(6) }
+    static var fieldHeight: CGFloat { sc(34) }
+    /// How far below the menu's top edge the middle of the typing field sits.
+    static var fieldMiddle: CGFloat { pad + fieldHeight / 2 }
+    /// Templates past this many scroll, so the menu stays short enough to open downwards.
+    private static let templateRows = 4
 
     private var typedDate: Date? { WhenText.parse(typed) }
 
     var body: some View {
-        panel.onAppear { choice = initialChoice }
-    }
-
-    private var panel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.sb(12, weight: .semibold))
-            if choices.count > 1 {
-                // The same rule as every other choice: up to three side by side, more in a menu.
-                KitChoice(title: title, options: choices.enumerated().map { ($0.offset, $0.element, Names.optionIcon($0.element)) },
-                          value: $choice, menu: choices.count > PolicyItem.maxSegments)
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                ForEach(presets) { p in
-                    Button { pick(p.date()) } label: {
-                        Text(p.label).font(.sb(11)).lineLimit(1).minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-                    }
-                    .buttonStyle(.plain)
-                    .help(WhenText.describe(p.date()))
+        VStack(alignment: .leading, spacing: 0) {
+            field
+            VStack(alignment: .leading, spacing: PT.gapXS) {
+                Text(title).font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if choices.count > 1 {
+                    // The same rule as every other choice: up to three side by side, more in a menu.
+                    KitChoice(title: title, options: choices.enumerated().map { ($0.offset, $0.element, Names.optionIcon($0.element)) },
+                              value: $choice, menu: choices.count > PolicyItem.maxSegments)
                 }
             }
-            if !templates.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Templates").font(.sb(10.5)).foregroundStyle(.tertiary)
-                    FlowLayout(spacing: 5) {
-                        ForEach(templates) { t in
-                            Button { pick(t.date()) } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "bookmark").font(.sbIcon(9))
-                                    Text(t.title).font(.sb(10.5)).lineLimit(1).truncationMode(.tail)
-                                }
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Capsule().fill(Color.primary.opacity(0.07)))
-                            }
-                            .buttonStyle(.plain).help(WhenText.describe(t.date()))
-                        }
-                    }
-                }
-            }
-            HStack(spacing: 6) {
-                TextField("90m, 3h, fri 5pm", text: $typed)
-                    .textFieldStyle(.plain).font(.sb(11.5))
-                    .focused($fieldFocused)
-                    .inputBox(focused: fieldFocused)
-                    .help("A time: 90m, 3h, tomorrow 9am, fri 5pm")
-                    .onSubmit { if let d = typedDate { pick(d) } }
-                    // Escape lets go of the keyboard; a second Escape closes the picker
-                    .onExitCommand { fieldFocused = false }
-                Button { withAnimation(Motion.slow) { showCalendar.toggle() } } label: {
-                    Image(systemName: "calendar").font(.sbIcon(12))
-                }
-                .buttonStyle(.borderless).help("Pick on a calendar")
-            }
-            if !typed.isEmpty {
-                Text(typedDate.map { WhenText.describe($0) } ?? "Not a time I can read yet")
-                    .font(.sb(11)).foregroundStyle(typedDate == nil ? .orange : .secondary)
-            }
-            if showCalendar {
-                DatePicker("", selection: $custom, in: Date()..., displayedComponents: [.date]).datePickerStyle(.graphical).labelsHidden()
-                HStack {
-                    DatePicker("", selection: $custom, displayedComponents: [.hourAndMinute]).labelsHidden().datePickerStyle(.field)
-                    Text(WhenText.describe(custom)).font(.sb(11)).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Set") { pick(custom) }.sbControlSize(.small).keyboardShortcut(.defaultAction)
-                }
-            }
+            .padding(.horizontal, sc(8)).padding(.vertical, PT.gapS)
+            if showCalendar { calendar } else { lengths }
             if !extra.isEmpty {
-                Divider()
-                HStack(spacing: 12) {
-                    ForEach(Array(extra.enumerated()), id: \.offset) { _, e in
-                        Button(e.0) { e.1(); dismiss() }.buttonStyle(.link).font(.sb(11))
-                    }
+                KitRule().padding(.vertical, PT.gapXS)
+                ForEach(Array(extra.enumerated()), id: \.offset) { _, e in
+                    WhenMenuRow(title: e.0) { e.1(); dismiss() }
                 }
             }
         }
-        .padding(12)
-        .frame(width: sw(300))
+        .padding(Self.pad)
+        .frame(width: sw(272))
         .onAppear {
+            choice = initialChoice
+            typed = typing
             if let i = initial { custom = i }
             Front.activate()
             fieldFocused = true
         }
     }
 
+    private var field: some View {
+        HStack(spacing: PT.gapS) {
+            TextField(title, text: $typed, prompt: Text("45m, fri 5pm").foregroundColor(look.faint.color))
+                .textFieldStyle(.plain).font(PT.label)
+                .focused($fieldFocused)
+                .help("A time: 90m, 3h, tomorrow 9am, fri 5pm")
+                .onSubmit { if let d = typedDate { pick(d) } }
+                // Escape lets go of the keyboard; a second Escape closes the menu
+                .onExitCommand { fieldFocused = false }
+            if !typed.isEmpty {
+                Text(typedDate.map { WhenText.end($0) } ?? "Not a time").font(PT.caption).monospacedDigit().lineLimit(1).fixedSize()
+                    .foregroundStyle(typedDate == nil ? AnyShapeStyle(look.word(.caution).color) : AnyShapeStyle(.secondary))
+                    .help(typedDate.map { WhenText.describe($0) } ?? "")
+            }
+            Button { withAnimation(Motion.slow) { showCalendar.toggle() } } label: {
+                Image(systemName: "calendar").font(.sbIcon(12))
+                    .foregroundStyle(showCalendar ? AnyShapeStyle(look.line(space).color) : AnyShapeStyle(.secondary))
+                    .frame(width: PT.hit, height: PT.hit).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Pick on a calendar")
+        }
+        .padding(.leading, sc(8)).padding(.trailing, sc(3))
+        .frame(height: Self.fieldHeight)
+        .background(RoundedRectangle(cornerRadius: look.radius.control).fill(Color.primary.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: look.radius.control)
+            .strokeBorder(look.line(space).color.opacity(fieldFocused ? 0.7 : 0), lineWidth: 1))
+    }
+
+    @ViewBuilder private var lengths: some View {
+        ForEach(presets) { p in
+            WhenMenuRow(title: p.label, date: p.date()) { pick(p.date()) }
+        }
+        if !templates.isEmpty {
+            KitRule().padding(.vertical, PT.gapXS)
+            if templates.count > Self.templateRows {
+                ScrollView { templateList }.frame(height: WhenMenuRow.height * (CGFloat(Self.templateRows) + 0.5))
+            } else { templateList }
+        }
+    }
+
+    private var templateList: some View {
+        VStack(spacing: 0) {
+            ForEach(templates) { t in WhenMenuRow(icon: "bookmark", title: t.title, date: t.date()) { pick(t.date()) } }
+        }
+    }
+
+    private var calendar: some View {
+        VStack(alignment: .leading, spacing: PT.gapS) {
+            DatePicker("", selection: $custom, in: Date()..., displayedComponents: [.date]).datePickerStyle(.graphical).labelsHidden()
+            HStack {
+                DatePicker("", selection: $custom, displayedComponents: [.hourAndMinute]).labelsHidden().datePickerStyle(.field)
+                Text(WhenText.end(custom)).font(PT.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Set") { pick(custom) }.sbControlSize(.small).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(.horizontal, sc(8)).padding(.bottom, PT.gapXS)
+    }
+
     private func pick(_ d: Date) {
         onPick(d, choice)
         dismiss()
+    }
+}
+
+/// One line of the time menu: a length or an action, with the time it ends at the right. As high as any other menu row.
+private struct WhenMenuRow: View {
+    static var height: CGFloat { sc(32) }
+    var icon: String? = nil
+    let title: String
+    var date: Date? = nil
+    let pick: () -> Void
+    @State private var hover = false
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: PT.gapS) {
+                if let icon { Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(.secondary).frame(width: si(14)) }
+                Text(title).font(PT.label).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: PT.gapXS)
+                if let date {
+                    Text(WhenText.end(date)).font(PT.caption).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            .padding(.horizontal, sc(8)).frame(height: Self.height)
+            .background(RoundedRectangle(cornerRadius: look.radius.control).fill(hover ? look.cardHover.color : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(date.map { WhenText.describe($0) } ?? "")
     }
 }
 
@@ -263,7 +321,7 @@ struct WhenTemplate: Identifiable {
     }
 }
 
-/// A small icon or label that opens the WhenPanel in a popover.
+/// A small icon or label that opens the time menu over itself, so a second click, or typing, is already in its field.
 struct WhenButton<Label: View>: View {
     let title: String
     let presets: [WhenPreset]
@@ -278,15 +336,29 @@ struct WhenButton<Label: View>: View {
     var isOpen: Binding<Bool>? = nil
     @ViewBuilder let label: () -> Label
     @State private var open = false
+    @State private var size = CGSize.zero
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var space
+
+    /// macOS draws a popover's arrow between its anchor and its content, this tall.
+    private static var arrow: CGFloat { 13 }
+    /// The anchor sits above the control by as much as puts the field's middle on the control's middle.
+    private var anchor: CGRect {
+        CGRect(x: 0, y: size.height / 2 - WhenPanel.fieldMiddle - Self.arrow - 1, width: max(1, size.width), height: 1)
+    }
 
     var body: some View {
         let shown = isOpen ?? $open
         Button { shown.wrappedValue.toggle() } label: { label() }
             .buttonStyle(.plain)
             // a popover is a window of its own, which macOS pulls onto a screen; a quiet run leaves it shut
-            .popover(isPresented: Front.quiet ? .constant(false) : shown, arrowEdge: .bottom) {
+            .background(GeometryReader { g in
+                Color.clear.onAppear { size = g.size }.onChange(of: g.size) { size = $0 }
+            })
+            .popover(isPresented: Front.quiet ? .constant(false) : shown, attachmentAnchor: .rect(.rect(anchor)), arrowEdge: .bottom) {
                 WhenPanel(title: title, presets: presets, choices: choices, extra: extra, templates: templates, initial: initial,
                           initialChoice: initialChoice, onPick: onPick, dismiss: { shown.wrappedValue = false })
+                    .environment(\.look, look).environment(\.lineSpace, space)
             }
     }
 }

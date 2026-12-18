@@ -164,20 +164,20 @@ Policy rows have their own version: a clock icon that says "Switch later, keepin
 
 #### The time picker
 
-Every place that asks for a time (a timed flip, a note's expiry or reminder, a timer, a policy's "switch later") opens the same small picker.
+Every place that asks for a time (a timed flip, a note's expiry or reminder, a timer, a policy's "switch later") opens the same menu, right over the control you clicked.
 
-- A grid of preset chips. Hover a chip to see the exact time it means.
-- A field, focused as soon as the picker opens: type a time and press Return.
-- A calendar button that opens a date grid and a time field with a Set button. Dates start from today.
-- Sometimes a choice row above the chips (for example "Once / Every day / Every week / Every month" on a reminder) and links below (for example "No expiry" or "End now").
+- The field is on the first line, under your pointer and already focused: type a time and press Return.
+- The calendar button in the field swaps the list for a date grid and a time field with a Set button. Dates start from today.
+- The usual lengths follow, one to a line, each with the time it ends at the right. Click one to set it.
+- Sometimes there is a choice above the lengths (for example "Once / Every day / Every week / Every month" on a reminder), your timer templates below them, and an action at the end (for example "No expiry" or "End now").
 
 The presets depend on what is being set.
 
 | Used for | Presets |
 |---|---|
-| Switches and policy snoozes | 30 min, 1 h, 2 h, 4 h, End of day (23:59), Tmrw 9 AM, 3 days, 1 week |
-| Note expiry and reminders | 1 h, 3 h, Tonight 8 PM, Tmrw 9 AM, 3 days, 1 week, 1 month |
-| Timers | 1, 5, 10, 15, 25, 30, 45 and 60 min |
+| Switches and policy snoozes | 30 min, 1 hour, 2 hours, 4 hours, End of day (11:59 PM), Tomorrow (9 AM), 3 days, 1 week |
+| Note expiry and reminders | 1 hour, 3 hours, Tonight (8 PM), Tomorrow (9 AM), 3 days, 1 week, 1 month |
+| Timers | 1, 5, 10, 15, 25, 30 and 45 min, 1 hour |
 
 The typed field reads these forms, and all of them work in every picker:
 
@@ -189,7 +189,7 @@ The typed field reads these forms, and all of them work in every picker:
 | `tomorrow 9am`, `fri 5pm`, `2 Oct 14:00` | Any date or time phrase macOS itself recognises |
 | `9am` | The next 9 AM. If it has passed today, it means tomorrow, unless you typed "today" |
 
-While you type, a line under the field previews the result ("Thu 2 Oct, 5:00 PM · in 3h 20m"). If it cannot read what you typed, it says "Not a time I can read yet", and Return does nothing. Zero or negative durations are not accepted.
+While you type, the end time shows beside it ("Thu 5:00 PM"); hover it for the full date and how long that is. If it cannot read what you typed, it says "Not a time", and Return does nothing. Zero or negative durations are not accepted.
 
 ## The tabs
 
