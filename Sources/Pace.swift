@@ -187,6 +187,13 @@ func probePace() -> [String] {
     check("a block's own easing moves its line", s("9-14:60/12").band(at: at(16, 10), reset: ends) == PaceSettings.Band(start: 48, aim: 60, limit: 64, active: true))
     check("two blocks never share an hour", PaceSpan.fit(two) && !PaceSpan.fit(two + [PaceSpan(from: 7, to: 10, aim: 5)]))
     check("the hard line is the one agents are told", PaceSettings(mode: "always", aim: 70, ramp: 7, daily: 0, blocks: []).band(at: at(16, 0), reset: ends).limit == 72.3)
+    var plan = PacePlan(), named = PaceRule(name: "14:00 to 23:00")
+    named.when.hours = ["14:00", "23:00"]
+    plan.rules = [named]
+    func renamed(_ change: (inout PaceRule) -> Void) -> String? { var next = plan; change(&next.rules![0]); return plan.edited(next).rules?[0].name }
+    check("a rule called by its hours follows them, and a name the owner gave stays",
+          [renamed { $0.when.hours = ["15:00", "23:00"] }, renamed { $0.ownName = "Deep work"; $0.when.hours = ["15:00", "23:00"] }, renamed { $0.ownName = "" }]
+              == ["15:00 to 23:00", "Deep work", "14:00 to 23:00"] && named.ownName.isEmpty)
     let full = [PaceSpan(from: 0, to: 0, aim: 50)], laid = PaceSpan.fresh(in: full, aim: 50, now: at(16, 12))
     check("on a full day a new block is for once, over the rest", laid == PaceSpan(from: 13, to: 16, aim: 50, when: "2026-12-16"))
     let new = PaceSpan.free(in: two, aim: 50)

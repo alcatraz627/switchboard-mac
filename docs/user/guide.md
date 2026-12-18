@@ -160,7 +160,7 @@ The timer is saved, so it survives a restart, and Switchboard checks for due tim
 
 Switches that cannot take a timer show no icon: read-only rows, the ipc Broker, the mem-guard switch, the permission-prompt switches, and plugin toggles.
 
-Policy rows have their own version: a clock icon that says "Switch later, keeping Allow until then". It is described under [Permissions](#permissions).
+Policy rows have their own version: a clock icon, "Switch later". It is described under [Permissions](#permissions).
 
 #### The time picker
 
@@ -207,7 +207,7 @@ Each row shows its label and one control chosen by the kind of policy: an Allowe
 - In a repository scope, "Follows Everywhere", or "Everywhere is Block" with an undo arrow that removes this repository's override.
 - A pending timed change, described next.
 
-The clock icon on a row is "Switch later, keeping Allow until then". Pick the value to switch to (for example "To Block"), then a time. The row then reads "→ Block in 2h 10m" with an X that cancels the timed change and keeps the current value. These timed changes are kept by the policy store itself, not by Switchboard's own timer engine. The shortest one is one minute.
+The clock icon on a row is "Switch later"; the value you have now stays until the time you set. Pick the value to switch to (for example "To Block"), then a time. The row then reads "→ Block in 2h 10m" with an X that cancels the timed change and keeps the current value. These timed changes are kept by the policy store itself, not by Switchboard's own timer engine. The shortest one is one minute.
 
 Changes take effect immediately and do not ask first. They go through the policy tool, run as you (Switchboard removes the markers that make the tool treat a caller as an agent, because this panel is your own surface). If the tool refuses, the row grows the tool's message in red with Retry. If the whole store cannot be read, the top of the tab says so, with Retry, and shows the old values as stale if there are any.
 

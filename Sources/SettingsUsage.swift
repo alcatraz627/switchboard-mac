@@ -81,7 +81,7 @@ struct RuleLine: Identifiable {
             shown.enabled = true   // the switch says whether it is off
             return RuleLine(tab: "pace", key: "pace-" + rule.id, section: "Rules", name: rule.name, answer: shown.effect,
                             // a rule named after its hours does not say them twice
-                            condition: rule.when.hours?.joined(separator: " to ") == rule.name && rule.when.weekdays == nil && rule.when.dates == nil ? "" : rule.when.summary,
+                            condition: rule.namedByHours && rule.when.weekdays == nil && rule.when.dates == nil ? "" : rule.when.summary,
                             enabled: rule.enabled, deciding: rule.enabled && acting.contains(rule.id), id: "pace/" + rule.id) { on in
                 store.edit { plan in
                     if let i = plan.rules?.firstIndex(where: { $0.id == rule.id }) { plan.rules?[i].enabled = on }

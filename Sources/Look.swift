@@ -131,6 +131,8 @@ enum Names {
         "away.finish": "Away: own work",
         "away.halt_wakes": "Away: after the checkpoint",
         "gh.wait_foreground": "No foreground review wait",
+        "gh.commit_index": "Leave staged files alone",
+        "compact_gate.day_max_turns": "Compaction: messages by day",
     ]
     /// Row notes read from the machine that wrap to a second line beside a switch, by their full text.
     static let rowNotes: [String: String] = [

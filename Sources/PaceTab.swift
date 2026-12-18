@@ -213,7 +213,7 @@ struct PaceTab: View {
         let expanded = store.open == rule.id
         let toggle: () -> Void = { store.open = expanded ? nil : rule.id }
         // a rule named after its hours does not say them twice
-        let hours = rule.when.hours?.joined(separator:" to ") == rule.name && rule.when.weekdays == nil && rule.when.dates == nil
+        let hours = rule.namedByHours && rule.when.weekdays == nil && rule.when.dates == nil
         let detail = [hours ? nil : rule.when.summary,rule.slowdown?.width.map { "Slow "+paceFigure($0)+" pt" }].compactMap { $0 }.joined(separator:" · ")
         return VStack(spacing:0) {
             Button(action:toggle) {
@@ -374,7 +374,7 @@ struct PaceTab: View {
                 }
                 Spacer()
                 WhenButton(title:"Use this schedule until",presets:WhenPreset.long,extra:[],onPick:{ t,_ in store.until = t; store.preview() }) {
-                    Label("Use until…",systemImage:"hourglass")
+                    Label("Use until",systemImage:"hourglass")
                 }.footerTip("Then the saved one returns")
             }
             if let until = store.until {

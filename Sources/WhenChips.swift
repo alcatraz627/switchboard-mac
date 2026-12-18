@@ -91,24 +91,25 @@ struct WhenChips: View {
         let items = items, ink = look.line(line).color
         let boxes = ForEach(items.indices, id: \.self) { i in
             let item = items[i]
-            HStack(spacing: 0) {
-                HStack(spacing: sc(3)) {
-                    Image(systemName: item.term.icon).font(.sbIcon(8.5)).foregroundStyle(ink)
-                    Text(item.term.short).lineLimit(1)
-                }
-                .padding(.horizontal, sc(6)).frame(height: sc(17)).background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: sc(4)))
-                .overlay(alignment: .bottom) { under(item.grouped, ink) }
-                if let or = item.or {
-                    Group {
-                        if or { Text("or").font(.sb(9.5, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, sc(5)) }
-                        else { Rectangle().fill(.secondary).frame(width: sc(7), height: 1) }
-                    }
-                    .frame(height: sc(17)).overlay(alignment: .bottom) { under(item.grouped && !item.last, ink) }
-                }
+            HStack(spacing: sc(3)) {
+                Image(systemName: item.term.icon).font(.sbIcon(8.5)).foregroundStyle(ink)
+                Text(item.term.short).lineLimit(1)
             }
+            .padding(.horizontal, sc(6)).frame(height: sc(17)).background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: sc(4)))
+            .overlay(alignment: .bottom) { under(item.grouped, ink) }
             .fixedSize().padding(.bottom, sc(4))
+            if item.or == true {
+                Text("or").font(.sb(9.5, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, sc(5))
+                    .frame(height: sc(17)).overlay(alignment: .bottom) { under(item.grouped && !item.last, ink) }
+                    .fixedSize().padding(.bottom, sc(4))
+            } else if item.or == false {
+                Rectangle().fill(.secondary).frame(height: 1)
+                    .frame(height: sc(17)).overlay(alignment: .bottom) { under(item.grouped && !item.last, ink) }
+                    .frame(minWidth: 0, idealWidth: sc(7), maxWidth: sc(7)).padding(.bottom, sc(4))
+                    .layoutValue(key: FlowLayout.Joins.self, value: true)
+            }
         }
-        Group { if wraps { FlowLayout(spacing: 0) { boxes } } else { HStack(spacing: 0) { boxes }.frame(maxWidth: .infinity, alignment: .leading).clipped() } }
+        Group { if wraps { FlowLayout(spacing: 0) { boxes } } else { HStack(spacing: 0) { boxes }.fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity, alignment: .leading).clipped() } }
             .font(.sb(10.5)).monospacedDigit().foregroundStyle(.primary)
             .accessibilityElement(children: .ignore).accessibilityLabel(items.map { $0.term.label + ($0.or.map { $0 ? " or" : " and" } ?? "") }.joined(separator: " "))
     }

@@ -228,7 +228,7 @@ struct PaceRuleEditor: View, PaceFields {
     var body: some View {
         VStack(alignment:.leading,spacing:sc(7)) {
             HStack {
-                FormTitle(prompt:"Rule name",value:$rule.name).frame(maxWidth:sw(161)).footerTip("The rule's name")
+                FormTitle(prompt:"Name",value:$rule.ownName).frame(maxWidth:sw(161)).footerTip("The rule's name")
                 Spacer()
                 KitPick(key:"pace-"+rule.id,title:"Add a condition",items:conditions) { KitAddFace(words:"Condition",over:$0) }
                 KitToggle(isOn:$rule.enabled).accessibilityLabel("Rule enabled").footerTip("Off keeps its settings")

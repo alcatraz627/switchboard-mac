@@ -1722,7 +1722,7 @@ struct PolicyRowContent: View, Equatable {
         let targets = snoozeTargets
         if !targets.isEmpty {
             let active = item.snooze.map { !$0.expired } ?? false
-            WhenButton(title: "Switch later, keeping \(word(item.value)) until then", presets: WhenPreset.short,
+            WhenButton(title: "Switch later", presets: WhenPreset.short,
                        choices: targets.map { "To " + word($0) + (isNumber ? unitWord : "") },
                        extra: active ? [("Cancel the timed change", { store.cancelSnooze(item) })] : [],
                        onPick: { d, i in

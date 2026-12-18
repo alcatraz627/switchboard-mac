@@ -348,7 +348,7 @@ if let out = argAfter("--snapshot-when") {
     // --when-calendar draws its calendar in place of the usual lengths
     let repeats = argAfter("--when-choices") == "4"
     WhenPanel.calendarFirst = args.contains("--when-calendar")
-    let v = WhenPanel(title: repeats ? "Remind me" : "Switch later, keeping Allow until then", presets: WhenPreset.short,
+    let v = WhenPanel(title: repeats ? "Remind me" : "Switch later", presets: WhenPreset.short,
                       choices: repeats ? ["Once", "Every day", "Every week", "Every month"] : ["To Ask", "To Block"],
                       extra: [("Cancel the timed change", {})], templates: shared, typing: argAfter("--when-typing") ?? "", onPick: { _, _ in })
     let ok = snapshotPanel(v, to: out, dark: !args.contains("--light"))

@@ -1296,11 +1296,28 @@ struct ChipFlow: View {
 struct FlowLayout: Layout {
     var spacing: CGFloat = 5
 
+    /// True on a mark that only joins its neighbours: it gives up its room where the next one starts a new line.
+    struct Joins: LayoutValueKey { static let defaultValue = false }
+
+    /// The size each child takes; a joining mark at a line's end takes none.
+    private func sizes(_ subviews: Subviews, width: CGFloat) -> [CGSize] {
+        // offered the full row, so a child too long for it wraps rather than spills
+        var out = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        var x: CGFloat = 0
+        for i in out.indices {
+            if subviews[i][Joins.self] {
+                let next = i + 1 < out.count ? out[i + 1].width : 0
+                if x + out[i].width + spacing + next > width { out[i].width = 0 }
+            } else if x > 0 && x + out[i].width > width { x = 0 }
+            x += out[i].width + spacing
+        }
+        return out
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 300
         var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        for s in sizes(subviews, width: width) {
             if x > 0 && x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
             x += s.width + spacing
             rowH = max(rowH, s.height)
@@ -1310,9 +1327,7 @@ struct FlowLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
-        for v in subviews {
-            // offered the full row, so a child too long for it wraps rather than spills
-            let s = v.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        for (v, s) in zip(subviews, sizes(subviews, width: bounds.width)) {
             if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
             v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
             x += s.width + spacing

@@ -49,6 +49,7 @@ struct PaceWhen: Codable, Equatable {
     var hours, weekdays, dates: [String]?
     var since_reset_hours, until_reset_hours, ahead_pp: PaceBounds?
     static let days = ["mon","tue","wed","thu","fri","sat","sun"]
+    var hoursName: String? { hours?.joined(separator: " to ") }
     var summary: String {
         var words: [String] = []
         if let dates { words.append(dates[0] == dates[1] ? dates[0] : dates.joined(separator:"–")) }
@@ -78,6 +79,32 @@ struct PaceBlend: Codable, Equatable {
         out_minutes = try c.decodeIfPresent(Double.self,forKey:.out_minutes) ?? 0
     }
 }
+extension PacePlan {
+    /// This schedule after an edit, each rule matched to the one it was.
+    func edited(_ next: PacePlan) -> PacePlan {
+        var out = next
+        out.rules = next.rules?.map { rule in rules?.first { $0.id == rule.id }?.edited(rule) ?? rule }
+        return out
+    }
+}
+
+extension PaceRule {
+    /// True while the rule is only called by its hours.
+    var namedByHours: Bool { when.hoursName != nil && when.hoursName == name }
+    /// A name the owner gives; none goes back to the hours.
+    var ownName: String {
+        get { namedByHours ? "" : name }
+        set { name = newValue.isEmpty ? when.hoursName ?? newValue : newValue }
+    }
+    /// This rule after an edit, its name moved with the hours it is called by.
+    func edited(_ next: PaceRule) -> PaceRule {
+        guard namedByHours, next.name == name, let hours = next.when.hoursName else { return next }
+        var out = next
+        out.name = hours
+        return out
+    }
+}
+
 struct PaceRule: Codable, Equatable, Identifiable {
     var id = UUID().uuidString
     var name = "New rule"
@@ -312,7 +339,7 @@ final class PaceStore: ObservableObject {
     func edit(_ change: (inout PacePlan) -> Void) {
         var plan = bank.plan
         change(&plan)
-        bank.plan = plan
+        bank.plan = bank.plan.edited(plan)
         preview()
     }
     func select(_ plan: PacePlan) {

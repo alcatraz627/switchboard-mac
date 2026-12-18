@@ -278,9 +278,10 @@ struct WhenPanel: View {
                 FormDate(key: "when-menu", date: $custom, zone: .current).time
                 Text(custom <= Date() ? "Passed" : "in " + countdownText(to: custom, now: Date())).font(PT.caption).monospacedDigit().lineLimit(1)
                     .foregroundStyle(custom <= Date() ? AnyShapeStyle(look.word(.caution).color) : AnyShapeStyle(.secondary))
-                Spacer(minLength: 0)
-                Button("Set") { pick(custom) }.sbControlSize(.small).keyboardShortcut(.defaultAction).disabled(custom <= Date())
             }
+            Button { pick(custom) } label: { Text("Set").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).tint(look.line(space).color).sbControlSize(.regular)
+                .keyboardShortcut(.defaultAction).disabled(custom <= Date())
         }
         .padding(.horizontal, sc(8)).padding(.bottom, PT.gapXS)
     }
