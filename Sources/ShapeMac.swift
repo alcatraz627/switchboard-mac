@@ -9,7 +9,7 @@ enum ShapeMac {
     static func runtime(store: PolicyStore) -> TabShape {
         let groups = store.systemGroups.filter { SystemTabView.groupHome[$0.title] == "runtime" }
         return TabShape(
-            focal: alwaysOn(groups).map { f in { AnyView(VStack(spacing: sc(8)) { ServicesFocal(facts: f); KitTiles(tiles: runtimeTiles(groups)) }) } },
+            focal: alwaysOn(groups).map { f in { AnyView(VStack(spacing: sc(8)) { ServicesFocal(facts: f); KitCardTabs(mode: .jump, tabs: runtimeTiles(groups)) }) } },
             plan: { join($0, tab: "runtime").map(runtimeSection) })
     }
 
@@ -54,7 +54,7 @@ enum ShapeMac {
         }
     }
 
-    static func runtimeTiles(_ groups: [SystemGroup]) -> [KitTile] {
+    static func runtimeTiles(_ groups: [SystemGroup]) -> [KitCardTab] {
         let short = ["Projects and ports": "Ports", "Data and models": "Data"]
         return join(groups, tab: "runtime").filter { !$0.rows.isEmpty }.map { g in
             // a project's own ports count as its parts; a row that only sums others up counts for nothing
@@ -63,11 +63,11 @@ enum ShapeMac {
                 switch r.state { case .on, .off: return r.phone["running"] != nil || (r.showsBadge && !r.isSwitch); case .count, .ok: return r.phone["running"] != nil }
             }
             let up = rows.filter { $0.phone["running"] as? Bool ?? $0.isOn }.count
-            let down = rows.contains { $0.phone["down"] as? Bool == true }
-            return KitTile(title: short[g.title] ?? (g.title.hasPrefix("On ") ? String(g.title.dropFirst(3)) : g.title),
-                           icon: Icons.section[g.title] ?? "network", figure: "\(up)/\(rows.count)",
-                           share: rows.isEmpty ? 0 : Double(up) / Double(rows.count), lamp: down ? .stop : nil,
-                           help: "\(g.title): \(up) of \(rows.count) up", action: go("runtime", g.title, g.rows))
+            let down = rows.filter { $0.phone["down"] as? Bool == true }.count
+            let title = short[g.title] ?? (g.title.hasPrefix("On ") ? String(g.title.dropFirst(3)) : g.title)
+            return KitCardTab(id: g.title, title: title, icon: Icons.section[g.title] ?? "network",
+                              parts: rows.isEmpty ? [] : ["\(up) of \(rows.count) up"], lamp: down > 0 ? .stop : nil,
+                              help: "\(g.title): \(up) of \(rows.count) up", action: go("runtime", g.title, g.rows))
         }
     }
 

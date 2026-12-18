@@ -2540,6 +2540,8 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     store.remoteGroups = remote
     store.tailscaleGroups = tailscale
     if let read = catalogReaders[tab] { store.catalogs[tab] = read() }
+    // the live app has read every list tab by the time one is open, and the shelf's cards count the other two
+    if Visibility.shelf.contains(tab) { for t in Visibility.shelf where t != tab { store.catalogs[t] = catalogReaders[t]?() } }
     if tab == "timers", CommandLine.arguments.contains("--demo-states"), TimerStore.shared.timers.isEmpty {
         TimerStore.shared.add(label: "Tea", color: "green", fireAt: Date().addingTimeInterval(245))
         TimerStore.shared.add(label: "Stand-up", color: "purple", fireAt: Date().addingTimeInterval(1800))
