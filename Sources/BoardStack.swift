@@ -88,6 +88,13 @@ final class BoardStack: NSObject {
     private var count = -1
     /// Cuts the list off under the stopped headings, so the panel's own blur is what they sit on.
     private let cut = CAGradientLayer()
+    /// Over the gap above the held headings, where rows are cut from sight and would still take a click. Scrolling passes through.
+    final class Strip: NSView {
+        override func mouseDown(with event: NSEvent) {}
+        override func rightMouseDown(with event: NSEvent) {}
+        override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
+    }
+    private let strip = Strip()
     private var pending = false
     weak var arrival: Arrival?
     private var deferred = false
@@ -106,6 +113,7 @@ final class BoardStack: NSObject {
             for v in plates.values { v.removeFromSuperview() }
             for v in earlier.values { v.removeFromSuperview() }
             visible = []
+            strip.removeFromSuperview()
             scroll.contentView.layer?.mask = nil
         }
         scroll = target
@@ -119,6 +127,8 @@ final class BoardStack: NSObject {
         target.contentView.postsBoundsChangedNotifications = true
         // a heading pushed out at the top goes behind the list's edge, never over the cards above it
         target.clipsToBounds = true
+        strip.isHidden = true
+        target.addSubview(strip, positioned: .above, relativeTo: target.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: target.contentView)
         schedule()
     }
@@ -173,7 +183,7 @@ final class BoardStack: NSObject {
     private func mounted(_ v: Plate) -> Plate {
         v.frame.size = NSSize(width: viewport.width, height: height)
         v.isHidden = true
-        if let scroll { scroll.addSubview(v, positioned: .above, relativeTo: scroll.contentView) }
+        if let scroll { scroll.addSubview(v, positioned: .above, relativeTo: strip) }
         return v
     }
     private func plate(_ item: Entry) -> Plate {
@@ -365,6 +375,8 @@ final class BoardStack: NSObject {
             let alpha = i == 0 && push > 0 ? max(0, 1 - push / (height * 0.7)) : 1
             if view.alphaValue != alpha { view.alphaValue = alpha }
         }
+        strip.isHidden = visible.isEmpty
+        strip.frame = CGRect(x: clip.frame.minX, y: scroll.isFlipped ? clip.frame.minY : clip.frame.maxY - Self.lead, width: clip.frame.width, height: Self.lead)
         trim(clip, visible.isEmpty ? 0 : Self.lead + CGFloat(visible.count) * height - Self.apart - push)
     }
 }

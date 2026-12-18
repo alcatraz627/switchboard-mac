@@ -52,7 +52,10 @@ struct PaceWhen: Codable, Equatable {
     var summary: String {
         var words: [String] = []
         if let dates { words.append(dates[0] == dates[1] ? dates[0] : dates.joined(separator:"–")) }
-        if let weekdays { words.append(weekdays == Array(Self.days.prefix(5)) ? "Mon–Fri" : weekdays.map(\.capitalized).joined(separator:", ")) }
+        // hours on all seven days need no days said
+        if let weekdays, weekdays.count < 7 || hours == nil {
+            words.append(weekdays.count == 7 ? "Every day" : weekdays == Array(Self.days.prefix(5)) ? "Mon–Fri" : weekdays.map(\.capitalized).joined(separator:", "))
+        }
         if let hours { words.append(hours.joined(separator:"–") + (hours[0] > hours[1] ? " next day" : "")) }
         for (range, title) in [(until_reset_hours,"h left"), (since_reset_hours,"h in"), (ahead_pp,"pt ahead")] {
             if let range {

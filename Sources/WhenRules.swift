@@ -220,7 +220,7 @@ struct WhenRow: Codable, Equatable {
     /// Why an answer holds, where its times do not already say it: a reading, a reset, an account or a snooze.
     /// A rule made only of hours, and the usual setting, have nothing to add.
     func why(_ answer:WhenAnswer,at now:Date) -> String? {
-        guard let id = answer.winner else { return answer.stale || (snooze?.until ?? .distantPast) > now ? answer.reason : nil }
+        guard let id = answer.winner else { return answer.stale || answer.checking || (snooze?.until ?? .distantPast) > now ? answer.reason : nil }
         let rule = rules.first { $0.id == id }
         return rule?.when.leaves.allSatisfy { $0.schedule != nil || $0.until != nil } == true ? rule?.name : answer.reason
     }
@@ -240,6 +240,9 @@ struct WhenAnswer: Codable, Equatable {
     var reason: String
     var next: Date?
     var stale = false
+    /// Said while the engine is still working the answer out.
+    static let wait = "Checking rules"
+    var checking: Bool { reason == Self.wait }
     var text: String {
         [value.capitalized,reason,next.map { "until "+whenTime($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ")
     }

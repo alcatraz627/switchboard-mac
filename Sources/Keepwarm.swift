@@ -713,7 +713,7 @@ struct KeepwarmTab: View {
             VStack(spacing: 0) {
                 ForEach(Array(found.enumerated()), id: \.element.item.key) { i, f in
                     if i > 0 { KitRule() }
-                    DraftRow(item: f.item, name: f.name, mark: f.mark)
+                    RuledRow(item: f.item, policy: policy, mark: f.mark, draft: f.name)
                 }
             }
         }

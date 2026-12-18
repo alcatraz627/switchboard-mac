@@ -469,6 +469,8 @@ struct KeptTab: View {
         }
         .environment(\.arrival, arrival)
         .environment(\.lineSpace, Visibility.space(of: tab) ?? "")
+        // only the panel keeps live tabs, and it has the line at its foot
+        .environment(\.hasFooterTip, true)
         .coordinateSpace(name: ScrollTargets.space)
     }
 }
@@ -706,6 +708,17 @@ func probeArrival() -> [String] {
     } else {
         check("the kept page mounts a native scroll view", false)
     }
+    final class Told { var footer = false }
+    struct Asks: View {
+        let told: Told
+        @Environment(\.hasFooterTip) private var footer
+        var body: some View { Text("Page").onAppear { told.footer = footer } }
+    }
+    let told = Told()
+    kept.set("tips", 120)
+    stage.show("tips", AnyView(Asks(told: told)), kept)
+    wait(0.1)
+    check("a live tab says its tips in the panel's foot", told.footer)
     // A tab opened again after another keeps its section headings pinned: leaving takes the headings out of
     // the window, and returning has to put each one back on the stack.
     kept.set("pins-a", 880)
@@ -765,6 +778,9 @@ func probeArrival() -> [String] {
     wait(0.05)
     check("the native stack ends with two groups and an earlier menu",
           buttons().count == 3 && plate(3) != nil && plate(4) != nil && buttons().contains { $0.toolTip == "Go back to a group" })
+    let strip = surface.subviews.first { $0 is BoardStack.Strip }
+    check("the gap above a held heading takes the click, not the row hidden under it",
+          strip.map { !$0.isHidden && $0.frame.height == BoardStack.lead && $0.hitTest(NSPoint(x: $0.frame.midX, y: $0.frame.midY)) === $0 } == true)
     place(5, 900)
     place(4, 700)
     wait(0.05)

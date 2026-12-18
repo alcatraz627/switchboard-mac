@@ -22,7 +22,7 @@ struct RuleLine: Identifiable {
         PolicyStatusController.current?.reveal(tab: tab, key: key)
     }
 
-    static let places = [("usage", "Claude"), ("appetite", "Appetite"), ("pace", "Pace")]
+    static let places = ["usage", "codex", "pace", "keepwarm", "appetite", "agents", "house", "localmodels"]
 
     /// Every rule as it stands with the changes being tried.
     static func all(at now: Date) -> [RuleLine] { onSettings(now) + onAppetite(now) + onPace() }
@@ -47,10 +47,9 @@ struct RuleLine: Identifiable {
     private static func onSettings(_ now: Date) -> [RuleLine] {
         let store = SettingRules.shared
         return store.settings.values.sorted { $0.target < $1.target }.flatMap { s -> [RuleLine] in
-            let row = Drafts.shared.rules(s.target) ?? s.row, section = SettingRules.section(s.target)
-            let title = Names.usageRows[s.target] ?? s.label
-            return lines(row, SettingRules.Engine(store: store, target: s.target), at: now, tab: "usage", key: "pol-" + s.target, section: section,
-                         name: title.localizedCaseInsensitiveContains(section) ? title : section + " · " + title, word: { SettingRules.word($0, s.target) }) {
+            let row = Drafts.shared.rules(s.target) ?? s.row, place = SettingRules.place(s), section = place.section
+            return lines(row, SettingRules.Engine(store: store, target: s.target), at: now, tab: place.tab, key: place.row, section: section,
+                         name: SettingRules.title(s), word: { SettingRules.word($0, s.target) }) {
                 Drafts.shared.setRules(s.target, $0, stored: s.row)
             }
         }
@@ -118,12 +117,12 @@ struct SettingsUsagePage: View {
             GroupHeader(name: "Rules")
             caption("A rule stands in for a setting while its condition holds. A lit lamp is deciding now.")
             if lines.isEmpty { Card { KitRow(mark: .symbol("arrow.triangle.branch"), name: "No rules", state: nil).dimmedName() } }
-            ForEach(RuleLine.places, id: \.0) { tab, title in
+            ForEach(RuleLine.places, id: \.self) { tab in
                 let here = lines.filter { $0.tab == tab }
                 if !here.isEmpty {
                     HStack(spacing: 4) {
                         if let icon = Icons.tab[tab] { Image(systemName: icon).font(.sbIcon(9.5)) }
-                        Text(title).font(PT.caption)
+                        Text(Names.tab(tab)).font(PT.caption)
                     }
                     .foregroundStyle(.secondary).padding(.leading, 4).padding(.top, 2)
                     Card {
@@ -212,7 +211,7 @@ struct SettingsUsagePage: View {
             Card {
                 ForEach(Array(items.enumerated()), id: \.element.key) { i, item in
                     if i > 0 { KitRule() }
-                    PolicyRowView(item: item, store: store)
+                    RuledRow(item: item, policy: store)
                 }
             }
         }

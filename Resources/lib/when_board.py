@@ -1,6 +1,6 @@
 """Read, preview and apply the owner's rules through the When engine, as a single revision.
 
-Appetite is one list, saved whole. A setting (a Claude limit, Fable) keeps its plain value in the policy store,
+Appetite is one list, saved whole. A setting (a limit, a permission, a house rule) keeps its plain value in the policy store,
 where its own switch or slider writes it; here it only gains or loses rules, and an untouched one is left alone.
 """
 import copy
@@ -17,9 +17,14 @@ def appetite(row):
     return row["target"].startswith("appetite.") and row.get("scope", "global") == "global"
 
 
+# Pace has a schedule of its own, Keep-warm's hours are a clock already, and the database timer is read straight
+# from the policy store, where a rule would change nothing.
+APART = ("appetite.", "advice.", "hook.", "ops.weekpace", "keepwarm.band_", "svc.")
+
+
 def setting(target):
-    """The settings that act on Claude's limits, which belong to whichever account is signed in."""
-    return target == "model.fable" or target.startswith(("ops.usage", "ops.fable_"))
+    """Whether the owner can put rules on this setting here."""
+    return not target.startswith(APART)
 
 
 def said(value):
@@ -261,7 +266,9 @@ def read_settings(doc, registry, path, facts, now, prior):
     for target, plain in plain_values(path, registry, now).items():
         row = rows.get(target, {"id": "setting." + target, "target": target, "rules": []})
         rules = [dict(display_rule(r), value=said(r["value"])) for r in row["rules"]]
-        entries.append(dict(target=target, label=registry[target]["label"], plain=said(plain), rules=rules,
+        item = registry[target]
+        entries.append(dict(target=target, label=item["label"], group=item.get("group", ""), unit=item.get("unit", ""), plain=said(plain), rules=rules,
+                            options=item.get("options") or (["allow", "block"] if item["type"] == "bool" else None),
                             snooze=pause(row.get("snooze")), preview=week_of(row, plain, facts, now, prior.get(row["id"]))))
     return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in(), readings=readings(facts, now))
 

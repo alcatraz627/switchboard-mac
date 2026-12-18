@@ -552,6 +552,11 @@ struct KitRow<Control: View, Slot: View>: View {
         return { set(!open()) }
     }
 
+    /// The control over a floor that keeps its clicks from the row, also while it is saving and takes none itself.
+    private var guarded: some View {
+        control.background { if click != nil { Color.clear.contentShape(Rectangle()).onTapGesture {} } }
+    }
+
     /// A row with a wide control and no state word gives the state column's room to the control.
     private var reservesState: Bool { state != nil || controlWidth == nil }
 
@@ -563,14 +568,14 @@ struct KitRow<Control: View, Slot: View>: View {
                 // an opened row's mark sits on the left edge of its column, which is the parent name's x;
                 // its column is only as wide as the mark, so the name keeps the room it had
                 if hasMark {
-                    if shownIndent { markView.frame(width: si(12), alignment: .leading).padding(.trailing, PT.gapXS - KitCol.gap) }
+                    if shownIndent { markView.frame(minWidth: si(12), alignment: .leading).padding(.trailing, PT.gapXS - KitCol.gap) }
                     else { markView.frame(width: KitCol.mark) }
                 }
                 nameColumn.frame(maxWidth: .infinity, alignment: .leading)
                 if hasControl {
                     // a custom width is a floor: a control whose words need more takes more, and the name gives way
-                    if let w = controlWidth { control.frame(minWidth: w, alignment: .trailing).layoutPriority(2) }
-                    else { control.frame(width: KitCol.control, alignment: .trailing) }
+                    if let w = controlWidth { guarded.frame(minWidth: w, alignment: .trailing).layoutPriority(2) }
+                    else { guarded.frame(width: KitCol.control, alignment: .trailing) }
                 }
                 if reservesState { stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1) }
                 slotColumn(showSlot)

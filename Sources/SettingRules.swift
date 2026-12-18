@@ -1,12 +1,14 @@
 import SwiftUI
 
 // ── Rules on a setting ───────────────────────────────────────────────────────
-// Claude's limits and Fable each keep a plain value, saved the moment its switch or slider moves. Rules can stand
-// in for it: "on this account", "above 80%", "at night". They are tried here and saved with Apply, as on Appetite.
+// A limit, a permission or a house rule keeps a plain value of its own. Rules can stand in for it: "on this
+// account", "above 80%", "at night". They are tried here and saved with Apply, as on Appetite.
 
 /// One setting as the engine lists it. Values are text, with numbers written out.
 struct RuledSetting: Codable {
     var target, label: String
+    var group, unit: String?
+    var options: [String]?
     var plain: String?
     var rules: [WhenRule]
     var snooze: WhenPause?
@@ -78,16 +80,46 @@ final class SettingRules: ObservableObject {
         objectWillChange.send()
     }
 
-    /// The part of the Claude tab a setting sits in.
-    static func section(_ key: String) -> String {
-        key.contains("usage5h") || key.hasSuffix("watch_5h") ? "5 hours" : key.contains("fable") ? "Fable" : "Week"
+    /// A setting's name where its own tab is not around it: "Week · Stand down at", "Quick review · Effort".
+    static func title(_ s: RuledSetting) -> String {
+        let name = Names.usageRows[s.target] ?? s.label, place = place(s)
+        if s.target.hasPrefix("review."), name == "Effort" { return (s.target.contains("quick") ? "Quick" : "Premium") + " review · " + name }
+        guard place.tab == "usage", place.section != "Other limits", !name.localizedCaseInsensitiveContains(place.section) else { return name }
+        return place.section + " · " + name
+    }
+
+    /// Where a setting's own row sits: its tab, the section on it, and the key the row answers to.
+    static func place(_ s: RuledSetting) -> (tab: String, section: String, row: String) {
+        let key = s.target, group = s.group ?? "", row = "pol-" + key
+        if key.hasPrefix("ops.usage5h") || key == "ops.usage_watch_5h" { return ("usage", "5 hours", row) }
+        if key.hasPrefix("ops.usage") { return ("usage", "Week", row) }
+        if key.contains("fable") { return ("usage", "Fable", row) }
+        if key.hasPrefix("ops.astra") { return ("codex", "Astra", row) }
+        if key.contains("codex") { return ("codex", "Week", row) }
+        if key.hasPrefix("review.") { return ("codex", "Reviews", row) }
+        if key.hasPrefix("keepwarm.") { return ("keepwarm", "Pings", "draft-" + key) }
+        if key.hasPrefix("away.") { return ("keepwarm", "When you leave", "draft-" + key) }
+        if ["ops.subagent_model", "ops.workflow_size"].contains(key) { return ("appetite", "How they work", "draft-" + key) }
+        if group == "Limits" { return ("usage", "Other limits", row) }
+        if key == "model.heavy_local" { return ("localmodels", group, row) }
+        if ["Git and PRs", "Gates"].contains(group) { return ("house", group, row) }
+        // the permission board holds what can only be allowed, asked about or blocked
+        let ways = Set(s.options ?? [])
+        return ("agents", ways.count > 1 && ways.contains("allow") && ways.isSubset(of: ["allow", "ask", "block"]) ? "Rules" : group, row)
+    }
+
+    /// The setting with the owner's own value, where a rule makes agents read another.
+    func plain(_ item: PolicyItem) -> PolicyItem {
+        guard let s = settings[item.key], !s.rules.isEmpty, let text = s.plain else { return item }
+        return item.showing(Double(text).map(PolicyValue.number) ?? .text(text))
     }
 
     private func accept(_ doc: RuledSettings) {
         revision = doc.revision
         readings = doc.readings ?? [:]
-        previews.reset(doc.settings.map { ($0.target, $0.row, $0.worded) })
         settings = Dictionary(uniqueKeysWithValues: doc.settings.map { ($0.target, $0) })
+        // worded with the units just read
+        previews.reset(doc.settings.map { ($0.target, $0.row, $0.worded) })
         if account != doc.account { account = doc.account }
         if let a = doc.account {
             var seen = AppDefaults.store.dictionary(forKey: Self.seenKey) as? [String: String] ?? [:]
@@ -157,12 +189,28 @@ final class SettingRules: ObservableObject {
         }
         return s
     }
-    static func word(_ value: String, _ target: String) -> String {
-        Double(value) != nil ? value + "%" : target.hasPrefix("model.") ? (value == "allow" ? "Allowed" : "Blocked") : PolicyWords.word(.text(value))
+    static func word(_ value: String, _ target: String) -> String { word(value, target, shared.settings[target]) }
+    static func word(_ value: String, _ target: String, _ setting: RuledSetting?) -> String {
+        if let n = Double(value) { return PolicyItem.figure(n, unit: setting?.unit ?? "", key: target) }
+        // a permission reads Allowed or Blocked; where "block" is one strength of a check, it keeps its own word
+        if value == "allow" { return "Allowed" }
+        if value == "block", setting?.options?.contains("allow") == true { return "Blocked" }
+        return PolicyWords.word(.text(value))
     }
 }
 
 // ── The row ──────────────────────────────────────────────────────────────────
+
+/// Reads the rules when a tab that shows some comes up, and again each minute, whichever tab it is.
+struct FollowsRules: ViewModifier {
+    @ObservedObject var policy: PolicyStore
+    func body(content: Content) -> some View {
+        content.onAppear { SettingRules.shared.reload() }
+            // a switch changes the plain value, and a minute can change who is signed in
+            .onChange(of: policy.items) { _, _ in SettingRules.shared.reload() }
+            .onChange(of: policy.now) { _, _ in SettingRules.shared.reload() }
+    }
+}
 
 /// A setting's usual row with a chevron that opens its rules. The row keeps showing the plain value, since that is
 /// what its switch changes; the line under the name says what a rule makes of it now.
@@ -174,18 +222,15 @@ struct RuledRow: View {
     @ObservedObject var policy: PolicyStore
     var mark: KitMark = .none
     var indent = false
+    /// The row's name on a tab whose changes all wait for Apply. Nil for a row that is written as it is moved.
+    var draft: String?
     @ObservedObject private var rules = SettingRules.shared
     @ObservedObject private var drafts = Drafts.shared
     @State private var open: Bool
 
-    init(item: PolicyItem, policy: PolicyStore, mark: KitMark = .none, indent: Bool = false) {
-        self.item = item; self.policy = policy; self.mark = mark; self.indent = indent
+    init(item: PolicyItem, policy: PolicyStore, mark: KitMark = .none, indent: Bool = false, draft: String? = nil) {
+        self.item = item; self.policy = policy; self.mark = mark; self.indent = indent; self.draft = draft
         _open = State(initialValue: Self.startOpen == item.key)
-    }
-
-    private var plain: PolicyItem {
-        guard let text = rules.settings[item.key]?.plain, rules.settings[item.key]?.rules.isEmpty == false else { return item }
-        return item.showing(Double(text).map(PolicyValue.number) ?? .text(text))
     }
 
     var body: some View {
@@ -193,7 +238,7 @@ struct RuledRow: View {
             let row = drafts.rules(item.key) ?? saved.row
             let engine = SettingRules.Engine(store: rules, target: item.key)
             VStack(spacing: 0) {
-                PolicyRowView(item: plain, store: policy)
+                usual(rules.plain(item))
                     .kitRowDecor(mark: mark, indent: indent, detail: detail(row, engine), tail: AnyView(chevron), click: toggle)
                 if open {
                     KitRule()
@@ -204,8 +249,12 @@ struct RuledRow: View {
                 }
             }
         } else {
-            PolicyRowView(item: item, store: policy).kitRowDecor(mark: mark, indent: indent, tail: AnyView(Self.blank))
+            usual(item).kitRowDecor(mark: mark, indent: indent, tail: AnyView(Self.blank))
         }
+    }
+
+    @ViewBuilder private func usual(_ item: PolicyItem) -> some View {
+        if let draft { DraftRow(item: item, name: draft, mark: mark, indent: indent) } else { PolicyRowView(item: item, store: policy) }
     }
 
     /// Keeps a row without rules in line with the rows that have them.
@@ -215,10 +264,12 @@ struct RuledRow: View {
 
     private var chevron: some View {
         Button(action: toggle) {
-            Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+            // quiet on a row with no rules, so a page of settings is not a column of arrows
+            Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold))
+                .foregroundStyle(.secondary).opacity(open || rules.settings[item.key]?.rules.isEmpty == false ? 1 : 0.4)
                 .rotationEffect(.degrees(open ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
         }
-        .buttonStyle(KitPressStyle()).help("Rules, such as one account")
+        .buttonStyle(KitPressStyle()).accessibilityLabel("Rules").footerTip("Rules")
     }
 
     private func detail(_ row: WhenRow, _ engine: SettingRules.Engine) -> String? {
@@ -227,7 +278,7 @@ struct RuledRow: View {
             let on = row.rules.filter(\.enabled).count
             return on == 0 ? "Rules off" : on == 1 ? "1 rule, waiting" : "\(on) rules, waiting"
         }
-        return "Now " + a.value + " · " + a.reason + (a.next.map { " · until " + whenTime($0) } ?? "")
+        return ["Now " + a.value, row.why(a, at: policy.now), a.next.map { "until " + whenTime($0) }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var number: WhenNumber? {

@@ -647,7 +647,7 @@ struct AgentsTabView: View {
             }
             // What a Usage tab sets is left to that tab. One repository's override of it has no other place, so it shows here.
             let board = part == .permissions && store.loadedScope == store.scope ? PermissionBoard.rules(store) : []
-            if !board.isEmpty { PermissionBoard(items: board, store: store) }
+            if !board.isEmpty { PermissionBoard(read: board, store: store) }
             ForEach(groups, id: \.name) { g in PolicyGroupView(name: g.name, items: g.items, store: store) }
             // What is loaded now, the same rows Services lists. One Mac has one set, whatever the scope.
             if part == .models {
@@ -663,6 +663,7 @@ struct AgentsTabView: View {
                 }
             }
         }
+        .modifier(FollowsRules(policy: store))
     }
 }
 
@@ -844,7 +845,7 @@ private struct PolicyGroupView: View {
         // a folded plate still says when something in it is not at its default
         KitFoldSection(title: name, count: items.count, lamp: items.contains { !$0.isDefault } ? .changed : nil) {
             Card {
-                KitRows(items: items) { PolicyRowView(item: $0, store: store).kitRowDecor(mark: Names.policyMark($0.key)) }
+                KitRows(items: items) { RuledRow(item: $0, policy: store, mark: Names.policyMark($0.key)) }
             }
         }
     }

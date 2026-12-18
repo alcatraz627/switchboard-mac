@@ -6,8 +6,12 @@ import AppKit
 import SwiftUI
 
 struct PermissionBoard: View {
-    let items: [PolicyItem]
+    /// The permissions as agents read them now, rules included.
+    let read: [PolicyItem]
     @ObservedObject var store: PolicyStore
+    @ObservedObject private var rules = SettingRules.shared
+    /// The same with the owner's own answers, which are what moving a card changes.
+    private var items: [PolicyItem] { store.scopeIsProject ? read : read.map(rules.plain) }
     @State private var open: String? = UsageTabView.startExpanded ? "" : nil
     /// The card in hand: which, and how far it has been carried.
     @State private var carried: (key: String, by: CGSize, over: String?)?
@@ -61,7 +65,7 @@ struct PermissionBoard: View {
                     .frame(height: tallest)
                     if let opened {
                         KitRule()
-                        PolicyRowView(item: opened, store: store).kitRowDecor(mark: Names.policyMark(opened.key))
+                        RuledRow(item: opened, policy: store, mark: Names.policyMark(opened.key)).id(opened.key)
                     }
                     KitRule()
                     foot
@@ -129,6 +133,11 @@ struct PermissionBoard: View {
                 }
                 HStack(spacing: sc(3)) {
                     Text(i.group).font(.sb(9.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if !store.scopeIsProject, rules.settings[i.key]?.rules.isEmpty == false {
+                        // lit while a rule makes agents read something other than this column
+                        Image(systemName: "arrow.triangle.branch").font(.sbIcon(8))
+                            .foregroundStyle(read.contains { $0.key == i.key && $0.value != i.value } ? look.aspect.changed.color : Color.secondary)
+                    }
                     if timed { Image(systemName: "clock.fill").font(.sbIcon(8)).foregroundStyle(look.aspect.changed.color) }
                 }
             }
@@ -199,7 +208,19 @@ func probePermissions() -> [String] {
                    defaultValue: .text("allow"), source: "default", globalValue: nil, projectValue: nil, projectScoped: true, snooze: nil)
     }
     let three = rule("x.push", "Code", ["allow", "ask", "block"], "ask"), two = rule("x.commit", "Code", ["allow", "block"])
+    func ruled(_ i: PolicyItem, unit: String = "") -> RuledSetting {
+        RuledSetting(target: i.key, label: i.label, group: i.group, unit: unit, options: i.options.map(\.cli), rules: [], preview: [])
+    }
+    let anywhere = [three, two, rule("gh.x", "Git and PRs", ["off", "nudge", "block"]), rule("gates.x", "Gates", ["off", "warn"]),
+                    rule("model.heavy_local", "Models", ["allow", "warn"]), rule("new.x", "A group to come", ["on", "off"])]
     return [
+        line("a listed rule leads to the tab and section its setting is drawn in", anywhere.allSatisfy { i in
+            let place = SettingRules.place(ruled(i))
+            return place.tab == PolicyPart.of(i).rawValue && place.section == (PolicyPart.of(i) == .permissions && PermissionBoard.holds(i) ? "Rules" : i.group)
+        }),
+        line("a rule's value reads with its setting's unit, and Blocked only for a permission",
+             SettingRules.word("55", "x.min", ruled(two, unit: "m")) == "55m" && SettingRules.word("block", "x.push", ruled(three)) == "Blocked"
+                 && SettingRules.word("block", "gh.x", ruled(anywhere[2])) == "Block"),
         line("the board takes the rules its columns can answer", PermissionBoard.holds(three) && PermissionBoard.holds(two)),
         line("Git rules and the writing check are House rules, heavy local models have their own tab, the rest stays",
              PolicyPart.of(rule("gh.x", "Git and PRs", ["off", "nudge", "block"])) == .house && PolicyPart.of(rule("gates.x", "Gates", ["off", "warn"])) == .house

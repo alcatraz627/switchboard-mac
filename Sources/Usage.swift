@@ -318,8 +318,8 @@ struct UsageTabView: View {
     var body: some View {
         switch part {
         case .pace: PaceTab(policy: policy, now: now)
-        case .keepwarm: KeepwarmTab(policy: policy)
-        case .appetite: AppetiteTab(policy: policy)
+        case .keepwarm: KeepwarmTab(policy: policy).modifier(FollowsRules(policy: policy))
+        case .appetite: AppetiteTab(policy: policy).modifier(FollowsRules(policy: policy))
         case .claude:
             KitBoardPage {
                 UsageMeter(tab: "usage", source: "claude", windows: usage.claude, models: claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, now: now,
@@ -328,10 +328,7 @@ struct UsageTabView: View {
             } rows: {
                 claudeSections
             }
-            .onAppear { SettingRules.shared.reload() }
-            // a switch changes the plain value, and a minute can change who is signed in
-            .onChange(of: policy.items) { _, _ in SettingRules.shared.reload() }
-            .onChange(of: policy.now) { _, _ in SettingRules.shared.reload() }
+            .modifier(FollowsRules(policy: policy))
         case .codex:
             KitBoardPage {
                 UsageMeter(tab: "codex", source: "codex", windows: usage.codex, models: usage.codexModels, state: usage.codexState, asOf: usage.codexAsOf,
@@ -340,6 +337,7 @@ struct UsageTabView: View {
             } rows: {
                 codexSections
             }
+            .modifier(FollowsRules(policy: policy))
         }
     }
 
@@ -475,7 +473,7 @@ struct UsageTabView: View {
                         policyRow("model.codex", divider: false)
                         KitFold(isOn("model.codex")) {
                             KitRule()
-                            ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution)
+                            ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution).kitRowDecor(tail: AnyView(RuledRow.blank))
                             policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
                         }
                     }
@@ -563,8 +561,7 @@ struct UsageTabView: View {
         if let item = pol(key) {
             VStack(spacing: 0) {
                 if divider { KitRule() }
-                if part == .claude { RuledRow(item: renamed(item), policy: policy, mark: mark, indent: indent) }
-                else { PolicyRowView(item: renamed(item), store: policy).kitRowDecor(mark: mark, indent: indent) }
+                RuledRow(item: renamed(item), policy: policy, mark: mark, indent: indent)
             }
         }
     }

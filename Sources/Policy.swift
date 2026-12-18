@@ -103,7 +103,8 @@ struct PolicyItem: Identifiable, Equatable {
     /// A slider's number as its row says it: "28%", "3.5M", or "None".
     static func figure(_ n: Double, unit: String, key: String) -> String {
         if n == 0, noneAtZero.contains(key) { return "None" }
-        return (n == n.rounded() ? String(Int(n)) : String(format: "%.1f", n)) + unit
+        let digits = n == n.rounded() ? String(Int(n)) : String(format: "%.1f", n)
+        return unit == "$" ? unit + digits : digits + unit
     }
 
     static let maxSegments = 3

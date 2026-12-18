@@ -586,7 +586,7 @@ func runWhenFixtures() throws {
     try picture("rest") { page.row("Codex astra","Codex astra","terminal.fill").padding(PT.gap) }
     try picture("open") { page.row(topic.about,topic.about,"terminal.fill",expanded:true).padding(PT.gap) }
     try picture("editing") { control(active.id+"-0").padding(PT.gap) }
-    try picture("week") { WhenWeek(slices:engine.preview(row,at:now),ids:row.rules.map(\.id),fraction:0.81,reset:week).font(PT.caption).padding(PT.gap) }
+    try picture("week") { WhenWeek(slices:engine.preview(row,at:now),ids:row.rules.map(\.id),base:row.base,choices:WhenChoice.appetite,reset:week,why:{ row.why($0,at:now) }).font(PT.caption).padding(PT.gap) }
     try picture("hours") { WhenField(term:.constant(WhenTerm(schedule:WhenSchedule(hours:["23:47","07:11"]))),key:"hours",readings:readings,now:now).font(PT.caption).padding(PT.gap) }
     row.rules.append(second)
     row.rules.append(WhenRule(value:"usual",when:active.when))

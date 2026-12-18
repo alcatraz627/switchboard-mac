@@ -583,7 +583,7 @@ if let out = argAfter("--snapshot") {
     RuledRow.startOpen = argAfter("--rules")
     // Settings' Usage page lists the rules of all three tabs
     let allRules = tab == "settings-window" && argAfter("--settings-section") == "usage"
-    if tab == "usage" || allRules { SettingRules.shared.reload(); wait { SettingRules.shared.known || SettingRules.shared.failure != nil } }
+    if ["usage", "codex", "keepwarm", "appetite", "agents", "house", "localmodels", "settings-window"].contains(tab) { SettingRules.shared.reload(); wait { SettingRules.shared.known || SettingRules.shared.failure != nil } }
     if tab == "appetite" || allRules { LeansStore.shared.reload(); wait { LeansStore.shared.known || LeansStore.shared.failure != nil } }
     if tab == "pace" || allRules { PaceStore.shared.refresh(now: Date()); wait { PaceStore.shared.output != nil || PaceStore.shared.error != nil } }
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,

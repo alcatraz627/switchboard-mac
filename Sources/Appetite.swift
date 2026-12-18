@@ -438,8 +438,8 @@ struct AppetiteTab: View {
                         InTurn(rows: 5) { row(o.about, o.name, o.icon) }
                     }
                     if defaults {
-                        if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); DraftRow(item: m, name: "Usual sub-agent", mark: .symbol("person")).kitRowDecor(tail: AnyView(RuledRow.blank)) }
-                        if let w = policy.everywhere.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); DraftRow(item: w, name: "Biggest team", mark: .symbol("person.3")).kitRowDecor(tail: AnyView(RuledRow.blank)) }
+                        if let m = policy.everywhere.first(where: { $0.key == "ops.subagent_model" }) { KitRule(); RuledRow(item: m, policy: policy, mark: .symbol("person"), draft: "Usual sub-agent") }
+                        if let w = policy.everywhere.first(where: { $0.key == "ops.workflow_size" }) { KitRule(); RuledRow(item: w, policy: policy, mark: .symbol("person.3"), draft: "Biggest team") }
                     }
                 }
                 .foldMotion(offers.map { open == $0.about })
@@ -497,13 +497,13 @@ struct AppetiteTab: View {
     // ── One row ──
 
     /// What a closed row draws from.
-    private struct Shows: Equatable { let lean, was: Lean, answer: WhenAnswer? }
+    private struct Shows: Equatable { let lean, was: Lean, answer: WhenAnswer?, subtitle: String? }
 
     func row(_ about: String, _ name: String, _ icon: String, mine: Bool = false, expanded: Bool = false) -> some View {
         let l = lean(about), on = expanded || open == about
         let answer = l.rules.isEmpty ? nil : store.engine.preview(l.plan,at:policy.now).first?.answer
         let was = store.leans.first { $0.id == l.id } ?? Lean(about: about)
-        return KitStill(shows: Shows(lean: l, was: was, answer: answer), live: on) {
+        return KitStill(shows: Shows(lean: l, was: was, answer: answer, subtitle: l.subtitle), live: on) {
             rowBody(l, was, answer, on, about, name, icon, mine)
         }.equatable().id("lean-"+l.id)
     }
@@ -530,7 +530,7 @@ struct AppetiteTab: View {
                 .slotMinWidth(0)
                 .changedDot(changed ? "Not applied yet" : nil)
                 .trailing(Button(action: toggle) {
-                    Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary).opacity(on || !l.rules.isEmpty ? 1 : 0.4)
                         .rotationEffect(.degrees(on ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
                 }.buttonStyle(KitPressStyle()).accessibilityLabel(on ? "Close" : "Open"))
             if on {
@@ -621,12 +621,12 @@ func probeAppetite() -> [String] {
     """)
     check("sessions of one day add up, newest day last", week?.counts["sonnet"] == [0, 0, 0, 0, 0, 3, 6] && week?.total("opus") == 1)
 
-    final class Seen: ObservableObject { @Published var open = false; @Published var way = "usual" }
+    final class Seen: ObservableObject { @Published var open = false; @Published var way = "usual"; @Published var saving = false }
     struct Row: View {
         @ObservedObject var seen: Seen
         var body: some View {
             KitRow(key: "probe-row", keys: RowKeyActions(isOpen: { seen.open }, setOpen: { seen.open = $0 }), name: "A row",
-                   control: { KitLean(key: "probe", value: $seen.way) })
+                   control: { KitLean(key: "probe", value: $seen.way).allowsHitTesting(!seen.saving) })
                 .controlWidth(sw(KitLean.step) * 3).frame(width: 400)
         }
     }
@@ -654,6 +654,10 @@ func probeAppetite() -> [String] {
     let plus = 400 - KitCol.trail - KitCol.slot - KitCol.gap - sw(KitLean.step) / 2
     click(plus)
     check("a click on More sets it and leaves the row shut", seen.way == "more" && !seen.open)
+    seen.saving = true
+    pump()
+    click(plus)
+    check("nor does a click on a control that is still saving open the row", !seen.open)
 
     let tips = FooterTips(), row = UUID(), button = UUID()
     window.orderOut(nil)
@@ -673,6 +677,7 @@ func probeAppetite() -> [String] {
     check("hours are not said twice, a reading is said once",
           plan.why(WhenAnswer(value: "less", winner: "h", reason: "09:00 to 18:00"), at: Date()) == nil
               && plan.why(WhenAnswer(value: "usual", reason: "Default"), at: Date()) == nil
+              && plan.why(WhenAnswer(value: "usual", reason: WhenAnswer.wait), at: Date()) == WhenAnswer.wait
               && plan.why(WhenAnswer(value: "less", winner: "m", reason: "Codex 40%"), at: Date()) == "Codex 40%")
     return lines
 }

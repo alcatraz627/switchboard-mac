@@ -102,7 +102,7 @@ final class WhenPreviews {
                 }
             }
         }
-        return [WhenSlice(start:now,end:now+604800,answer:WhenAnswer(value:row.base,reason:"Checking rules"))]
+        return [WhenSlice(start:now,end:now+604800,answer:WhenAnswer(value:row.base,reason:WhenAnswer.wait))]
     }
 }
 

@@ -182,7 +182,7 @@ struct WhenWeek: View, Equatable {
         a.slices == b.slices && a.ids == b.ids && a.base == b.base && a.choices == b.choices && a.reset == b.reset && a.rule == b.rule
     }
 
-    private func choice(_ value: String) -> WhenChoice { choices.first { $0.id == value } ?? WhenChoice(id: value, name: value.capitalized, help: "", icon: "circle.fill") }
+    private func choice(_ value: String) -> WhenChoice { choices.first { $0.id == value } ?? WhenChoice(id: value, name: value.first?.isNumber == true ? value : value.capitalized, help: "", icon: "circle.fill") }
     private func light(_ i: Int?) {
         guard at != i else { return }
         at = i
@@ -219,6 +219,10 @@ struct WhenWeek: View, Equatable {
                 }
                 legend(shown ?? first, hovered: shown != nil)
             }
+            .onChange(of: slices) { _, next in
+                guard let i = at else { return }
+                if next.indices.contains(i) { over(next[i].answer.winner) } else { light(nil) }
+            }
         }
     }
 
@@ -247,7 +251,7 @@ struct WhenWeek: View, Equatable {
             Text(c.name).fontWeight(.semibold)
             if let why = why(s.answer) { Text(why).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
             Spacer(minLength: sc(6))
-            Text(hovered ? whenTime(s.start) + " – " + whenTime(s.end) : s.answer.next.map { "until " + whenTime($0) } ?? "All week")
+            Text(hovered ? whenTime(s.start) + " – " + whenTime(s.end) : s.answer.next.map { "until " + whenTime($0) } ?? (s.answer.checking ? "" : "All week"))
                 .foregroundStyle(.secondary).fixedSize()
         }.monospacedDigit()
     }

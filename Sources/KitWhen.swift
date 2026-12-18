@@ -201,7 +201,7 @@ struct WhenControl: View {
                     let choice = Binding<String>(get:{ref.wrappedValue.value},set:{ref.wrappedValue.value = $0})
                     if let number {
                         FormDial(key:id+"-answer",title:"Answer",value:Binding(get:{Double(choice.wrappedValue) ?? 0},set:{choice.wrappedValue = PolicyValue.number($0).cli}),
-                                 range:number.range,step:number.step,unit:number.unit,integral:true,helpText:"Value when this rule wins")
+                                 range:number.range,step:number.step,unit:number.unit,integral:number.step == number.step.rounded(),helpText:"Value when this rule wins")
                     } else if choices == WhenChoice.appetite {
                         KitLean(key:id,title:"Answer",value:choice)
                     } else {
@@ -343,9 +343,10 @@ struct FormActions<Content:View>:View {
     @ObservedObject var rows:KeyRows
     @ViewBuilder var content:()->Content
     @FocusState private var active:Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var spoken
     var body:some View {
         // a hidden menu costs as much to build as a shown one, and an opened row has two for every rule
-        if over || active || rows.focused == key { HStack(spacing:sc(5),content:content).focused($active) }
+        if over || active || spoken || rows.focused == key { HStack(spacing:sc(5),content:content).focused($active) }
     }
 }
 

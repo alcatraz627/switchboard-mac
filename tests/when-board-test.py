@@ -67,9 +67,10 @@ def saved(doc, target, rules):
 sign_in("org-work")
 code, doc = board("settings")
 rows = {s["target"]: s for s in doc["settings"]}
-ok("it lists Claude's limits and Fable with the owner's own values, and nothing else",
-   rows[WATCH]["plain"] == "off" and rows["ops.usage5h_amber_pct"]["plain"] == "75" and "model.fable" in rows
-   and "ops.codex_gate_pct" not in rows and "git.push_main" not in rows, sorted(rows))
+ok("it lists every setting a rule can act on with the owner's own values, and leaves out what has a clock of its own",
+   rows[WATCH]["plain"] == "off" and rows["ops.usage5h_amber_pct"]["plain"] == "75"
+   and {"model.fable", "ops.codex_gate_pct", "git.push_main", "keepwarm.due_min"} <= set(rows)
+   and not any(k.startswith(("ops.weekpace", "keepwarm.band_", "svc.")) for k in rows), sorted(rows))
 ok("and who is signed in", doc["account"] == {"id": "org-work", "name": "org-work@example.com"}, doc["account"])
 ok("looking saves nothing, so every setting still reads as before", not os.path.exists(ROOT + "/when.json") and agent_reads(WATCH, AT) == "off")
 
@@ -102,7 +103,12 @@ ok("a number is stored as a number and reads back as text", code == 0 and kept["
 ok("saving one setting leaves the others' rules alone", kept[WATCH]["rules"][0]["id"] == "work", kept)
 
 ok("a save made on an old reading is refused", board("settings-apply", dict(saved(doc, WATCH, []), revision=0), AT + 210)[0] == 3)
-ok("a permission cannot be given rules this way", board("settings-apply", saved(doc, "git.push_main", [rule("x", "allow", work)]), AT + 210)[0] == 2)
+ok("what Pace keeps cannot be given rules this way", board("settings-apply", saved(doc, "ops.weekpace", [rule("x", "off", work)]), AT + 210)[0] == 2)
+before = agent_reads("git.push_main", AT + 210)
+code, doc = board("settings-apply", saved(doc, "git.push_main", [rule("x", "block", work)]), AT + 211)
+ok("a rule on a permission is what agents read", code == 0 and before != "block" and agent_reads("git.push_main", AT + 212) == "block", doc)
+code, doc = board("settings-apply", saved(doc, "git.push_main", []), AT + 213)
+ok("and taking it off gives the permission back", code == 0 and agent_reads("git.push_main", AT + 214) == before, doc)
 code, doc = board("settings-apply", saved(doc, WATCH, []), AT + 220)
 ok("taking the last rule off gives the setting back to its switch", code == 0 and agent_reads(WATCH, AT + 221) == "off", doc)
 
