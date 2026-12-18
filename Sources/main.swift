@@ -129,7 +129,7 @@ if args.contains("--probe-visibility") {
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
 if args.contains("--probe-board") {
-    let lines = probeActions() + probeKeys() + probeFolds() + probeDayClock() + probeCardTabs() + probeLook()
+    let lines = probeActions() + probeKeys() + probeFolds() + probeDayClock() + probeCardTabs() + probeScopeMenu() + probeLook()
     print(lines.joined(separator: "\n"))
     exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }

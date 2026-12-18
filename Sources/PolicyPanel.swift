@@ -155,15 +155,18 @@ enum SwitchboardConcerns {
             SwitchboardConcern(id: "agents", title: Names.tab("agents"), subtitle: "Agent permissions", icon: Icons.tab["agents"]!,
                                footer: "Applies to every session at once. Only you can change it.", footerIcon: "bolt.fill",
                                content: AnyView(AgentsTabView(store: policy)),
-                               refresh: { policy.reload() }),
+                               refresh: { policy.reload() },
+                               pinned: AnyView(PolicyScopeLine(store: policy, part: .permissions))),
             SwitchboardConcern(id: "house", title: Names.tab("house"), subtitle: "How agents work", icon: Icons.tab["house"]!,
                                footer: "Applies to every session at once. Only you can change it.", footerIcon: "bolt.fill",
                                content: AnyView(AgentsTabView(store: policy, part: .house)),
-                               refresh: { policy.reload() }),
+                               refresh: { policy.reload() },
+                               pinned: AnyView(PolicyScopeLine(store: policy, part: .house))),
             SwitchboardConcern(id: "localmodels", title: Names.tab("localmodels"), subtitle: "Models on this Mac", icon: Icons.tab["localmodels"]!,
                                footer: "Heavy local models use this Mac's memory, not a subscription.", footerIcon: "memorychip",
                                content: AnyView(AgentsTabView(store: policy, part: .models)),
-                               refresh: { policy.reload(); policy.requestSystemRefresh() }),
+                               refresh: { policy.reload(); policy.requestSystemRefresh() },
+                               pinned: AnyView(PolicyScopeLine(store: policy, part: .models))),
             SwitchboardConcern(id: "usage", title: Names.tab("usage"), subtitle: "The week and the 5 hours", icon: Icons.tab["usage"]!,
                                footer: "Bars mark the thresholds that act on them.", footerIcon: "line.diagonal",
                                content: AnyView(UsageTabView(part: .claude, usage: usage, policy: policy)),
@@ -626,24 +629,11 @@ struct AgentsTabView: View {
         KitBoardPage {
             TabShapeHeader(tab: part.rawValue, store: store)
         } rows: {
-            HStack(spacing: 6) {
-                Text("Applies to").font(PT.caption).foregroundStyle(.secondary)
-                scopeMenu
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 4)
             // A write's refusal shows on its own row; this line is only for the
             // store itself failing to load.
             if let e = store.error {
                 ReadingStatus(state: store.items.isEmpty ? .failed(e) : .stale(store.loadedAt ?? store.now, e),
                               retry: { store.reload() })
-                    .padding(.horizontal, 4)
-            }
-            if store.scopeIsProject, case .project(let root) = store.scope {
-                Text("Overrides for \((root as NSString).lastPathComponent)")
-                    .help("A row with no override follows Everywhere")
-                    .font(PT.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
             // Rows read for another scope are not shown as this one's while the read runs.
@@ -671,83 +661,6 @@ struct AgentsTabView: View {
                     }
                 }
             }
-        }
-    }
-
-    @State private var showScopes = false
-
-    // A list, not a native menu: menus cannot draw a two-line item or hold a
-    // button inside an item, and each project row wants both.
-    private var scopeMenu: some View {
-        Button { showScopes.toggle() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: store.scopeIsProject ? "folder" : "globe")
-                Text(store.scope.title)
-                Image(systemName: "chevron.down").font(.sbIcon(8, weight: .semibold))
-            }
-            .font(PT.caption)
-        }
-        .buttonStyle(.borderless)
-        .help("Everywhere, or one repository's override")
-        .popover(isPresented: $showScopes, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {
-                    store.scope = s
-                    store.reload()
-                    showScopes = false
-                } }
-            }
-            .padding(6)
-            .frame(width: sw(300))
-        }
-    }
-}
-
-/// One scope in the picker: name over its dimmed path, with a folder button.
-private struct ScopeRow: View {
-    let scope: PolicyScope
-    let selected: Bool
-    let pick: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Group {
-                if selected { Image(systemName: "checkmark").font(.sbIcon(10, weight: .semibold)) }
-                else { Color.clear }
-            }
-            .frame(width: si(12), height: si(12))
-            .foregroundStyle(Color.accentColor)
-            Image(systemName: isGlobal ? "globe" : "folder.fill")
-                .font(.sbIcon(12))
-                .foregroundStyle(isGlobal ? Color.secondary : Color.accentColor.opacity(0.8))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(scope.title).font(PT.label).lineLimit(1)
-                Text(subtitle).font(.sb(10.5)).foregroundStyle(.tertiary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 4)
-            if case .project(let root) = scope {
-                Button { NSWorkspace.shared.open(URL(fileURLWithPath: root)) } label: {
-                    Image(systemName: "arrow.up.forward.app").font(.sbIcon(11))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Open \(abbreviateHome(root)) in Finder")
-            }
-        }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 5).fill(hover ? Color.primary.opacity(0.08) : .clear))
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .onTapGesture(perform: pick)
-    }
-
-    private var isGlobal: Bool { if case .global = scope { return true }; return false }
-    private var subtitle: String {
-        switch scope {
-        case .global: return "All projects, unless one overrides"
-        case .project(let root): return abbreviateHome(root)
         }
     }
 }
@@ -780,14 +693,28 @@ struct SystemTabView: View {
 
     /// The groups a list tab draws once Settings' hidden sections and the scope filter are applied.
     static func visible(_ groups: [SystemGroup], tab: String, hidden: Set<String>, scope: String) -> [SystemGroup] {
-        groups.filter { g in
-            if hidden.contains(tab + "::" + g.title) { return false }
-            switch scope {
-            case "everywhere": return !g.title.hasPrefix("Project")
-            case "project": return g.title.hasPrefix("Project")
-            default: return true
+        let chosen = KitScope(key: scope)
+        return groups.compactMap { g in
+            if hidden.contains(tab + "::" + g.title) { return nil }
+            switch chosen {
+            case .all: return g
+            case .everywhere: return g.title.hasPrefix("Project") ? nil : g
+            case .project(let root):
+                guard g.title.hasPrefix("Project") else { return nil }
+                // a row names its project in its opened details
+                let mine = g.rows.filter { r in r.children.contains { $0.label == "Project" && $0.note == abbreviateHome(root) } }
+                return mine.isEmpty ? nil : SystemGroup(title: g.title, rows: mine, status: g.status)
             }
         }
+    }
+
+    /// The projects a list tab's sections name, for its scope menu: each project once, as a full path.
+    static func projects(in groups: [SystemGroup]) -> [String] {
+        let home = NSHomeDirectory()
+        let named = groups.filter { $0.title.hasPrefix("Project") }.flatMap { g in
+            g.rows.flatMap { r in r.children.filter { $0.label == "Project" }.map(\.note) }
+        }
+        return Array(Set(named.map { $0.hasPrefix("~") ? home + $0.dropFirst() : $0 }))
     }
 
     /// One section alone, in a window of its own; nil draws the whole tab.
@@ -2620,10 +2547,11 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     let windowHeight: CGFloat = fitHeight ? 24000 : (heightArg.flatMap { Double($0) }.map { CGFloat($0) } ?? 900)
     let root: AnyView = tab == "settings-window"
         ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: windowHeight))
-        : tab == "scopes"
-        ? AnyView(VStack(alignment: .leading, spacing: 0) {
-              ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {} }
-          }.padding(6).frame(width: sw(300)))
+        : tab == "scopes" || tab == "scopes-filter"
+        ? AnyView(KitScopeMenu.OpenList(mode: tab == "scopes" ? .target : .filter,
+                                        projects: store.scopes.compactMap { if case .project(let r) = $0 { return r }; return nil },
+                                        choice: PolicyScopeLine.choice(of: store.scope)) { _ in }
+              .environment(\.look, Look.signal).environment(\.lineSpace, "claude"))
         : deskPicture(store: store) ?? AnyView(PolicyPanel(concerns: concerns, store: store, unbounded: true, forcedTab: tab))
     let host = NSHostingView(rootView: root.background(Color(nsColor: .windowBackgroundColor)))
     host.appearance = appearance
@@ -2651,8 +2579,7 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     return (try? png.write(to: URL(fileURLWithPath: path))) != nil
 }
 
-/// A search field with an Everywhere / One project filter beside it, for a
-/// list whose sections split by where they apply.
+/// A list tab's pinned top: an optional search field, then the scope line that filters its sections.
 struct ScopedSearch: View {
     @ObservedObject var store: PolicyStore
     let id: String
@@ -2660,17 +2587,44 @@ struct ScopedSearch: View {
     var scopeOnly = false
 
     var body: some View {
-        // SearchField brings its own outer padding; the picker matches its edges.
-        VStack(spacing: 4) {
+        VStack(spacing: 0) {
             if !scopeOnly { SearchField(text: Binding(get: { store.queries[id] ?? "" }, set: { store.queries[id] = $0 }), prompt: prompt) }
-            HStack(spacing: 0) {
-                KitChoice(title: "Scope", options: [("all", "All", Names.optionIcon("All")), ("everywhere", "Everywhere", Names.optionIcon("Everywhere")),
-                                                    ("project", "One project", Names.optionIcon("One project"))],
-                          value: Binding(get: { store.queries[id + "::scope"] ?? "all" }, set: { store.queries[id + "::scope"] = $0 }))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, PT.gap)
+            KitScopeLine(mode: .filter, projects: SystemTabView.projects(in: store.systemGroups.filter { SystemTabView.groupHome[$0.title] == id } + (store.catalogs[id] ?? [])),
+                         choice: Binding(get: { KitScope(key: store.queries[id + "::scope"] ?? "all") },
+                                         set: { store.queries[id + "::scope"] = $0.key }), id: id)
         }
+    }
+}
+
+/// The scope line of the Agents, House rules and Models tabs: where a change is written.
+struct PolicyScopeLine: View {
+    @ObservedObject var store: PolicyStore
+    let part: PolicyPart
+    /// A click here writes to the scope it picks, so All is never offered.
+    static let mode: KitScopeMenu.Mode = .target
+
+    static func choice(of scope: PolicyScope) -> KitScope {
+        if case .project(let root) = scope { return .project(root) }
+        return .everywhere
+    }
+
+    /// "3 of 17 overridden" in one repository; nothing to say Everywhere.
+    private var summary: String? {
+        guard store.scopeIsProject, store.loadedScope == store.scope else { return nil }
+        let mine = store.visibleItems.filter { PolicyPart.of($0) == part }
+        return mine.isEmpty ? nil : "\(mine.filter { store.hasOwnValue($0) }.count) of \(mine.count) overridden"
+    }
+
+    var body: some View {
+        KitScopeLine(mode: Self.mode,
+                     projects: store.scopes.compactMap { if case .project(let r) = $0 { return r }; return nil },
+                     choice: Binding(get: { Self.choice(of: store.scope) }, set: { picked in
+                         let to: PolicyScope = { if case .project(let r) = picked { return .project(r) }; return .global }()
+                         guard to != store.scope else { return }
+                         store.scope = to
+                         store.reload()
+                     }),
+                     summary: summary, summaryHelp: "A row with no override follows Everywhere", id: part.rawValue)
     }
 }
 

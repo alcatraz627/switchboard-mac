@@ -22,6 +22,8 @@ struct DesignSystemPage: View {
     @State private var title = ""
     @State private var filled = "Weekly review"
     @State private var cardTab = "Hooks"
+    @State private var scopeTarget = KitScope.project(NSHomeDirectory() + "/Code/Claude/switchboard-mac")
+    @State private var scopeFilter = KitScope.all
 
     /// Whether the window draws the tab row above its scroll, so the page leaves it out.
     var stripOutside = false
@@ -513,6 +515,15 @@ struct DesignSystemPage: View {
                     KitCardTab(id: "Proposals", title: "Proposals", icon: Icons.section["Proposals"] ?? "square", parts: [KitCardTab.count(0, "item", "items")]),
                     KitCardTab(id: "Checkpoints", title: "Checkpoints", icon: Icons.section["Checkpoints"] ?? "square", parts: ["20 items"], lamp: .caution, action: {}),
                 ])
+            }
+            block("Scope menu", "scope") {
+                let home = NSHomeDirectory() + "/Code/Claude/"
+                let projects = ["switchboard-mac", "claude-ipc", "local-models"].map { home + $0 }
+                // the line carries the panel's own side inset; the page already has one
+                KitScopeLine(mode: .target, projects: projects, choice: $scopeTarget, summary: "3 of 17 overridden", id: "ds-target")
+                    .padding(.horizontal, -PT.gap)
+                KitScopeLine(mode: .filter, projects: projects, choice: $scopeFilter, id: "ds-filter")
+                    .padding(.horizontal, -PT.gap)
             }
             block("Meter", "gauge.with.dots.needle.50percent") {
                 Card {
