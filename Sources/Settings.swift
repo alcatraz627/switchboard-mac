@@ -77,7 +77,7 @@ struct SettingsTabView: View {
                 group("Switchboard", note: "Where the app shows itself.", rows: [loginRow, switcherRow])
             }
             if usage && on("usage") { SettingsUsagePage(store: store, matches: matches) }
-            if (matches("design") || matches("theme") || matches("palette")) && on("design") { DesignSystemPage() }
+            if (matches("design") || matches("theme") || matches("palette")) && on("design") { DesignSystemPage(stripOutside: page != nil && query.isEmpty) }
             if prompts && on("general") {
                 group("Claude's permission prompts",
                       note: "When on, a prompt waits \(PermissionRoute.wait) s in Approvals before the terminal.",

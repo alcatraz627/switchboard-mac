@@ -107,6 +107,11 @@ struct SettingsWindowView: View {
                 Text(searching ? "Search" : info.title)
                     .font(.title2.weight(.semibold))
                     .padding(.horizontal, 20).padding(.top, 36).padding(.bottom, 4)
+                // the design system's tabs stay put while its page scrolls
+                if page == "design" && !searching {
+                    DesignTabs.Strip().frame(maxWidth: 560, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 8)
+                }
                 ScrollView {
                     SettingsTabView(store: store, tabs: tabs, page: page)
                         .frame(maxWidth: 560, alignment: .leading)

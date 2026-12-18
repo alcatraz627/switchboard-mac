@@ -22,18 +22,24 @@ struct DesignSystemPage: View {
     @State private var title = ""
     @State private var filled = "Weekly review"
 
+    /// Whether the window draws the tab row above its scroll, so the page leaves it out.
+    var stripOutside = false
+    @AppStorage(DesignTabs.key, store: AppDefaults.store) private var saved = DesignTabs.all[0].id
+
     /// The line of the space that holds Settings, so the parts here draw as they do in the panel.
     private var line: String { Visibility.spaces.first { $0.tabs.contains("settings") }?.id ?? "records" }
 
     var body: some View {
-        // What the page is for comes first: the parts. Tokens follow, as compact grids.
+        // One tab at a time, parts first: a reader looking for a control never scrolls past tokens.
         VStack(alignment: .leading, spacing: PT.gapL) {
-            primitives
-            composites
-            colours
-            type
-            metrics
-            theme
+            if !stripOutside { DesignTabs.Strip() }
+            switch DesignTabs.current(saved) {
+            case "composites": composites
+            case "theme": theme; colours
+            case "type": type
+            case "metrics": metrics
+            default: primitives
+            }
         }
         .environment(\.lineSpace, line)
     }
@@ -42,7 +48,8 @@ struct DesignSystemPage: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: PT.gapS) {
-            GroupHeader(name: title)
+            // the tab already names its one section, so only a second section on a tab gets a header
+            if DesignTabs.all.first(where: { $0.id == DesignTabs.current(saved) })?.title != title { GroupHeader(name: title) }
             content()
         }
     }
@@ -518,5 +525,38 @@ struct DesignSystemPage: View {
             KitChoice(title: name, words: ["off", "nudge", "block"], value: $policy, width: PT.control).disabled(disabled)
         })
         .controlWidth(PT.control).changedDot(changed ? "Changed" : nil).tuned { $0.dimmedName(disabled) }
+    }
+}
+
+// ── The page's tabs ─────────────────────────────────────────────────────────
+
+/// The design system's own tabs: the parts first, then the tokens they are drawn with.
+enum DesignTabs {
+    static let key = "switchboard.settings.design.tab"
+    static let all: [SubTabItem] = [
+        SubTabItem(id: "primitives", title: "Primitives", icon: "square.on.circle"),
+        SubTabItem(id: "composites", title: "Composites", icon: "square.stack.3d.up"),
+        SubTabItem(id: "theme", title: "Theme", icon: "paintpalette"),
+        SubTabItem(id: "type", title: "Type", icon: "textformat.size"),
+        SubTabItem(id: "metrics", title: "Metrics", icon: "ruler"),
+    ]
+    /// Set by a snapshot, so a picture never changes the tab the owner left open.
+    static var override: String?
+
+    static func current(_ saved: String) -> String {
+        let id = override ?? saved
+        return all.contains { $0.id == id } ? id : all[0].id
+    }
+
+    /// The tab row, the same strip the panel and Settings use for their own sub-tabs.
+    struct Strip: View {
+        @AppStorage(DesignTabs.key, store: AppDefaults.store) private var saved = DesignTabs.all[0].id
+
+        var body: some View {
+            SubTabStrip(items: DesignTabs.all, selected: DesignTabs.current(saved)) { id in
+                DesignTabs.override = nil
+                saved = id
+            }
+        }
     }
 }

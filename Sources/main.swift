@@ -527,6 +527,7 @@ if let out = argAfter("--snapshot") {
     if args.contains("--notifications-off") { TimerStore.shared.notificationsOff = true }
     if args.contains("--demo-sync-failure") { NotesSync.shared.demoFailure() }
     SettingsTabView.sectionOverride = argAfter("--settings-section")
+    DesignTabs.override = argAfter("--design-tab")
     // The keyboard on one row (its key as the row registers it, e.g. ctl-sound), so a picture shows its ring and slot.
     if let k = argAfter("--focus") { KeyRows.forSpace(ScrollTargets.space).focused = k }
     // The palette open, or the hint strip as if ⌘ were held, for a picture of either.
