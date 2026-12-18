@@ -549,7 +549,7 @@ struct KitDayClock: View {
                 if !compact { HStack(spacing: sc(12)) {
                     Text("Outer: daily"); Text("Inner: weekly or less"); Text("Faint: after 24h")
                 }
-                .font(PT.caption).foregroundStyle(.secondary).frame(height: sc(20)) }
+                .font(PT.caption).foregroundStyle(.secondary).frame(height: PT.band) }
             }
         }
     }

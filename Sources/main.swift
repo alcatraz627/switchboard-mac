@@ -354,7 +354,7 @@ if let out = argAfter("--snapshot-when") {
 if let out = argAfter("--snapshot-kit") {
     // --snapshot-kit <out.png> [--light]: every Kit part on one page
     // an offscreen window is never key, and a slider in one draws grey; say it is key so the tint shows
-    let ok = snapshotPanel(KitGallery().environment(\.controlActiveState, .key), to: out, dark: !args.contains("--light"))
+    let ok = snapshotPanel(KitGallery().padding(PT.gap).frame(width: PT.width).environment(\.controlActiveState, .key), to: out, dark: !args.contains("--light"))
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }

@@ -244,7 +244,7 @@ struct KitSection<Trailing: View>: View {
 
     var body: some View {
         let symbol = icon ?? Icons.section[title]
-        HStack(spacing: sc(7)) {
+        HStack(spacing: PT.gapS) {
             if let symbol {
                 Image(systemName: symbol).font(.sbIcon(10, weight: .semibold))
                     .foregroundStyle(look.line(space).color).frame(width: si(14))
@@ -254,7 +254,7 @@ struct KitSection<Trailing: View>: View {
             rule
             trailing
         }
-        .frame(height: sc(22))
+        .frame(height: PT.band)
         .padding(.leading, sc(3))
     }
 
@@ -316,13 +316,13 @@ struct KitCard<Content: View>: View {
 
     private func head(_ title: String) -> some View {
         let light = scheme == .light
-        return HStack(spacing: sc(6)) {
+        return HStack(spacing: PT.gapS) {
             Text(title.uppercased()).font(PT.plate).tracking(1.2)
             if let count { Text("\(count)").font(PT.caption).opacity(0.7) }
             Spacer(minLength: 0)
         }
         .foregroundStyle(light ? AnyShapeStyle(look.inkFlapText.color) : AnyShapeStyle(.secondary))
-        .padding(.horizontal, sc(9)).frame(height: sc(22))
+        .padding(.horizontal, PT.gapS).frame(height: PT.band)
         .background(light ? look.inkPlate.color : .clear)
         .overlay(alignment: .bottom) { if !light { KitRule() } }
     }
@@ -391,7 +391,7 @@ private struct RowNoteView: View {
     var body: some View {
         switch note {
         case .snoozed(let text, let cancel):
-            HStack(spacing: 4) {
+            HStack(spacing: PT.gapXS) {
                 Text(text).lineLimit(1)
                 Button(action: cancel) { Image(systemName: "xmark.circle.fill").font(.sbIcon(10)) }
                     .buttonStyle(.borderless).help("Cancel the timed change; keep the current value")
@@ -415,7 +415,7 @@ private struct RowNoteView: View {
     }
 
     private func quiet<Extra: View>(_ text: String, @ViewBuilder _ extra: () -> Extra) -> some View {
-        HStack(spacing: 4) { Text(text).font(PT.caption); extra() }.foregroundStyle(look.faint.color)
+        HStack(spacing: PT.gapXS) { Text(text).font(PT.caption); extra() }.foregroundStyle(look.faint.color)
     }
 }
 
@@ -428,15 +428,14 @@ private struct KitFocusReader<Content: View>: View {
 }
 
 /// Column widths every row shares, so marks, controls, words and slots line up down a panel.
-private enum KitCol {
+enum KitCol {
     static var mark: CGFloat { si(18) }
     static var control: CGFloat { sw(112) }
     static var state: CGFloat { sw(48) }
     static var slot: CGFloat { sw(34) }
-    static var gap: CGFloat { sc(6) }
-    static var lead: CGFloat { sc(9) }
-    static var trail: CGFloat { sc(6) }
-    static var height: CGFloat { sc(26) }
+    static var gap: CGFloat { PT.gapS }
+    static var lead: CGFloat { PT.gapS }
+    static var trail: CGFloat { PT.gapS }
 }
 
 // ── Row ─────────────────────────────────────────────────────────────────────
@@ -561,12 +560,13 @@ struct KitRow<Control: View, Slot: View>: View {
                 if let tail = tail ?? decor.tail { tail }
             }
             .padding(.leading, KitCol.lead + (shownIndent ? sc(13) : 0)).padding(.trailing, KitCol.trail)
-            .frame(minHeight: KitCol.height)
+            .frame(minHeight: hasControl ? PT.hit : 0)
+            .padding(.vertical, PT.rowPad)
             // a minimum alone lets a short parent squeeze the row, which runs its second line into the rule below
             .fixedSize(horizontal: false, vertical: true)
             if let below {
                 below.padding(.leading, KitCol.lead + markInset)
-                    .padding(.trailing, KitCol.trail + KitCol.slot + KitCol.gap).padding(.bottom, sc(8))
+                    .padding(.trailing, KitCol.trail + KitCol.slot + KitCol.gap).padding(.bottom, PT.gapS)
             }
             if let failure {
                 RowFailure(message: failure.message, retry: failure.retry, dismiss: failure.dismiss)
@@ -620,11 +620,11 @@ struct KitRow<Control: View, Slot: View>: View {
                 nameText
                 if let detail, !detailUnder {
                     Text(detail).font(.sb(12)).foregroundStyle(look.faint.color)
-                        .lineLimit(1).truncationMode(.tail).help(detail).padding(.leading, sc(8))
+                        .lineLimit(1).truncationMode(.tail).help(detail).padding(.leading, PT.gapS)
                 }
                 if let changedHelp {
                     Circle().fill(look.aspect.changed.color).frame(width: si(6), height: si(6))
-                        .padding(.leading, sc(6)).help(changedHelp)
+                        .padding(.leading, PT.gapXS).help(changedHelp)
                 }
             }
             if let detail, detailUnder {
@@ -639,7 +639,6 @@ struct KitRow<Control: View, Slot: View>: View {
             if let note { RowNoteView(note: note) }
         }
         .opacity(struck ? 0.55 : 1)
-        .padding(.vertical, sc(3))
     }
 
     @ViewBuilder private var stateView: some View {
@@ -669,7 +668,7 @@ struct KitCopyLine: View {
             withAnimation(Motion.fast) { copied = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(Motion.fast) { copied = false } }
         } label: {
-            HStack(spacing: sc(4)) {
+            HStack(spacing: PT.gapXS) {
                 Text(copied ? "Copied" : abbreviateHome(text)).font(.sb(10.5)).lineLimit(1).truncationMode(.head)
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.sbIcon(8)).opacity(hover || copied ? 1 : 0)
             }
@@ -810,7 +809,7 @@ struct KitSwitchRow<Extra: View, Slot: View>: View {
         KitRow(key: key, keys: keys, mark: mark, name: name, detail: detail, state: word, note: note,
                failure: failure, pending: pending,
                control: {
-                   HStack(spacing: sc(6)) {
+                   HStack(spacing: PT.gapS) {
                        extra
                        KitToggle(isOn: isOn, disabled: disabled, locked: pending != nil)
                    }
@@ -955,8 +954,8 @@ struct KitBoardRow<Slot: View>: View {
                 .frame(width: slotWide, alignment: .trailing)
             }
         }
-        .padding(.leading, KitCol.lead).padding(.trailing, sc(4))
-        .frame(minHeight: KitCol.height)
+        .padding(.leading, KitCol.lead).padding(.trailing, PT.gapXS)
+        .padding(.vertical, PT.rowPad)
         .background(hover ? look.cardHover.color.opacity(0.55) : .clear)
         .changeFlash(value: state, hover: hover)
         .contentShape(Rectangle())
@@ -976,7 +975,7 @@ struct KitBoardRow<Slot: View>: View {
             HStack(spacing: 0) {
                 Text(name).font(PT.label).nameFit(name).layoutPriority(1)
                 if let small {
-                    Text(small).font(.sb(12)).foregroundStyle(look.faint.color).lineLimit(1).padding(.leading, sc(7))
+                    Text(small).font(.sb(12)).foregroundStyle(look.faint.color).lineLimit(1).padding(.leading, PT.gapS)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1019,7 +1018,7 @@ struct KitSignalHead: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        VStack(spacing: sc(4)) {
+        VStack(spacing: PT.gapXS) {
             lens(.stop); lens(.caution); lens(.clear)
         }
         .padding(.vertical, sc(5)).frame(width: sc(22))
@@ -1061,7 +1060,7 @@ struct KitFocal<Caption: View, Trailing: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: look.radius.card)
-        HStack(spacing: sc(12)) {
+        HStack(spacing: PT.gap) {
             switch mark {
             case .head(let a): KitSignalHead(aspect: a)
             case .lamp(let a): KitLamp(aspect: a)
@@ -1071,14 +1070,14 @@ struct KitFocal<Caption: View, Trailing: View>: View {
             case .text(let s): Text(s).font(PT.figure(22)).lineLimit(1)
             case .none: EmptyView()
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: PT.gapXS) {
                 Text(word).font(PT.figure(15)).tracking(1.2).lineLimit(1)
                 caption
             }
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.horizontal, sc(11)).padding(.vertical, tall ? sc(8) : sc(1.5))
+        .padding(.horizontal, PT.gap).padding(.vertical, tall ? PT.gapS : PT.gapXS)
         .background(shape.fill(look.boardFill.color))
         .overlay(shape.strokeBorder(look.cardLine.color))
     }
@@ -1118,7 +1117,7 @@ struct KitSummaryLine: View {
     static let most = 4
 
     var body: some View {
-        HStack(spacing: sc(7)) {
+        HStack(spacing: PT.gapS) {
             ForEach(Array(bits.prefix(Self.most).enumerated()), id: \.offset) { i, b in
                 if i > 0 { Text("·").foregroundStyle(look.faint.color) }
                 bit(b)
@@ -1126,11 +1125,11 @@ struct KitSummaryLine: View {
             Spacer(minLength: 0)
         }
         .font(PT.caption).lineLimit(1)
-        .padding(.horizontal, sc(3)).frame(height: sc(22))
+        .padding(.horizontal, sc(3)).frame(height: PT.band)
     }
 
     @ViewBuilder private func bit(_ b: KitSummaryBit) -> some View {
-        let content = HStack(spacing: sc(5)) {
+        let content = HStack(spacing: PT.gapXS) {
             if let l = b.lamp { KitLamp(aspect: l) }
             Text(b.words).lineLimit(1)
                 .foregroundStyle(b.lamp == .stop || b.lamp == .caution ? look.word(b.lamp!).color : Color.secondary)
@@ -1155,7 +1154,7 @@ struct KitGallery: View {
     @State private var level = 0.62
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sc(7)) {
+        VStack(alignment: .leading, spacing: PT.gapS) {
             KitSection(title: "Switches", icon: "switch.2")
             KitCard {
                 VStack(spacing: 0) {
@@ -1235,8 +1234,6 @@ struct KitGallery: View {
                 KitCard { KitRow(name: "Never built while folded") }
             }
         }
-        .padding(PT.gap)
-        .frame(width: PT.width)
         .environment(\.foldScope, "kit")
     }
 
@@ -1286,7 +1283,7 @@ private struct HintLineBody: View {
         let focusedKey = rows.focused
         let name = focusedKey.flatMap { rows.names[$0] } ?? ""
         let actions = focusedKey.flatMap { rows.rows[$0]?.actions }
-        HStack(spacing: sc(12)) {
+        HStack(spacing: PT.gap) {
             if let t = toast.text {
                 Text(t).font(.sb(11.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
             } else {
@@ -1295,7 +1292,7 @@ private struct HintLineBody: View {
                         .lineLimit(1).truncationMode(.tail)
                 }
                 ForEach(Array((actions.map(hints(for:)) ?? panelHints).enumerated()), id: \.offset) { _, h in
-                    HStack(spacing: 5) {
+                    HStack(spacing: PT.gapXS) {
                         HStack(spacing: 2) { ForEach(h.keys, id: \.self) { KeyPill(text: $0) } }
                         Text(h.word).font(.sb(11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1305,7 +1302,7 @@ private struct HintLineBody: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, PT.gap)
-        .frame(height: sc(26))
+        .frame(height: PT.hit)
         .accessibilityIdentifier("hint-line")
     }
 }

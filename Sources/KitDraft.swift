@@ -217,7 +217,7 @@ struct DraftActions: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        HStack(spacing: sc(8)) {
+        HStack(spacing: PT.gapS) {
             KitLamp(aspect: .changed)
             PendingLine(policy:policy,previewOpen:previewOpen)
             Spacer(minLength: 4)
@@ -247,7 +247,7 @@ struct DraftBar: View {
             if !drafts.changed.isEmpty, actions || policy.failures[Drafts.row] != nil {
                 VStack(spacing: 0) {
                     KitRule()
-                    if actions { DraftActions(policy: policy).padding(.horizontal, PT.gap).frame(height: sc(38)) }
+                    if actions { DraftActions(policy: policy).padding(.horizontal, PT.gap).frame(height: PT.hit + 2 * PT.gapS) }
                     if let f = policy.failures[Drafts.row] {
                         RowFailure(message: f, dismiss: { policy.failures[Drafts.row] = nil })
                     }
@@ -360,13 +360,18 @@ struct KitAside: View {
     let words: String
     let lines: [Line]
     var key: String?
-    @State private var open = false
+    @State private var open: Bool
     @Environment(\.look) private var look
+
+    init(icon: String, words: String, lines: [Line], key: String? = nil, startOpen: Bool = false) {
+        self.icon = icon; self.words = words; self.lines = lines; self.key = key
+        _open = State(initialValue: startOpen)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(Motion.slow) { open.toggle() } } label: {
-                HStack(spacing: sc(7)) {
+                HStack(spacing: PT.gapS) {
                     Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(look.faint.color).frame(width: si(16))
                     Text(words).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 4)
@@ -375,7 +380,7 @@ struct KitAside: View {
                             .rotationEffect(.degrees(open ? 90 : 0))
                     }
                 }
-                .padding(.horizontal, sc(9)).frame(height: sc(26)).contentShape(Rectangle())
+                .padding(.horizontal, PT.gapS).frame(height: PT.hit).contentShape(Rectangle())
             }
             .buttonStyle(KitPressStyle())
             .disabled(lines.isEmpty)
