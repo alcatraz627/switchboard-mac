@@ -66,6 +66,8 @@ if /usr/bin/swiftc -O "${SRCS[@]}" -o "$BIN" > "$WORK/compile.log" 2>&1; then
   fi
   check "Mac controls read back changes and show refusals (stand-ins)" "$BIN" --probe-controls
   check "scrolling turns one quick page per push, wraps, and ignores inertia" "$BIN" --probe-quick
+  check "list tabs: kept pages, section plates pinned again on return, eased click back" "$BIN" --probe-arrival
+  check "folds, plate stops and the key rows" "$BIN" --probe-board
   check "device and bulb positions, long labels and the shared brightness controls" "$BIN" --probe-web
   for p in home limits approvals bulbs notes timers controls models; do
     check "the $p quick page renders" env SWITCHBOARD_STATE="$WORK/notes-state" "$BIN" --snapshot-quick "$WORK/quick-$p.png" --page "$p"

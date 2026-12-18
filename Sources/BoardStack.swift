@@ -56,6 +56,9 @@ final class BoardStack: NSObject {
         let symbol: NSImage?
         let color: NSColor
         let trailing: AnyView?
+        /// The icon's colour (the line colour of the space) and the band the heading stands on.
+        var tint: NSColor?
+        var fill: NSColor?
     }
 
     private weak var scroll: NSScrollView?
@@ -77,6 +80,9 @@ final class BoardStack: NSObject {
         if deferred { deferred = false; schedule() }
     }
     private var returning: String?
+
+    /// What the stack holds right now, for a probe: whether it has a list, the headings it knows and the ones pinned.
+    var state: String { "list \(scroll != nil ? "attached" : "missing"), \(entries.count) headings, \(visible.count) pinned" }
 
     func attach(_ target: NSScrollView?) {
         guard scroll !== target else { return }
@@ -182,6 +188,7 @@ final class BoardStack: NSObject {
         let caption: NSAttributedString
         let symbol: NSImage?
         let lamp: NSColor?
+        let fill: NSColor?
         var trailingWidth: CGFloat = 0
 
         init(item: Entry, stack: BoardStack, earlier: ArraySlice<Entry> = []) {
@@ -191,7 +198,8 @@ final class BoardStack: NSObject {
             let title = earlier.isEmpty ? item.title : "\(earlier.count) earlier groups"
             let face = item.face()
             let icon = earlier.isEmpty ? face.symbol : NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-            symbol = icon?.withSymbolConfiguration(.init(paletteColors: [.labelColor]))
+            symbol = icon?.withSymbolConfiguration(.init(paletteColors: [earlier.isEmpty ? face.tint ?? .labelColor : .labelColor]))
+            fill = face.fill
             caption = earlier.isEmpty ? face.label : NSAttributedString(string: title, attributes: [
                 .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold), .foregroundColor: NSColor.labelColor])
             let worst = PlatePlan.worst(earlier.map(\.lamp))
@@ -233,6 +241,10 @@ final class BoardStack: NSObject {
             return super.hitTest(point)
         }
         override func draw(_ dirtyRect: NSRect) {
+            if let fill {
+                fill.setFill()
+                bounds.fill()
+            }
             let inset = earlier.isEmpty && symbol != nil ? si(17) : 0
             if inset > 0 {
                 symbol?.draw(in: CGRect(x: PT.gap, y: bounds.midY - si(6), width: si(12), height: si(12)))
@@ -283,7 +295,7 @@ final class BoardStack: NSObject {
         guard let i = ordered.firstIndex(where: { $0.key == key }) else { return }
         returning = key
         FoldMemory.shared.reveal(key)
-        seek(plan.stops[i])
+        glide(plan.stops[i])
         moved()
         DispatchQueue.main.async { [weak self] in self?.returning = nil }
     }
@@ -303,6 +315,23 @@ final class BoardStack: NSObject {
         if cut.frame != shown { cut.frame = shown }
         if clip.layer?.mask !== cut { clip.layer?.mask = cut }
         CATransaction.commit()
+    }
+
+    /// Scrolls to a heading's stop the way the panel's other movements arrive: eased, and still when motion is reduced.
+    /// The clip's own notifications carry the pinned plates along, so they settle as the list does.
+    private func glide(_ y: CGFloat) {
+        guard let scroll, let doc = scroll.documentView else { return }
+        let clip = scroll.contentView
+        let target = max(0, min(y, doc.frame.height - clip.bounds.height))
+        guard !Motion.reduced, abs(target - clip.bounds.minY) > 1 else { seek(y); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = Motion.slowTime
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0, 0, 1)
+            clip.animator().setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: target))
+        }, completionHandler: { [weak self, weak scroll] in
+            if let scroll { scroll.reflectScrolledClipView(scroll.contentView) }
+            self?.moved()
+        })
     }
 
     private func seek(_ y: CGFloat) {

@@ -137,7 +137,7 @@ final class SmoothDrive {
         host.sizingOptions = [.preferredContentSize]
         window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: PT.width, height: PT.maxHeight + 170),
                           styleMask: [.titled], backing: .buffered, defer: false)
-        if fixture { window.appearance = NSAppearance(named: CommandLine.arguments.contains("--light") ? .aqua : .darkAqua) }
+        if fixture || CommandLine.arguments.contains("--light") || CommandLine.arguments.contains("--dark") { window.appearance = NSAppearance(named: CommandLine.arguments.contains("--light") ? .aqua : .darkAqua) }
         window.contentViewController = host
         window.setContentSize(NSSize(width: PT.width, height: PT.maxHeight + 170))
         Front.show(window)
@@ -285,7 +285,60 @@ final class SmoothDrive {
         MainWatch.timed("refresh: \(c.id)") { c.refresh() }
     }
 
+    /// SMOOTH_SCROLL="<tab>:<y>,<y>" opens the tab, scrolls its list to each offset, writes a picture and
+    /// prints the plates standing at the top, so the pinning of section headings can be read from a still.
+    private func scrollPlan(_ spec: String) {
+        let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, concerns.contains(where: { $0.id == parts[0] }) else { fail("the scroll plan needs a shown tab and offsets") }
+        let tab = parts[0]
+        // the tab is opened, left for each SMOOTH_VIA tab and opened again, so the list is reached the way a person returns to it
+        if ProcessInfo.processInfo.environment["SMOOTH_VIA"] != nil {
+            steps.append(("(setup) \(tab) tab first", { [self] in openTab(tab) }, 2.0))
+        }
+        // SMOOTH_UNFOLD=1 opens every section of the tab for the picture, in memory only
+        if ProcessInfo.processInfo.environment["SMOOTH_UNFOLD"] != nil {
+            for g in store.catalogs[tab] ?? [] { FoldMemory.shared.preview(FoldMemory.key(tab, g.title), folded: false) }
+        }
+        for via in (ProcessInfo.processInfo.environment["SMOOTH_VIA"] ?? "").split(separator: ",").map(String.init) {
+            steps.append(("(setup) \(via) tab", { [self] in openTab(via) }, 2.0))
+        }
+        steps.append(("(setup) \(tab) tab", { [self] in openTab(tab) }, 2.5))
+        for y in parts[1].split(separator: ",").compactMap({ Double($0) }) {
+            steps.append(("(setup) scroll \(tab) to \(Int(y))", { [self] in
+                guard let scroll = Self.listScroll(in: host.view) else { print("scroll \(tab) \(Int(y)): no list scroll view"); return }
+                let clip = scroll.contentView
+                let doc = scroll.documentView?.frame.height ?? 0
+                clip.scroll(to: NSPoint(x: 0, y: max(0, min(CGFloat(y), doc - clip.bounds.height))))
+                scroll.reflectScrolledClipView(clip)
+            }, 0.8))
+            steps.append(("(setup) picture \(tab) \(Int(y))", { [self] in
+                let name = "scroll-\(label)-\(tab)-\(Int(y))"
+                let scroll = Self.listScroll(in: host.view)
+                let plates = scroll?.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden } ?? []
+                var markers: [String] = []
+                func find(_ v: NSView) { if let m = v as? BoardAttachment.Marker { markers.append(m.stack?.state ?? "no stack") }; v.subviews.forEach(find) }
+                find(host.view)
+                print("\(name): stacks \(markers)")
+                print("\(name): list \(Int(scroll?.documentView?.frame.height ?? 0)) tall, top \(Int(scroll?.contentView.bounds.minY ?? -1)), \(plates.count) plate(s) pinned: \(plates.map { $0.toolTip ?? "?" }.joined(separator: " | "))")
+                picture(name)
+            }, 0.3))
+        }
+    }
+
+    /// The tallest scroll view under a view: the list a tab scrolls.
+    static func listScroll(in view: NSView) -> NSScrollView? {
+        var best: NSScrollView?
+        func walk(_ v: NSView) {
+            if let s = v as? NSScrollView, !s.isHidden, let d = s.documentView, d.frame.height > s.contentView.bounds.height,
+               d.frame.height > (best?.documentView?.frame.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return best
+    }
+
     private func plan() {
+        if let spec = ProcessInfo.processInfo.environment["SMOOTH_SCROLL"] { scrollPlan(spec); return }
         // SMOOTH_LOOP=usage,plugins opens only those tabs, twelve times over, so a sample of the run is a sample of them
         if let only = loopTabs {
             let repeats = ProcessInfo.processInfo.environment["SMOOTH_REPEAT"].flatMap(Int.init) ?? 12

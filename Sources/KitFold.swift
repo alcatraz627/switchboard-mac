@@ -185,6 +185,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     @Environment(\.plateStack) private var stack
+    @State private var appearances = 0
     @Environment(\.lineSpace) private var line
     private var key: String { FoldMemory.key(scope, title) }
     /// One row alone has nothing to fold away: it is as short as its own plate.
@@ -203,7 +204,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                 if let stack {
                     normal.onGeometryChange(for: Stamp.self, of: {
                         Stamp(rect: $0.frame(in: .named(BoardStack.space)), key: key, open: open, count: count,
-                              lamp: lamp, words: words, searching: searching)
+                              lamp: lamp, words: words, searching: searching, appearances: appearances)
                     }) { stamp in
                         let title = title, scope = scope, key = stamp.key, searching = searching
                         let count = count, words = words, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
@@ -214,10 +215,11 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                             let detail = [count.map(String.init), open ? nil : words].compactMap { $0 }.joined(separator: "  ")
                             label.append(NSAttributedString(string: "  " + detail, attributes: [
                                 .font: NSFont.systemFont(ofSize: sw(11)), .foregroundColor: look.faint.ns]))
-                            return .init(label: label, symbol: icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
+                            return .init(label: label, symbol: (icon ?? Icons.section[title]).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
                                          color: look.tone(lamp ?? .idle).ns,
                                          trailing: Trailing.self == EmptyView.self ? nil :
-                                            AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)))
+                                            AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)),
+                                         tint: look.line(line).ns, fill: look.pinPlate.ns)
                         }
                         let fold: () -> Void = {
                             guard !searching else { return }
@@ -232,7 +234,12 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
             }
             rows(open)
         }
-        .onAppear { memory.noteSeen(scope: scope, title: title) }
+        .onAppear {
+            memory.noteSeen(scope: scope, title: title)
+            // A kept tab is taken out of the window when another opens, which unregisters its plates;
+            // coming back changes the stamp, so every plate registers again.
+            appearances += 1
+        }
     }
 
     private struct Stamp: Equatable {
@@ -243,6 +250,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
         let lamp: Aspect?
         let words: String?
         let searching: Bool
+        let appearances: Int
     }
 
     private func rows(_ open: Bool) -> some View {
