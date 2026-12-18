@@ -116,7 +116,7 @@ struct DesignSystemPage: View {
             ("Surfaces", "square.stack", [Token(name: "cardFill", tone: look.cardFill), Token(name: "cardLine", tone: look.cardLine),
                                           Token(name: "cardHover", tone: look.cardHover), Token(name: "boardFill", tone: look.boardFill),
                                           Token(name: "rule", tone: look.rule), Token(name: "panelLine", tone: look.panelLine),
-                                          Token(name: "panelTint", tone: look.panelTint), Token(name: "pinPlate", tone: look.pinPlate)]),
+                                          Token(name: "panelTint", tone: look.panelTint)]),
             ("Ink and keycaps", "keyboard", [Token(name: "inkPlate", tone: look.inkPlate), Token(name: "inkFlap", tone: look.inkFlap),
                                              Token(name: "inkFlapText", tone: look.inkFlapText), Token(name: "keycapFill", tone: look.keycapFill),
                                              Token(name: "keycapLine", tone: look.keycapLine), Token(name: "keycapText", tone: look.keycapText)]),

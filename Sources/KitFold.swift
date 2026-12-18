@@ -208,17 +208,19 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                     }) { stamp in
                         let title = title, scope = scope, key = stamp.key, searching = searching
                         let count = count, words = words, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
+                        let foldable = foldable
                         let face: () -> BoardStack.Face = {
-                            .heading(title: title, count: count, words: open ? nil : words, icon: icon, lamp: lamp, look: look, line: line,
-                                     trailing: Trailing.self == EmptyView.self ? nil :
-                                        AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)))
+                            // the end controls keep their room in the drawing and work from a layer of their own
+                            .init(view: AnyView(KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, open: open,
+                                                            foldable: foldable) { trailing.hidden() }),
+                                  trailing: Trailing.self == EmptyView.self ? nil : AnyView(trailing), look: look, line: line)
                         }
                         let fold: () -> Void = {
                             guard !searching else { return }
                             Self.toggle(scope, key)
                         }
                         stack.set(.init(key: key, title: title, start: stamp.rect.minY, lamp: lamp,
-                                        height: stamp.rect.height, scope: scope, fold: foldable ? fold : nil,
+                                        height: stamp.rect.height, x: stamp.rect.minX, width: stamp.rect.width, scope: scope, fold: foldable ? fold : nil,
                                         open: open, face: face))
                     }
                     .onDisappear { stack.remove(key) }
@@ -263,38 +265,13 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     private func plate(_ open: Bool) -> some View {
-        HStack(spacing: PT.gapS) {
-            Button(action: tap) {
-                KitSection(title: title, icon: icon).afterTitle(bits(open)).contentShape(Rectangle())
-            }
-            .buttonStyle(KitPressStyle()).allowsHitTesting(foldable)
-            trailing
-            if foldable {
-                Button(action: tap) {
-                    Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .animation(Motion.fast, value: open)
-                        .frame(width: si(18), height: PT.band).contentShape(Rectangle())
-                }
-                .buttonStyle(KitPressStyle())
-            }
-        }
+        KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, open: open, foldable: foldable, tap: tap) { trailing }
         .help(!foldable ? "" : searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
         .contextMenu {
             if DeskSection.source(scope) != nil {
                 Button { DeskPanels.shared.pin(.section, DeskSection.id(scope, title)) } label: {
                     Label("Keep on the desktop", systemImage: "macwindow.on.rectangle")
                 }
-            }
-        }
-    }
-
-    private func bits(_ open: Bool) -> some View {
-        HStack(spacing: PT.gapS) {
-            if let count { Text("\(count)").font(PT.caption).foregroundStyle(look.faint.color) }
-            if let lamp { KitLamp(aspect: lamp) }
-            if !open, let words {
-                Text(words).font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1)
             }
         }
     }
@@ -310,6 +287,51 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
         let all = NSEvent.modifierFlags.contains(.option)
         withAnimation(Motion.slow) {
             if all { memory.setAll(scope: scope, folded: memory.anyOpen(scope: scope)) } else { memory.toggle(key) }
+        }
+    }
+}
+
+/// A section's heading: its icon, its name on the plate, its count and lamp, a rule, and the fold chevron.
+/// The list draws this, and so does the copy held at the top while the list scrolls under it.
+struct KitFoldHead<Trailing: View>: View {
+    let title: String
+    var icon: String?
+    var count: Int?
+    var lamp: Aspect?
+    /// Said after the count while the section is folded.
+    var words: String?
+    let open: Bool
+    let foldable: Bool
+    var tap: () -> Void = {}
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: PT.gapS) {
+            Button(action: tap) {
+                KitSection(title: title, icon: icon).afterTitle(bits).contentShape(Rectangle())
+            }
+            .buttonStyle(KitPressStyle()).allowsHitTesting(foldable)
+            trailing()
+            if foldable {
+                Button(action: tap) {
+                    Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .animation(Motion.fast, value: open)
+                        .frame(width: si(18), height: PT.band).contentShape(Rectangle())
+                }
+                .buttonStyle(KitPressStyle())
+            }
+        }
+    }
+
+    private var bits: some View {
+        HStack(spacing: PT.gapS) {
+            if let count { Text("\(count)").font(PT.caption).foregroundStyle(look.faint.color) }
+            if let lamp { KitLamp(aspect: lamp) }
+            if !open, let words {
+                Text(words).font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1)
+            }
         }
     }
 }

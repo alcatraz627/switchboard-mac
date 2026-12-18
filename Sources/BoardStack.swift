@@ -13,10 +13,11 @@ extension EnvironmentValues {
 struct PlatePlan: Equatable {
     let slots: Int
     let stops: [CGFloat]
-    init(starts: [CGFloat], height: CGFloat, viewport: CGFloat) {
+    /// `lead` is the room kept between the top of the list and the first heading held there.
+    init(starts: [CGFloat], height: CGFloat, viewport: CGFloat, lead: CGFloat = 0) {
         let slots = viewport < height * 9 ? 2 : 3
         self.slots = slots
-        stops = starts.enumerated().map { $1 - CGFloat(min($0, slots - 1)) * height }
+        stops = starts.enumerated().map { $1 - lead - CGFloat(min($0, slots - 1)) * height }
     }
 
     func count(at offset: CGFloat) -> Int {
@@ -38,12 +39,21 @@ struct PlatePlan: Equatable {
 /// view moves prepared plates without feeding scroll offsets back into SwiftUI.
 final class BoardStack: NSObject {
     static let space = "switchboard.list"
+    /// Room above the first heading held at the top, so it never touches what stands over the list.
+    static var lead: CGFloat { PT.gapS }
+    /// Room under each held heading, so two of them stand apart.
+    static var apart: CGFloat { PT.gapXS }
+    /// How far the rows take to fade out as they pass under the held headings.
+    private static var fade: CGFloat { sc(8) }
     struct Entry {
         let key: String
         let title: String
         let start: CGFloat
         let lamp: Aspect?
         let height: CGFloat
+        /// Where the heading stands across the list, so the held one is drawn exactly over it.
+        var x: CGFloat = PT.gap
+        var width: CGFloat = PT.width - 2 * PT.gap
         let scope: String
         let fold: (() -> Void)?
         let open: Bool
@@ -51,14 +61,16 @@ final class BoardStack: NSObject {
         /// for every batch of rows, and most visits never scroll one to the top.
         let face: () -> Face
     }
+    /// The drawing of a held heading: the same view the list draws, with the same look.
     struct Face {
-        let label: NSAttributedString
-        let symbol: NSImage?
-        let color: NSColor
+        let view: AnyView
+        /// The controls at the heading's end, which keep working while it is held.
         let trailing: AnyView?
-        /// The icon's colour (the line colour of the space) and the band the heading stands on.
-        var tint: NSColor?
-        var fill: NSColor?
+        let look: Look
+        let line: String
+        fileprivate func dressed(_ v: some View) -> AnyView {
+            AnyView(v.environment(\.look, look).environment(\.lineSpace, line))
+        }
     }
 
     /// One heading drawn as it is once pinned to the top of a list, for a picture of it on its own.
@@ -75,7 +87,7 @@ final class BoardStack: NSObject {
     private var viewport = CGSize.zero
     private var count = -1
     /// Cuts the list off under the stopped headings, so the panel's own blur is what they sit on.
-    private let cut = CALayer()
+    private let cut = CAGradientLayer()
     private var pending = false
     weak var arrival: Arrival?
     private var deferred = false
@@ -105,6 +117,8 @@ final class BoardStack: NSObject {
             return
         }
         target.contentView.postsBoundsChangedNotifications = true
+        // a heading pushed out at the top goes behind the list's edge, never over the cards above it
+        target.clipsToBounds = true
         NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: target.contentView)
         schedule()
     }
@@ -139,8 +153,8 @@ final class BoardStack: NSObject {
         viewport = clip.bounds.size
         let anchor = ordered.indices.contains(count - 1) ? ordered[count - 1] : nil
         ordered = entries.values.sorted { $0.start < $1.start }
-        height = max(sc(22), ordered.map(\.height).max() ?? 0)
-        plan = PlatePlan(starts: ordered.map(\.start), height: height, viewport: viewport.height)
+        height = max(PT.band, ordered.map(\.height).max() ?? 0) + Self.apart
+        plan = PlatePlan(starts: ordered.map(\.start), height: height, viewport: viewport.height, lead: Self.lead)
         let size = NSSize(width: viewport.width, height: height)
         for v in earlier.values { v.removeFromSuperview() }
         earlier = [:]
@@ -182,17 +196,18 @@ final class BoardStack: NSObject {
         moved()
     }
 
-    /// Prepared once per heading. Clipping and translating these buttons never
+    /// Draws a heading and takes no clicks, so the plate under it gets them.
+    private final class Drawing: NSHostingView<AnyView> {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func accessibilityChildren() -> [Any]? { [] }
+    }
+
+    /// Prepared once per heading, the first time it is held. Moving these never
     /// changes the SwiftUI document, even when a menu replaces the first slot.
     private final class Plate: NSButton {
         let item: Entry
         let earlier: ArraySlice<Entry>
         weak var stack: BoardStack?
-        let caption: NSAttributedString
-        let symbol: NSImage?
-        let lamp: NSColor?
-        let fill: NSColor?
-        var trailingWidth: CGFloat = 0
 
         init(item: Entry, stack: BoardStack, earlier: ArraySlice<Entry> = []) {
             self.item = item
@@ -200,38 +215,36 @@ final class BoardStack: NSObject {
             self.earlier = earlier
             let title = earlier.isEmpty ? item.title : "\(earlier.count) earlier groups"
             let face = item.face()
-            let icon = earlier.isEmpty ? face.symbol : NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-            symbol = icon?.withSymbolConfiguration(.init(paletteColors: [earlier.isEmpty ? face.tint ?? .labelColor : .labelColor]))
-            fill = face.fill
-            caption = earlier.isEmpty ? face.label : NSAttributedString(string: title, attributes: [
-                .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold), .foregroundColor: NSColor.labelColor])
-            let worst = PlatePlan.worst(earlier.map(\.lamp))
-            lamp = earlier.isEmpty ? (item.lamp == nil ? nil : face.color) : earlier.first { $0.lamp == worst && worst != nil }?.face().color
-            super.init(frame: CGRect(x: 0, y: 0, width: PT.width, height: sc(22)))
+            super.init(frame: CGRect(x: 0, y: 0, width: PT.width, height: item.height))
             isBordered = false
             self.title = ""
             setAccessibilityLabel(title)
             toolTip = earlier.isEmpty ? "Back to " + title : "Go back to a group"
             target = self
             action = #selector(activatePlate)
-            if earlier.isEmpty {
-                if item.fold != nil {
-                    let b = NSButton(image: NSImage(systemSymbolName: item.open ? "chevron.down" : "chevron.right", accessibilityDescription: "Fold or open " + title)!,
-                                     target: self, action: #selector(fold))
-                    b.isBordered = false
-                    b.toolTip = "Fold or open this section. Option-click does every section of the tab."
-                    b.frame = CGRect(x: PT.width - PT.gap - si(18), y: 0, width: si(18), height: sc(22))
-                    b.autoresizingMask = [.minXMargin, .height]
-                    addSubview(b)
-                }
-                if let trailing = face.trailing {
-                    let host = NSHostingView(rootView: trailing)
-                    let size = host.fittingSize
-                    trailingWidth = size.width + sc(6)
-                    host.frame = CGRect(x: PT.width - PT.gap - si(22) - trailingWidth, y: 0, width: size.width, height: size.height)
-                    host.autoresizingMask = [.minXMargin]
-                    addSubview(host)
-                }
+            let head = earlier.isEmpty ? face.view : AnyView(KitSection(title: title, icon: "chevron.down")
+                .afterTitle(HStack { if let lamp = PlatePlan.worst(earlier.map(\.lamp)) { KitLamp(aspect: lamp) } }))
+            let drawing = Drawing(rootView: face.dressed(head.frame(width: item.width, height: item.height)))
+            drawing.frame = CGRect(x: item.x, y: 0, width: item.width, height: item.height)
+            addSubview(drawing)
+            guard earlier.isEmpty else { return }
+            let end = item.x + item.width
+            if item.fold != nil {
+                // the drawing shows the chevron; this is the part of it that takes the click
+                let b = NSButton(title: "", target: self, action: #selector(fold))
+                b.isBordered = false
+                b.isTransparent = true
+                b.setAccessibilityLabel("Fold or open " + title)
+                b.toolTip = "Fold or open this section. Option-click does every section of the tab."
+                b.frame = CGRect(x: end - si(18), y: 0, width: si(18), height: item.height)
+                addSubview(b)
+            }
+            if let trailing = face.trailing {
+                let host = NSHostingView(rootView: face.dressed(trailing))
+                let size = host.fittingSize
+                let right = end - (item.fold == nil ? 0 : si(18) + PT.gapS)
+                host.frame = CGRect(x: right - size.width, y: (item.height - size.height) / 2, width: size.width, height: size.height)
+                addSubview(host)
             }
         }
         required init?(coder: NSCoder) { fatalError() }
@@ -243,32 +256,7 @@ final class BoardStack: NSObject {
             }
             return super.hitTest(point)
         }
-        override func draw(_ dirtyRect: NSRect) {
-            if let fill {
-                fill.setFill()
-                bounds.fill()
-            }
-            let inset = earlier.isEmpty && symbol != nil ? si(17) : 0
-            if inset > 0 {
-                symbol?.draw(in: CGRect(x: PT.gap, y: bounds.midY - si(6), width: si(12), height: si(12)))
-            }
-            let width = bounds.width - 2 * PT.gap - si(36) - trailingWidth - inset
-            let size = caption.size()
-            let rect = CGRect(x: PT.gap + inset, y: (bounds.height - size.height) / 2, width: max(1,width), height: size.height)
-            caption.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            var x = rect.minX + min(width, size.width) + sc(6)
-            if let lamp {
-                lamp.setFill()
-                NSBezierPath(ovalIn: NSRect(x: x, y: bounds.midY - si(4), width: si(8), height: si(8))).fill()
-                x += si(14)
-            }
-            if !earlier.isEmpty {
-                symbol?.draw(in: CGRect(x: x, y: bounds.midY - 4, width: 10, height: 8))
-                x += 16
-            }
-            NSColor.separatorColor.setFill()
-            CGRect(x: x, y: floor(bounds.midY), width: max(0, bounds.width - x - PT.gap - si(23) - trailingWidth), height: 1).fill()
-        }
+        override func draw(_ dirtyRect: NSRect) {}
         @objc private func fold() { item.fold?() }
         @objc private func activatePlate() {
             if !earlier.isEmpty {
@@ -311,11 +299,17 @@ final class BoardStack: NSObject {
         clip.wantsLayer = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        cut.backgroundColor = .black
         var shown = clip.bounds
         shown.size.height = max(0, shown.height - covered)
         if clip.isFlipped { shown.origin.y += covered }
-        if cut.frame != shown { cut.frame = shown }
+        if cut.frame != shown {
+            cut.frame = shown
+            // rows fade out just under the held headings instead of being sliced
+            cut.colors = [CGColor.clear, CGColor.black]
+            let depth = shown.height > 0 ? min(1, Self.fade / shown.height) : 1
+            cut.startPoint = CGPoint(x: 0.5, y: clip.isFlipped ? 0 : 1)
+            cut.endPoint = CGPoint(x: 0.5, y: clip.isFlipped ? depth : 1 - depth)
+        }
         if clip.layer?.mask !== cut { clip.layer?.mask = cut }
         CATransaction.commit()
     }
@@ -362,32 +356,20 @@ final class BoardStack: NSObject {
             visible = next
         }
         // The incoming plate pushes the previous stack through the last slot.
-        let push = n >= plan.slots && n < ordered.count ? max(0, y + CGFloat(plan.slots) * height - ordered[n].start) : 0
+        let push = n >= plan.slots && n < ordered.count ? max(0, y + Self.lead + CGFloat(plan.slots) * height - ordered[n].start) : 0
         for (i, view) in visible.enumerated() {
-            let offset = CGFloat(i) * height - push
+            let offset = Self.lead + CGFloat(i) * height - push
             let top = scroll.isFlipped ? clip.frame.minY + offset : clip.frame.maxY - offset - height
             if view.frame.origin.y != top { view.setFrameOrigin(NSPoint(x: clip.frame.minX, y: top)) }
+            // the one being pushed out fades as it goes
+            let alpha = i == 0 && push > 0 ? max(0, 1 - push / (height * 0.7)) : 1
+            if view.alphaValue != alpha { view.alphaValue = alpha }
         }
-        trim(clip, CGFloat(visible.count) * height - push)
+        trim(clip, visible.isEmpty ? 0 : Self.lead + CGFloat(visible.count) * height - Self.apart - push)
     }
 }
 
-extension BoardStack.Face {
-    /// A section heading's pinned face: its icon in the line colour, its name in capitals, a count and any words.
-    static func heading(title: String, count: Int?, words: String?, icon: String?, lamp: Aspect?, look: Look, line: String,
-                        trailing: AnyView?) -> BoardStack.Face {
-        let label = NSMutableAttributedString(string: title.uppercased(), attributes: [
-            .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold),
-            .kern: 1, .foregroundColor: NSColor.labelColor])
-        let detail = [count.map(String.init), words].compactMap { $0 }.joined(separator: "  ")
-        label.append(NSAttributedString(string: "  " + detail, attributes: [
-            .font: NSFont.systemFont(ofSize: sw(11)), .foregroundColor: look.faint.ns]))
-        return .init(label: label, symbol: (icon ?? Icons.section[title]).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
-                     color: look.tone(lamp ?? .idle).ns, trailing: trailing, tint: look.line(line).ns, fill: look.pinPlate.ns)
-    }
-}
-
-/// A pinned section heading on its own, at the panel's width.
+/// A held section heading on its own, at the panel's width.
 struct KitPinnedPlate: NSViewRepresentable {
     let title: String
     var icon: String?
@@ -397,8 +379,9 @@ struct KitPinnedPlate: NSViewRepresentable {
     @Environment(\.lineSpace) private var line
 
     func makeNSView(context: Context) -> NSView {
-        let face = BoardStack.Face.heading(title: title, count: count, words: nil, icon: icon, lamp: lamp, look: look, line: line, trailing: nil)
-        return BoardStack.pinnedView(.init(key: "pinned-" + title, title: title, start: 0, lamp: lamp, height: sc(22), scope: "",
+        let face = BoardStack.Face(view: AnyView(KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, open: true, foldable: false) { EmptyView() }),
+                                   trailing: nil, look: look, line: line)
+        return BoardStack.pinnedView(.init(key: "pinned-" + title, title: title, start: 0, lamp: lamp, height: PT.band, scope: "",
                                            fold: nil, open: true, face: { face }))
     }
     func updateNSView(_ view: NSView, context: Context) {}

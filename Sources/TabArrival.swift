@@ -748,7 +748,7 @@ func probeArrival() -> [String] {
         let title = "Group \(i)"
         plates.set(.init(key: "test::" + title, title: title, start: y, lamp: i == 0 ? .stop : nil,
                          height: sc(22), scope: "test", fold: i == 0 ? nil : { folded = title }, open: true,
-                         face: { .init(label: NSAttributedString(string: title), symbol: nil, color: .red, trailing: nil) }))
+                         face: { .init(view: AnyView(Text(title)), trailing: nil, look: .signal, line: "") }))
     }
     func buttons() -> [NSButton] {
         surface.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
@@ -756,8 +756,11 @@ func probeArrival() -> [String] {
     func plate(_ i: Int) -> NSButton? { buttons().first { $0.toolTip == "Back to Group \(i)" } }
     for i in 0...4 { place(i, CGFloat(160 * i)) }
     wait(0.05)
-    check("the first return plate has no single-row chevron", buttons().count == 1 && plate(0)?.subviews.isEmpty == true)
+    check("the first return plate has no single-row chevron", buttons().count == 1 && plate(0).map { !$0.subviews.contains { $0 is NSButton } } == true)
     let clip = surface.contentView
+    check("a held heading keeps its room from the cards above the list",
+          plate(0).map { surface.isFlipped ? $0.frame.minY : surface.bounds.maxY - $0.frame.maxY }.map { $0 >= BoardStack.lead - 1 } == true
+          && surface.clipsToBounds, "\(plate(0)?.frame ?? .zero)")
     clip.scroll(to: NSPoint(x: 0, y: 730))
     wait(0.05)
     check("the native stack ends with two groups and an earlier menu",
@@ -766,7 +769,7 @@ func probeArrival() -> [String] {
     place(4, 700)
     wait(0.05)
     check("late content above the last plate preserves the reading offset", abs(clip.bounds.minY - 790) < 1 && plate(4) != nil)
-    (plate(3)?.subviews.first as? NSButton)?.performClick(nil)
+    plate(3)?.subviews.compactMap { $0 as? NSButton }.first?.performClick(nil)
     place(4, 580)
     place(5, 780)
     wait(0.05)
@@ -783,7 +786,7 @@ func probeArrival() -> [String] {
         }
         return seen
     }
-    let from = clip.bounds.minY, stop = 480 - sc(44)
+    let from = clip.bounds.minY, stop = 480 - BoardStack.lead - 2 * (sc(22) + BoardStack.apart)
     plate(3)?.performClick(nil)
     let way = passed(to: stop).filter { $0 != from }
     check(Motion.reduced || Motion.asleep ? "clicking a pinned plate goes straight back with no motion to show" : "clicking a pinned plate eases back instead of jumping",

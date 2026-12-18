@@ -27,7 +27,7 @@ All from one value, `Look.signal` (`Sources/Look.swift:61`). Each token is a dar
 | `lines` | `Look.swift:62` | 5 space line colours: claude, records, desk, mac, around |
 | `aspect` | `Look.swift:69` | clear, caution, stop, idle, changed |
 | `cautionText`, `faint` | `Look.swift:72`, `:73` | amber words on a board; the faintest text |
-| `cardFill`, `cardLine`, `cardHover`, `boardFill`, `rule`, `panelLine`, `panelTint`, `pinPlate` | `Look.swift:74` to `:84` | surfaces |
+| `cardFill`, `cardLine`, `cardHover`, `boardFill`, `rule`, `panelLine`, `panelTint` | `Look.swift:74` to `:84` | surfaces |
 | `inkPlate`, `inkFlap`, `inkFlapText`, `keycapFill`, `keycapLine`, `keycapText` | `Look.swift:81` to `:87` | dark plates, flap tiles, key pills |
 | `trackFill`, `trackRail`, `trackSleeper`, `rings` | `Look.swift:88` to `:94` | bars and gauges |
 | `PaletteToken` | `Sources/Palette.swift:9` | 18 menu colours, light values only; outside the look |
@@ -113,7 +113,7 @@ A composite is a row, card or group made of primitives.
 | `KitBoardRow` | `Kit.swift:898` | lamp, small word, state word in an aspect colour |
 | `KitCard` (`Card`) | `Kit.swift:298`, `PolicyPanel.swift:973` | plain, with head and count, board; shares one choice track width across its rows |
 | `KitSection` (`GroupHeader`) | `Kit.swift:225`, `PolicyPanel.swift:967` | plate in flow |
-| `KitPinnedPlate` | `BoardStack.swift:390` | plate pinned at the top of a list |
+| `KitPinnedPlate` | `BoardStack.swift:390` | a section heading held at the top of a list: the same drawing as `KitFoldHead` in the list, 8 below what stands over it |
 | `KitFoldSection`, `KitFold` | `KitFold.swift:158`, `:15` | open, folded, folded with words; rows under a switch |
 | `KitAside` | `KitDraft.swift:352` | closed, open |
 | `KitFocal`, `KitSummaryLine` | `Kit.swift:1055`, `:1122` | focal strip; up to four bits |
