@@ -65,6 +65,8 @@ struct PolicyItem: Identifiable, Equatable {
 
     var id: String { key }
     var isDefault: Bool { value == defaultValue }
+    /// What the setting does, in a line short enough never to wrap; nil until one is written.
+    var subtitle: String? { Names.policySubtitles[key] }
 
     /// The same setting with another value in its control, for one whose value a rule is standing in for.
     func showing(_ v: PolicyValue) -> PolicyItem {
