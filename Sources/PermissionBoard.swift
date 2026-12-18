@@ -65,13 +65,17 @@ struct PermissionBoard: View {
                     .frame(height: tallest)
                     if let opened {
                         KitRule()
-                        RuledRow(item: opened, policy: store, mark: Names.policyMark(opened.key)).id(opened.key)
+                        RuledRow(item: opened, policy: store, mark: Names.policyMark(opened.key))
                     }
                     KitRule()
                     foot
                 }
                 .foldMotion([opened != nil, asking])
             }
+        }
+        // a jump to one of these opens its row, which is what it lands on
+        .onReceive(Reveal.shared.$key) { key in
+            if let i = items.first(where: { "pol-" + $0.key == key }) { open = i.key }
         }
     }
 
@@ -213,7 +217,16 @@ func probePermissions() -> [String] {
     }
     let anywhere = [three, two, rule("gh.x", "Git and PRs", ["off", "nudge", "block"]), rule("gates.x", "Gates", ["off", "warn"]),
                     rule("model.heavy_local", "Models", ["allow", "warn"]), rule("new.x", "A group to come", ["on", "off"])]
+    // a jump to a permission opens its row under the board, which is what it lands on
+    let board = NSHostingView(rootView: PermissionBoard(read: [three, two], store: PolicyStore()).frame(width: 400).fixedSize(horizontal: false, vertical: true))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = board
+    func height() -> CGFloat { RunLoop.main.run(until: Date().addingTimeInterval(0.4)); board.layoutSubtreeIfNeeded(); return board.fittingSize.height }
+    let shut = height()
+    Reveal.shared.show("pol-x.commit")
+    let opened = height()
     return [
+        line("a jump to a permission opens its row", opened > shut + 20),
         line("a listed rule leads to the tab and section its setting is drawn in", anywhere.allSatisfy { i in
             let place = SettingRules.place(ruled(i))
             return place.tab == PolicyPart.of(i).rawValue && place.section == (PolicyPart.of(i) == .permissions && PermissionBoard.holds(i) ? "Rules" : i.group)

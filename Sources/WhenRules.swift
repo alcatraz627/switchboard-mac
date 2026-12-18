@@ -236,6 +236,8 @@ struct WhenRow: Codable, Equatable {
 
 struct WhenAnswer: Codable, Equatable {
     var value: String
+    /// The value as its setting says it, where that is not one of the choices' own names.
+    var said: String?
     var winner: String?
     var reason: String
     var next: Date?

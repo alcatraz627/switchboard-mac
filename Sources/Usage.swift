@@ -311,6 +311,7 @@ struct UsageTabView: View {
     let part: Part
     @ObservedObject var usage: UsageStore
     @ObservedObject var policy: PolicyStore
+    @ObservedObject private var rules = SettingRules.shared
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var lineSpace
     private var now: Date { policy.now }
@@ -373,7 +374,7 @@ struct UsageTabView: View {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_7d", mark: .symbol("eye"), divider: false)
-                    KitFold(isOn("ops.usage_watch_7d")) {
+                    KitFold(shows("ops.usage_watch_7d")) {
                         Group {
                             KitRule()
                             ZoneSlider(id: "claude-warn", label: "Warn at", value: $usage.warnPct, aspect: .caution)
@@ -383,7 +384,7 @@ struct UsageTabView: View {
                         policyRow("ops.usage_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
                     }
                 }
-                .foldMotion([isOn("ops.usage_watch_7d")])
+                .foldMotion([shows("ops.usage_watch_7d")])
             }
         }
         // hidden on a plan without a 5-hour limit; with no reading at all it stays, since nobody knows yet
@@ -391,14 +392,14 @@ struct UsageTabView: View {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_5h", mark: .symbol("eye"), divider: false)
-                    KitFold(isOn("ops.usage_watch_5h")) {
+                    KitFold(shows("ops.usage_watch_5h")) {
                         policyRow("ops.usage5h_amber_pct", mark: .lamp(.caution), indent: true)
                         policyRow("ops.usage5h_red_pct", mark: .lamp(.stop), indent: true)
                         policyRow("ops.usage5h_brake_pct", mark: .lamp(.stop, hold: true), indent: true)
                     }
                     policyRow("ops.usage5h_reset_resume", mark: .symbol("arrow.uturn.forward"))
                 }
-                .foldMotion([isOn("ops.usage_watch_5h")])
+                .foldMotion([shows("ops.usage_watch_5h")])
             }
         } }
         if pol("model.fable") != nil {
@@ -406,12 +407,12 @@ struct UsageTabView: View {
                 KitCard {
                     VStack(spacing: 0) {
                         policyRow("model.fable", divider: false)
-                        KitFold(isOn("model.fable")) {
+                        KitFold(shows("model.fable")) {
                             policyRow("ops.fable_warn_pct", mark: .lamp(.caution), indent: true)
                             policyRow("ops.fable_strong_pct", mark: .lamp(.caution, hold: true), indent: true)
                         }
                     }
-                    .foldMotion([isOn("model.fable")])
+                    .foldMotion([shows("model.fable")])
                 }
             }
         }
@@ -471,13 +472,13 @@ struct UsageTabView: View {
                 KitCard {
                     VStack(spacing: 0) {
                         policyRow("model.codex", divider: false)
-                        KitFold(isOn("model.codex")) {
+                        KitFold(shows("model.codex")) {
                             KitRule()
                             ZoneSlider(id: "codex-warn", label: "Warn at", value: $usage.codexWarnPct, aspect: .caution).kitRowDecor(tail: AnyView(RuledRow.blank))
                             policyRow("ops.codex_gate_pct", mark: .lamp(.stop, hold: true), indent: true)
                         }
                     }
-                    .foldMotion([isOn("model.codex")])
+                    .foldMotion([shows("model.codex")])
                 }
             }
         }
@@ -508,8 +509,8 @@ struct UsageTabView: View {
     }
 
     private func said(_ key: String) -> String { pol(key).map { PolicyWords.word($0.value) } ?? "" }
-    private var quickIsAstra: Bool { pol("review.quick_model")?.value == .text("astra") }
-    private var astraInUse: Bool { quickIsAstra || pol("review.premium_model")?.value == .text("astra") }
+    private var quickIsAstra: Bool { either("review.quick_model") { $0.value == .text("astra") } }
+    private var astraInUse: Bool { quickIsAstra || either("review.premium_model") { $0.value == .text("astra") } }
 
     // ── Thresholds ──
 
@@ -526,7 +527,7 @@ struct UsageTabView: View {
             var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn")]
             if w.id.hasPrefix("codex") { posts.append(KitPost(pct: gate, aspect: .stop, hold: true, name: "Seat stand-down")) }
             // posts stand only while their rows are shown; the bar keeps its colour either way
-            return (warn, gate, isOn("model.codex") ? posts : [])
+            return (warn, gate, shows("model.codex") ? posts : [])
         }
         if w.id == "five_hour" {
             let warn = policyNumber("ops.usage5h_amber_pct") ?? 80
@@ -535,12 +536,12 @@ struct UsageTabView: View {
             let posts = [KitPost(pct: warn, aspect: .caution, name: "Warn"),
                          KitPost(pct: danger, aspect: .stop, name: "Danger"),
                          KitPost(pct: brake, aspect: .stop, hold: true, name: "Stand down")]
-            return (warn, danger, isOn("ops.usage_watch_5h") ? posts : [])
+            return (warn, danger, shows("ops.usage_watch_5h") ? posts : [])
         }
         let warn = usage.warnPct, danger = usage.dangerPct
         var posts = [KitPost(pct: warn, aspect: .caution, name: "Warn"), KitPost(pct: danger, aspect: .stop, name: "Danger")]
         if w.id == "seven_day" { posts.append(KitPost(pct: standDown, aspect: .stop, hold: true, name: "Stand down")) }
-        return (warn, danger, isOn("ops.usage_watch_7d") ? posts : [])
+        return (warn, danger, shows("ops.usage_watch_7d") ? posts : [])
     }
 
     // ── Policy rows ──
@@ -549,9 +550,19 @@ struct UsageTabView: View {
 
     /// Whether a switch is on: a toggle at its on value, a choice at anything but block.
     private func isOn(_ key: String) -> Bool {
-        guard let item = pol(key) else { return false }
+        pol(key).map(Self.isOn) ?? false
+    }
+    private static func isOn(_ item: PolicyItem) -> Bool {
         if case .toggle(let on, _) = item.kind { return item.value == .text(on) }
         return item.value != .text("off") && item.value != .text("block")
+    }
+    /// Whether the rows under a switch are shown: while it is on, or would be without a rule. A rule that turns it off
+    /// for a while must not take the rows away, since they may have rules of their own.
+    private func shows(_ key: String) -> Bool { either(key, Self.isOn) }
+    /// Whether this is true of a setting as agents read it, or as its own switch stands.
+    private func either(_ key: String, _ test: (PolicyItem) -> Bool) -> Bool {
+        guard let item = pol(key) else { return false }
+        return test(item) || (!policy.scopeIsProject && test(rules.plain(item)))
     }
 
     /// One policy row as the Agents tab draws it, under a rule, wearing this tab's name for it and

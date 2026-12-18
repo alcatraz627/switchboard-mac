@@ -149,9 +149,10 @@ def row_for(entry, facts, now, previous=None):
     return row
 
 
-def project(row, facts, now, prior=None):
+def project(row, facts, now, prior=None, plain=None):
     """Use today's reading as a what-if until the observed reset, then leave a gap."""
     known = {k: v for k, v in facts.items() if w.observation(v, now)[1]}
+    blind = any(k not in known and (k != w.ACCOUNT or not facts.get(k)) for k in w.load_facts(row["rules"], w.facts_root()))
     end = now + 7 * w.DAY
     at = now
     slices = []
@@ -166,6 +167,11 @@ def project(row, facts, now, prior=None):
         why = a["reason"].split(" and ")[0].replace(" at ", " ")
         if why.startswith("Snoozed until"): why = "Snoozed"
         answer = dict(value=a["value"], winner=a["rule"], stale=a["stale"], reason=why)
+        if blind and a["uncertain"] and not w.advice(row["target"]):
+            # agents keep the switch's own value while a rule above cannot be judged, unless the answer is stricter
+            safe = w.safe_value(row["target"], plain, a["value"])
+            if safe != a["value"]:
+                answer = dict(value=safe, winner=None, stale=True, reason="No reading")
         if slices and slices[-1]["answer"] == answer:
             slices[-1]["end"] = stop
         else:
@@ -253,8 +259,13 @@ def readings(facts, at):
     return meters
 
 
+def resting(row, plain):
+    """What a setting falls back to: the value kept with its rules, where there is one, stands before the switch."""
+    return plain if row.get("base") is None else row["base"]
+
+
 def week_of(row, plain, facts, now, prior=None):
-    preview = project(dict(row, base=plain), facts, now, prior) if row["rules"] else []
+    preview = project(dict(row, base=resting(row, plain)), facts, now, prior, plain) if row["rules"] else []
     for part in preview:
         part["answer"]["value"] = said(part["answer"]["value"])
     return preview
@@ -265,9 +276,13 @@ def read_settings(doc, registry, path, facts, now, prior):
     entries = []
     for target, plain in plain_values(path, registry, now).items():
         row = rows.get(target, {"id": "setting." + target, "target": target, "rules": []})
-        rules = [dict(display_rule(r), value=said(r["value"])) for r in row["rules"]]
+        # a rule written by hand can ask for more than the app can draw; it is shown working and left alone
+        try:
+            rules, locked = [dict(display_rule(r), value=said(r["value"])) for r in row["rules"]], False
+        except w.Invalid:
+            rules, locked = [], True
         item = registry[target]
-        entries.append(dict(target=target, label=item["label"], group=item.get("group", ""), unit=item.get("unit", ""), plain=said(plain), rules=rules,
+        entries.append(dict(target=target, label=item["label"], group=item.get("group", ""), unit=item.get("unit", ""), plain=said(resting(row, plain)), rules=rules, locked=locked,
                             options=item.get("options") or (["allow", "block"] if item["type"] == "bool" else None),
                             snooze=pause(row.get("snooze")), preview=week_of(row, plain, facts, now, prior.get(row["id"]))))
     return dict(version=1, revision=doc["revision"], settings=entries, account=w.signed_in(), readings=readings(facts, now))
@@ -277,7 +292,10 @@ def setting_row(entry, registry, facts, now, before):
     target = entry["target"]
     w.require(target in registry and setting(target), "Rules are not available for this setting")
     rules = {r["id"]: r for r in before.get("rules", [])}
-    row = w.prepare_row({"id": before.get("id", "setting." + target), "target": target, "scope": "global"}, registry)
+    for rule in rules.values():
+        display_rule(rule)      # refuses to write over one the app could not show
+    row = w.prepare_row({"id": before.get("id", "setting." + target), "target": target, "scope": "global",
+                         **({"base": before["base"]} if before.get("base") is not None else {})}, registry)
     row["rules"] = [rule_for(r, target, facts, now, rules.get(r["id"]), registry) for r in entry["rules"]]
     w.require(len(row["rules"]) <= 16 and len({r["id"] for r in row["rules"]}) == len(row["rules"]),
               "Choose at most 16 distinct rules")
@@ -304,7 +322,7 @@ def apply_settings(doc, data, registry, facts, now):
     kept = [r for r in doc["rows"] if not mine(r)]
     for target, entry in entries.items():
         row = setting_row(entry, registry, facts, now, old.get(target, {}))
-        if row["rules"]:
+        if row["rules"] or "base" in row:
             kept.append(row)
     w.require(len({r["id"] for r in kept}) == len(kept) <= 256, "Check for duplicate row IDs")
     doc["rows"] = kept
@@ -336,7 +354,8 @@ def run_settings(command, path, now):
 
 
 def run(command):
-    path, now = w.root(), w.clock()
+    # whole seconds, as the policy command counts them, so a read in the same second as a save already sees it
+    path, now = w.root(), int(w.clock())
     if command in ("settings", "settings-preview", "settings-apply"):
         return run_settings(command, path, now)
     data = json.load(sys.stdin) if command != "list" else None

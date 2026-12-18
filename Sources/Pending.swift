@@ -2,11 +2,13 @@ import SwiftUI
 
 struct PendingEdit: Identifiable {
     let id, tab, section, name, old, new: String
+    /// The row a jump lands on, where that is not the change's own name.
+    var row: String?
     let drop: () -> Void
     var line: String { name+": "+old+" → "+new }
     func visit() {
         if !section.isEmpty { FoldMemory.shared.reveal(FoldMemory.key(tab,section)) }
-        PolicyStatusController.current?.reveal(tab:tab,key:id)
+        PolicyStatusController.current?.reveal(tab:tab,key:row ?? id)
     }
 }
 
@@ -64,7 +66,7 @@ extension Drafts {
                 return all+(row.snooze.map { " asleep until "+whenTime($0.until) } ?? "")
             }
             let place = SettingRules.place(saved)
-            out.append(PendingEdit(id:place.row,tab:place.tab,section:place.section,name:SettingRules.title(saved),old:words(saved.row),new:words(next)) {
+            out.append(PendingEdit(id:"rules-"+key,tab:place.tab,section:place.section,name:SettingRules.title(saved),old:words(saved.row),new:words(next),row:place.row) {
                 self.discardRules(key)
             })
         }
@@ -74,7 +76,7 @@ extension Drafts {
                       "keepwarm.band_from_hour":"Return window starts","keepwarm.band_to_hour":"Return window ends","away.finish":"Finish own work when away","away.halt_wakes":"Wakes after leaving"]
         for key in values.keys.sorted() {
             guard let v = values[key] else { continue }
-            let item = policy.everywhere.first { $0.key == key }
+            let item = policy.everywhere.first { $0.key == key }.map(SettingRules.shared.plain)
             let tab = Self.isPace(key) ? "pace" : key.hasPrefix("ops.") ? "appetite" : "keepwarm"
             let group = tab == "pace" ? "" : tab == "appetite" ? "How they work" : key.hasPrefix("away.") ? "When you leave" :
                 key.hasPrefix("keepwarm.band_") ? "Chance you return" : "Pings"

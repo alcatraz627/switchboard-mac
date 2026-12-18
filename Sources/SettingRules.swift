@@ -11,6 +11,8 @@ struct RuledSetting: Codable {
     var options: [String]?
     var plain: String?
     var rules: [WhenRule]
+    /// It has rules written by hand that this editor cannot draw. They work, and are changed where they were made.
+    var locked: Bool?
     var snooze: WhenPause?
     var preview: [WhenSlice]
     var worded: [WhenSlice] { preview.map { SettingRules.worded($0, target) } }
@@ -110,7 +112,7 @@ final class SettingRules: ObservableObject {
 
     /// The setting with the owner's own value, where a rule makes agents read another.
     func plain(_ item: PolicyItem) -> PolicyItem {
-        guard let s = settings[item.key], !s.rules.isEmpty, let text = s.plain else { return item }
+        guard let s = settings[item.key], !s.rules.isEmpty || s.locked == true, let text = s.plain else { return item }
         return item.showing(Double(text).map(PolicyValue.number) ?? .text(text))
     }
 
@@ -179,10 +181,10 @@ final class SettingRules: ObservableObject {
         }
     }
 
-    /// A slice with its value as the setting's own row says it: "80%", "Off", "Blocked".
+    /// A slice that also says its value as the setting's own row does: "80%", "Off", "Blocked".
     static func worded(_ slice: WhenSlice, _ target: String) -> WhenSlice {
         var s = slice
-        s.answer.value = word(s.answer.value, target)
+        s.answer.said = word(s.answer.value, target)
         // the engine names an account by the email saved in the rule; the owner's short name reads better
         for (id, short) in WhenAccount.short {
             if let email = shared.accounts.first(where: { $0.id == id })?.name { s.answer.reason = s.answer.reason.replacingOccurrences(of: email, with: short) }
@@ -234,23 +236,37 @@ struct RuledRow: View {
     }
 
     var body: some View {
-        if let saved = rules.settings[item.key], !policy.scopeIsProject {
-            let row = drafts.rules(item.key) ?? saved.row
+        // a row that waits for Apply always writes for everywhere, whichever repository Permissions is showing
+        if let saved = rules.settings[item.key], draft != nil || !policy.scopeIsProject {
+            let row = Self.tried(item.key, saved, drafts)
             let engine = SettingRules.Engine(store: rules, target: item.key)
             VStack(spacing: 0) {
                 usual(rules.plain(item))
-                    .kitRowDecor(mark: mark, indent: indent, detail: detail(row, engine), tail: AnyView(chevron), click: toggle)
-                if open {
+                    .kitRowDecor(mark: mark, indent: indent, detail: saved.locked == true ? told(saved.worded.first?.answer, saved.row) : detail(row, engine),
+                                  tail: saved.locked == true ? AnyView(Self.blank) : AnyView(chevron), click: saved.locked == true ? nil : toggle)
+                if open, saved.locked != true {
                     KitRule()
-                    WhenControl(row: Binding(get: { drafts.rules(item.key) ?? saved.row }, set: { drafts.setRules(item.key, $0, stored: saved.row) }),
+                    WhenControl(row: Binding(get: { Self.tried(item.key, saved, drafts) }, set: { drafts.setRules(item.key, $0, stored: saved.row) }),
                                 key: "when-" + item.key, choices: choices, number: number, engine: engine, now: policy.now,
                                 editing: Self.startOpen == item.key ? row.rules.first.map { $0.id + "-0" } : nil)
                         .transition(Motion.arrive)
                 }
             }
+            .revealFlash(Self.place(item.key, draft)).id(Self.place(item.key, draft))
         } else {
             usual(item).kitRowDecor(mark: mark, indent: indent, tail: AnyView(Self.blank))
+                .revealFlash(Self.place(item.key, draft)).id(Self.place(item.key, draft))
         }
+    }
+
+    /// The name a jump finds this row by.
+    private static func place(_ key: String, _ draft: String?) -> String { (draft == nil ? "pol-" : "draft-") + key }
+
+    /// The rules being tried over the plain value being tried, so the week shows what Apply would save.
+    static func tried(_ key: String, _ saved: RuledSetting, _ drafts: Drafts) -> WhenRow {
+        var row = drafts.rules(key) ?? saved.row
+        if let v = drafts.values[key] { row.base = v.cli }
+        return row
     }
 
     @ViewBuilder private func usual(_ item: PolicyItem) -> some View {
@@ -274,11 +290,13 @@ struct RuledRow: View {
 
     private func detail(_ row: WhenRow, _ engine: SettingRules.Engine) -> String? {
         guard !row.rules.isEmpty else { return nil }
-        guard let a = engine.preview(row, at: policy.now).first?.answer, a.winner != nil else {
-            let on = row.rules.filter(\.enabled).count
-            return on == 0 ? "Rules off" : on == 1 ? "1 rule, waiting" : "\(on) rules, waiting"
-        }
-        return ["Now " + a.value, row.why(a, at: policy.now), a.next.map { "until " + whenTime($0) }].compactMap { $0 }.joined(separator: " · ")
+        let on = row.rules.filter(\.enabled).count
+        return told(engine.preview(row, at: policy.now).first?.answer, row) ?? (on == 0 ? "Rules off" : on == 1 ? "1 rule, waiting" : "\(on) rules, waiting")
+    }
+
+    private func told(_ answer: WhenAnswer?, _ row: WhenRow) -> String? {
+        guard let a = answer, a.winner != nil else { return nil }
+        return ["Now " + (a.said ?? a.value), row.why(a, at: policy.now), a.next.map { "until " + whenTime($0) }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var number: WhenNumber? {

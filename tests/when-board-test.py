@@ -112,6 +112,48 @@ ok("and taking it off gives the permission back", code == 0 and agent_reads("git
 code, doc = board("settings-apply", saved(doc, WATCH, []), AT + 220)
 ok("taking the last rule off gives the setting back to its switch", code == 0 and agent_reads(WATCH, AT + 221) == "off", doc)
 
+
+
+def by_hand(target, rules, at, base=None):
+    """A row as the engine's own command writes it, outside the app."""
+    doc = json.load(open(ROOT + "/when.json"))
+    doc["rows"] = [r for r in doc["rows"] if r["target"] != target]
+    if rules is not None:
+        doc["rows"].append({"id": "hand." + target, "target": target, "scope": "global", "rules": rules, **({"base": base} if base else {})})
+    doc["revision"] += 1
+    with open(ROOT + "/when.json", "w") as f:
+        json.dump(doc, f)
+    os.remove(ROOT + "/when.answers.json")
+    tick(at)
+
+
+def setting(doc, target):
+    return next(s for s in doc["settings"] if s["target"] == target)
+
+
+by_hand("git.push", [rule("x", "allow", work)], AT + 230, "block")
+code, doc = board("settings", at=AT + 231)
+ok("a fallback kept with the rules is the plain value shown", code == 0 and setting(doc, "git.push")["plain"] == "block", doc)
+code, doc = board("settings-apply", saved(doc, "git.push", [dict(rule("x", "allow", work), enabled=False)]), AT + 231)
+ok("and turning its exception off leaves the block standing", code == 0 and agent_reads("git.push", AT + 232) == "block", agent_reads("git.push", AT + 232))
+code, doc = board("settings-apply", saved(doc, "git.push", []), AT + 233)
+ok("so does taking the exception away", code == 0 and agent_reads("git.push", AT + 234) == "block", agent_reads("git.push", AT + 234))
+
+full = {"id": "full", "enabled": True, "value": "block", "when": {"all": [{"meter": {"id": "codex.week", "gt": 80}}]}}
+with open(ROOT + "/policy.json", "w") as f:
+    json.dump({"global": {"git.push": {"value": "block"}, WATCH: {"value": "off"}}, "projects": {}}, f)
+by_hand("git.push", [full, {"id": "open", "enabled": True, "value": "allow"}], AT + 240)
+code, doc = board("settings", at=AT + 240)
+now = setting(doc, "git.push")["preview"][0]["answer"]["value"]
+ok("with no reading for the first rule, the week shows what agents read", now == agent_reads("git.push", AT + 241) == "block", (now, agent_reads("git.push", AT + 241)))
+
+by_hand("git.push", [{"id": "later", "enabled": True, "value": "block", "when": {"all": [{"from": AT}]}}], AT + 250)
+code, doc = board("settings", at=AT + 250)
+ok("a rule the app cannot draw is marked, and every other setting still loads", code == 0 and setting(doc, "git.push")["locked"]
+   and setting(doc, "git.push")["preview"][0]["answer"]["value"] == "block" and len(setting(doc, "ops.usage5h_amber_pct")["rules"]) == 1, doc)
+ok("and is not written over", board("settings-apply", saved(doc, "git.push", []), AT + 251)[0] == 2)
+by_hand("git.push", None, AT + 252)
+
 entry = {"id": "t1", "target": "appetite.claude.fable", "scope": "global", "about": "Fable", "words": "", "base": "usual",
          "rules": [rule("home", "less", {"is": "org-home", "name": "Home"})]}
 code, whole = board("list", at=AT + 230)

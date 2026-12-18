@@ -44,7 +44,7 @@ final class Drafts: ObservableObject {
     @Published private var settings: [String: WhenRow] = [:]
     func rules(_ key: String) -> WhenRow? { settings[key].map { r in WhenRow(base: SettingRules.shared.settings[key]?.plain ?? r.base, rules: r.rules, snooze: r.snooze) } }
     func setRules(_ key: String, _ row: WhenRow, stored: WhenRow) {
-        touched("pol-"+key)
+        touched("rules-"+key)
         settings[key] = row.rules == stored.rules && row.snooze == stored.snooze ? nil : row
     }
     func discardRules(_ key: String) { settings[key] = nil }
@@ -515,6 +515,32 @@ func probeDrafts(paceOnly: Bool = false) -> [String] {
         d.set(due, .number(40), stored: value(due))
         wait { d.batches == 0 }
         check("a change made while one is being saved is not lost", d.values[due] == .number(40) && stored(due) == "45")
+        d.reset()
+
+        // a rule and a new plain value waiting together on one setting
+        let rules = SettingRules.shared
+        func read() { var back = false; rules.reload { back = true }; wait { back } }
+        read()
+        let always = WhenRule(id: "always", name: nil, enabled: true, value: "30", when: WhenTerm(all: []))
+        if let s = rules.settings[due] { d.setRules(due, WhenRow(base: s.plain ?? "", rules: [always], snooze: nil), stored: s.row) }
+        d.apply(store)
+        wait { d.changed.isEmpty && d.batches == 0 || store.failures[Drafts.row] != nil }
+        read()
+        ready = false; store.reload { ready = true }; wait { ready }
+        if let s = rules.settings[due], let item = store.everywhere.first(where: { $0.key == due }) {
+            let answer = s.worded.first?.answer
+            check("a rule's answer keeps its own name for the week chart and says it with its unit", answer?.value == "30" && answer?.said == "30m", "\(answer as Any)")
+            check("under a rule the row still shows the owner's own value", item.value == .number(30) && rules.plain(item).value == .number(45), "\(item.value)")
+            var off = always
+            off.enabled = false
+            d.setRules(due, WhenRow(base: "45", rules: [off], snooze: nil), stored: s.row)
+            d.set(due, .number(40), stored: rules.plain(item).value)
+            let waiting = d.pending(store)
+            check("a rule and a plain value waiting on one setting are two changes, the newest named", waiting.count == 2 && Set(waiting.map(\.id)).count == 2
+                  && d.latest(in: waiting)?.id == "draft-" + due, waiting.map(\.line).joined(separator: " / "))
+            check("the plain change starts from the owner's value, not the rule's", waiting.first { $0.id == "draft-" + due }?.old == "45 m", waiting.map(\.line).joined(separator: " / "))
+            check("and the week is tried over the value being tried", RuledRow.tried(due, s, d).base == "40")
+        } else { check("a rule on Keep-warm is saved", false, store.failures[Drafts.row] ?? "") }
         d.reset()
 
     }

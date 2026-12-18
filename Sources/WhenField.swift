@@ -248,7 +248,7 @@ struct WhenWeek: View, Equatable {
         let tone = KitLean.tone(s.answer.value, look, space).color
         return HStack(spacing: sc(5)) {
             Image(systemName: c.icon).font(.sbIcon(9, weight: .bold)).foregroundStyle(tone).frame(width: sc(16))
-            Text(c.name).fontWeight(.semibold)
+            Text(s.answer.said ?? c.name).fontWeight(.semibold)
             if let why = why(s.answer) { Text(why).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
             Spacer(minLength: sc(6))
             Text(hovered ? whenTime(s.start) + " – " + whenTime(s.end) : s.answer.next.map { "until " + whenTime($0) } ?? (s.answer.checking ? "" : "All week"))
@@ -308,8 +308,8 @@ private struct WeekLanes: View, Equatable {
                 ctx.fill(band, with: .color(look.cardFill.color))
                 ctx.fill(band, with: .color(tone.opacity(on ? 0.62 : dim ? 0.14 : usual ? 0.2 : 0.38)))
                 if on { ctx.stroke(band, with: .color(tone), lineWidth: 1) }
-                guard !usual, let k = values.firstIndex(of: s.answer.value) else { continue }
-                let word = ctx.resolve(Text(names[k]).font(.sb(10, weight: .medium)).foregroundColor(.primary.opacity(dim ? 0.5 : 1)))
+                guard !usual, let name = s.answer.said ?? values.firstIndex(of: s.answer.value).map({ names[$0] }) else { continue }
+                let word = ctx.resolve(Text(name).font(.sb(10, weight: .medium)).foregroundColor(.primary.opacity(dim ? 0.5 : 1)))
                 if word.measure(in: size).width + 8 < box.width { ctx.draw(word, at: CGPoint(x: box.midX, y: box.midY)) }
             }
             if let reset, reset > start, reset < end {
