@@ -61,6 +61,9 @@ final class BoardStack: NSObject {
         var fill: NSColor?
     }
 
+    /// One heading drawn as it is once pinned to the top of a list, for a picture of it on its own.
+    static func pinnedView(_ item: Entry) -> NSView { Plate(item: item, stack: BoardStack()) }
+
     private weak var scroll: NSScrollView?
     private var entries = [String: Entry]()
     private var ordered = [Entry]()
@@ -366,6 +369,38 @@ final class BoardStack: NSObject {
         }
         trim(clip, CGFloat(visible.count) * height - push)
     }
+}
+
+extension BoardStack.Face {
+    /// A section heading's pinned face: its icon in the line colour, its name in capitals, a count and any words.
+    static func heading(title: String, count: Int?, words: String?, icon: String?, lamp: Aspect?, look: Look, line: String,
+                        trailing: AnyView?) -> BoardStack.Face {
+        let label = NSMutableAttributedString(string: title.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold),
+            .kern: 1, .foregroundColor: NSColor.labelColor])
+        let detail = [count.map(String.init), words].compactMap { $0 }.joined(separator: "  ")
+        label.append(NSAttributedString(string: "  " + detail, attributes: [
+            .font: NSFont.systemFont(ofSize: sw(11)), .foregroundColor: look.faint.ns]))
+        return .init(label: label, symbol: (icon ?? Icons.section[title]).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
+                     color: look.tone(lamp ?? .idle).ns, trailing: trailing, tint: look.line(line).ns, fill: look.pinPlate.ns)
+    }
+}
+
+/// A pinned section heading on its own, at the panel's width.
+struct KitPinnedPlate: NSViewRepresentable {
+    let title: String
+    var icon: String?
+    var count: Int?
+    var lamp: Aspect?
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var line
+
+    func makeNSView(context: Context) -> NSView {
+        let face = BoardStack.Face.heading(title: title, count: count, words: nil, icon: icon, lamp: lamp, look: look, line: line, trailing: nil)
+        return BoardStack.pinnedView(.init(key: "pinned-" + title, title: title, start: 0, lamp: lamp, height: sc(22), scope: "",
+                                           fold: nil, open: true, face: { face }))
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 struct BoardAttachment: NSViewRepresentable {

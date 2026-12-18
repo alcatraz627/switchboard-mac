@@ -163,7 +163,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     var words: String?
     let trailing: Trailing
     let content: () -> Content
-    private var gap: CGFloat = 5
+    private var gap: CGFloat = PT.gapXS
 
     @Environment(\.foldScope) private var scope
     @Environment(\.foldSearching) private var searching
@@ -209,17 +209,9 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                         let title = title, scope = scope, key = stamp.key, searching = searching
                         let count = count, words = words, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
                         let face: () -> BoardStack.Face = {
-                            let label = NSMutableAttributedString(string: title.uppercased(), attributes: [
-                                .font: NSFont.systemFont(ofSize: sw(11), weight: .semibold),
-                                .kern: 1, .foregroundColor: NSColor.labelColor])
-                            let detail = [count.map(String.init), open ? nil : words].compactMap { $0 }.joined(separator: "  ")
-                            label.append(NSAttributedString(string: "  " + detail, attributes: [
-                                .font: NSFont.systemFont(ofSize: sw(11)), .foregroundColor: look.faint.ns]))
-                            return .init(label: label, symbol: (icon ?? Icons.section[title]).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) },
-                                         color: look.tone(lamp ?? .idle).ns,
-                                         trailing: Trailing.self == EmptyView.self ? nil :
-                                            AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)),
-                                         tint: look.line(line).ns, fill: look.pinPlate.ns)
+                            .heading(title: title, count: count, words: open ? nil : words, icon: icon, lamp: lamp, look: look, line: line,
+                                     trailing: Trailing.self == EmptyView.self ? nil :
+                                        AnyView(trailing.environment(\.lineSpace, line).environment(\.look, look)))
                         }
                         let fold: () -> Void = {
                             guard !searching else { return }
@@ -271,7 +263,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     private func plate(_ open: Bool) -> some View {
-        HStack(spacing: sc(6)) {
+        HStack(spacing: PT.gapS) {
             Button(action: tap) {
                 KitSection(title: title, icon: icon).afterTitle(bits(open)).contentShape(Rectangle())
             }
@@ -282,7 +274,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                     Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary)
                         .rotationEffect(.degrees(open ? 90 : 0))
                         .animation(Motion.fast, value: open)
-                        .frame(width: si(18), height: sc(22)).contentShape(Rectangle())
+                        .frame(width: si(18), height: PT.band).contentShape(Rectangle())
                 }
                 .buttonStyle(KitPressStyle())
             }
@@ -298,7 +290,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     private func bits(_ open: Bool) -> some View {
-        HStack(spacing: sc(6)) {
+        HStack(spacing: PT.gapS) {
             if let count { Text("\(count)").font(PT.caption).foregroundStyle(look.faint.color) }
             if let lamp { KitLamp(aspect: lamp) }
             if !open, let words {
