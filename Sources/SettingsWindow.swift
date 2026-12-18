@@ -73,6 +73,7 @@ struct SettingsPageInfo: Identifiable {
         .init(id: "tabs", title: "Tabs", icon: "square.grid.2x2", tint: .indigo),
         .init(id: "hover", title: "Hover card", icon: "rectangle.on.rectangle", tint: .purple),
         .init(id: "desk", title: "Notes and timers", icon: "note.text", tint: .orange),
+        .init(id: "design", title: "Design system", icon: "paintpalette", tint: .pink),
     ]
 }
 

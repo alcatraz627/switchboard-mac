@@ -2600,7 +2600,7 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     if tab == "settings-window" { SettingsWindowView.pageOverride = SettingsTabView.sectionOverride ?? "general" }
     let listed = concerns.filter { $0.id != "approvals" && $0.id != "settings" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
     let root: AnyView = tab == "settings-window"
-        ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: 900))
+        ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: argAfter("--window-height").flatMap { Double($0) }.map { CGFloat($0) } ?? 900))
         : tab == "scopes"
         ? AnyView(VStack(alignment: .leading, spacing: 0) {
               ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {} }
