@@ -350,16 +350,13 @@ A file that cannot be read shows a red line naming it. A line in a file that doe
 
 ### Queue
 
-Answers: what is lined up to happen later?
-
-Four sections. The footer says "A cron duty whose session has ended cannot fire; those sort first."
+Answers: what is waiting on someone?
 
 | Section | What it lists | Source |
 |---|---|---|
-| Scheduled | One-shot and recurring scheduled jobs, tagged "recurring" or "at" a time | `~/.claude/scheduled/registry.json`. Opens to when, what it is about, the command and the launchd label. Copy copies `bash ~/.claude/scripts/schedule/schedule.sh list` |
-| Cron duties | Duties armed by Claude sessions | `~/.claude/cron-duties/*.json`. A duty whose session has ended cannot fire; it is struck through, tagged "session ended", and sorts first. One tied to no session is treated as live |
-| Deploy queue | Deploys running, then pending (up to 50 of each), then the last five done | `~/.claude/deployq`. Missing folder reads "~/.claude/deployq is not there" |
-| Open proposals | The same open proposals as the Ledger | `~/.claude/proposals.jsonl` |
+| Frontdesk | Your cards, those waiting on you and unsorted first, then by how far along they are. A card's line gives its stage, project and agent; the age is at the right. Answered and done cards fold into one row each | `desk list --all --json` |
+| Between agents | Questions and requests one agent sent another that have no answer yet. Nothing here waits on you. Older than a day folds into one row | `claude-ipc asks --all --json` |
+| Deploy queue | Deploys running or pending (up to 50 of each), and those done in the last day. The section leaves when there are none | `~/.claude/deployq`. A missing folder reads "~/.claude/deployq is not there" |
 
 Everything here is read-only apart from the copy buttons.
 

@@ -7,9 +7,9 @@ import AppKit
 
 /// One row that stands for many old ones: its name says how many, and opening it lists them.
 func foldRow(_ entries: [CatalogEntry], named: String, tag: String, limit: Int = 40) -> CatalogEntry {
-    var details = entries.prefix(limit).map { ($0.name, $0.tag ?? "") }
-    if entries.count > limit { details.append(("", "and \(entries.count - limit) more")) }
-    return CatalogEntry(name: named, summary: "", details: details, tag: tag)
+    var details = entries.prefix(limit).map { ($0.name, [$0.tag, $0.when].compactMap { $0 }.joined(separator: " · ")) }
+    if entries.count > limit { details.append(("and \(entries.count - limit) more", "")) }
+    return CatalogEntry(name: named, summary: "", details: details, tag: tag, folds: true)
 }
 
 private func ageWords(_ seconds: Double) -> String {
@@ -49,41 +49,65 @@ enum FrontdeskRecords {
         return rows(cards, now: Date())
     }
 
-    /// Cards still in play first (with an agent, then unsorted, then drafts), and
-    /// everything answered or closed folded into one row.
+    /// Where a card is, in frontdesk's own words, in the order the owner acts on them. An answer the owner has
+    /// and a card that is done fold; a stage this list does not know stays in view.
+    private static let stages: [(id: String, word: String)] = [
+        ("gated", "Waiting on you"), ("unsorted", "Unsorted"), ("working", "Working"),
+        ("seen", "Seen"), ("sent", "Sent"), ("waiting", "No agent yet"),
+        ("pulled", "Its session left"), ("blocked", "Cannot be sent"), ("draft", "Draft"),
+    ]
+    private static let kinds = ["task": "checklist", "note": "note.text", "ask": "questionmark.bubble",
+                                "steer": "arrow.triangle.turn.up.right.diamond", "side": "arrow.triangle.branch"]
+
     static func rows(_ cards: [[String: Any]], now: Date) -> [CatalogEntry] {
-        let rank = ["waiting": 0, "seen": 1, "unsorted": 2, "draft": 3]
-        var live: [(Int, Double, CatalogEntry)] = [], done: [CatalogEntry] = []
+        var live: [(Int, Double, CatalogEntry)] = [], answered: [CatalogEntry] = [], done: [CatalogEntry] = []
         for c in cards {
             let stage = (c["stage"] as? String) ?? (c["state"] as? String) ?? "?"
             let text = ((c["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            // a markdown heading's hashes are formatting, not part of the title
-            let first = (text.split(separator: "\n").first.map(String.init) ?? "(empty card)")
-                .replacingOccurrences(of: #"^#+\s*"#, with: "", options: .regularExpression)
             let ref = (c["ref"] as? Int).map { "FD-\($0)" } ?? ((c["id"] as? String).map { String($0.prefix(8)) } ?? "?")
             let updated = (c["updated"] as? Double) ?? (c["created"] as? Double) ?? 0
-            let age = updated > 0 ? ageWords(now.timeIntervalSince1970 - updated) : ""
-            let who = ((c["routedTo"] as? String) ?? (c["session"] as? String)).map(ipcName)
-            var details: [(String, String)] = [("Card", text.isEmpty ? "(empty)" : text), ("Stage", stage)]
-            if let who { details.append(("With", who)) }
-            if let p = c["project"] as? String { details.append(("Project", abbreviateHome(p))) }
+            let age = updated > 0 ? ageWords(now.timeIntervalSince1970 - updated) : nil
+            // a card sent to a place is already named by that place
+            let who = (c["routedTo"] as? String).flatMap { $0.hasPrefix("proj:") ? nil : $0 } ?? (c["session"] as? String)
+            let project = c["project"] as? String
+            var facts: [(String, String)] = [("Card", text.isEmpty ? "(empty)" : text)]
+            if let project { facts.append(("Project", abbreviateHome(project))) }
+            if let who { facts.append(("Agent", who)) }
+            if let lane = c["lane"] as? String { facts.append(("Model", lane)) }
+            facts.append(("Number", ref))
             let show = "desk show \(ref)"
-            let e = CatalogEntry(name: String(first.prefix(90)), summary: text, details: details,
-                                 tag: [ref, Self.word(stage), who, age].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+            let place = project.map { ($0 as NSString).lastPathComponent }
+            var e = CatalogEntry(name: title(text), id: ref, summary: text, details: facts,
+                                 tag: [self.word(stage), place, who == place ? nil : who].compactMap { $0 }.joined(separator: " · "),
                                  actions: [copyButton("Copy", text, "Copy the card's text"),
                                            copyButton("Command", show, "Copy: \(show)")])
-            if let r = rank[stage] { live.append((r, -updated, e)) } else { done.append(e) }
+            e.when = age
+            e.icon = kinds[(c["verb"] as? String) ?? ""] ?? "tray"
+            switch stage {
+            case "answered": answered.append(e)
+            case "done", "closed", "expired": done.append(e)
+            default: live.append((stages.firstIndex { $0.id == stage } ?? stages.count, -updated, e))
+            }
         }
-        let open = live.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
-        return done.isEmpty ? open : open + [foldRow(done, named: "\(done.count) answered or closed", tag: "settled")]
+        var out = live.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
+        if !answered.isEmpty { out.append(foldRow(answered, named: "\(answered.count) answered", tag: "still open on Frontdesk")) }
+        if !done.isEmpty { out.append(foldRow(done, named: "\(done.count) done", tag: "")) }
+        return out
     }
 
-    static func word(_ stage: String) -> String {
-        ["waiting": "with an agent", "seen": "seen", "unsorted": "unsorted", "draft": "draft"][stage] ?? stage
+    static func word(_ stage: String) -> String { stages.first { $0.id == stage }?.word ?? stage.capitalized }
+
+    /// A card's first line as a title: no list dash, heading marks, picture link or "[via …]" note, cut at a word.
+    static func title(_ text: String) -> String {
+        let first = text.split(separator: "\n").map(String.init).first { !$0.hasPrefix("![") } ?? (text.isEmpty ? "(empty card)" : "Picture")
+        let bare = first.replacingOccurrences(of: #"^\s*(#+|[-*•])\s*|^\[via [^\]]+\]\s*"#, with: "", options: .regularExpression)
+        // an address keeps its own case
+        let word = bare.prefix { $0 != " " }
+        return Catalog.clipped(word.contains("://") ? bare : bare.prefix(1).uppercased() + bare.dropFirst(), 62)
     }
 }
 
-// ── Agent asks: claude-ipc questions still waiting for an answer ────────────
+// ── Between agents: claude-ipc questions still waiting for an answer ────────
 
 enum IpcRecords {
     static func read() throws -> [CatalogEntry] {
@@ -108,11 +132,14 @@ enum IpcRecords {
             guard age < 86_400 else { old[to, default: 0] += 1; continue }
             let id = (a["corr_id"] as? String) ?? "?"
             let show = "claude-ipc show \(id)"
-            var details: [(String, String)] = [("From", from), ("To", to), ("Kind", (a["kind"] as? String) ?? "?")]
-            if let p = a["project_cwd"] as? String { details.append(("Project", abbreviateHome(p))) }
+            let query = (a["kind"] as? String) == "query", project = a["project_cwd"] as? String
+            var details: [(String, String)] = []
+            if let project { details.append(("Project", abbreviateHome(project))) }
             details.append(("Message", id))
-            fresh.append((age, CatalogEntry(name: "\(from) → \(to)", summary: "", details: details,
-                                            tag: [(a["kind"] as? String) ?? "ask", ageWords(age)].joined(separator: " · "),
+            fresh.append((age, CatalogEntry(name: "\(from) → \(to)", id: id, summary: "", details: details,
+                                            tag: [query ? "Question" : "Request", project.map { ($0 as NSString).lastPathComponent }]
+                                                .compactMap { $0 }.joined(separator: " · "),
+                                            when: ageWords(age), icon: query ? "questionmark.bubble" : "arrow.right.circle",
                                             actions: [copyButton("Command", show, "Copy: \(show)")])))
         }
         let out = fresh.sorted { $0.0 < $1.0 }.map { $0.1 }
@@ -136,22 +163,28 @@ func probeRecords() -> [String] {
         ["ref": 1, "text": "Draft idea\nmore", "stage": "draft", "updated": 1_999_000.0],
         ["ref": 2, "text": "Fix the build", "stage": "waiting", "routedTo": "sb", "updated": 1_990_000.0],
         ["ref": 3, "text": "Old thing", "stage": "answered", "updated": 1_000_000.0],
+        ["ref": 4, "text": "- being built\nnow", "stage": "working", "updated": 1_980_000.0],
+        ["ref": 5, "text": "Say yes", "stage": "gated", "updated": 1_000_000.0],
     ]
     let rows = FrontdeskRecords.rows(cards, now: now)
-    check("a card with an agent comes before a draft", rows.map(\.name) == ["Fix the build", "Draft idea", "1 answered or closed"],
+    check("what waits on the owner leads, then work under way, and only answers fold",
+          rows.map(\.name) == ["Say yes", "Being built", "Fix the build", "Draft idea", "1 answered"],
           rows.map(\.name).joined(separator: ","))
     check("a card's row offers its text and its desk command to copy",
           rows.first?.actions.map(\.label) == ["Copy", "Command"]
-          && rows.first?.actions.last.map { if case .copy(let s) = $0.kind { return s == "desk show FD-2" }; return false } == true)
+          && rows.first?.actions.last.map { if case .copy(let s) = $0.kind { return s == "desk show FD-5" }; return false } == true)
     let asks: [[String: Any]] = [
         ["corr_id": "msg-a", "from_alias": "a", "to_alias": "b", "kind": "request", "age_s": 600, "ask_state": "open"],
+        ["corr_id": "msg-a2", "from_alias": "a", "to_alias": "b", "kind": "request", "age_s": 610, "ask_state": "open"],
         ["corr_id": "msg-b", "from_alias": "a", "to_alias": "gone", "kind": "request", "age_s": 200_000, "ask_state": "open"],
         ["corr_id": "msg-c", "from_alias": "a", "to_alias": "gone", "kind": "request", "age_s": 300_000, "ask_state": "open"],
         ["corr_id": "msg-d", "from_alias": "a", "to_alias": "b", "kind": "request", "age_s": 60, "ask_state": "answered"],
     ]
     let ipc = IpcRecords.rows(asks)
     check("a fresh ask shows, an answered one does not, and old ones fold by recipient",
-          ipc.map(\.name) == ["a → b", "2 older than a day"] && ipc.last?.details.first?.0 == "gone",
+          ipc.map(\.name) == ["a → b", "a → b", "2 older than a day"] && ipc.last?.details.first?.0 == "gone",
           ipc.map(\.name).joined(separator: ","))
+    check("two asks between the same two agents stay two rows",
+          Set(ipc.map { Catalog.row($0, key: "Between agents").id }).count == ipc.count)
     return lines
 }

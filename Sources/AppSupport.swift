@@ -344,7 +344,7 @@ enum Icons {
         "Checkpoints": "bookmark",
         "Proposals": "lightbulb",
         "Frontdesk": "tray.and.arrow.down",
-        "Agent asks": "bubble.left.and.bubble.right",
+        "Between agents": "bubble.left.and.bubble.right",
         "Scheduled": "clock",
         "Cron duties": "repeat",
         "Deploy queue": "icloud.and.arrow.up",
@@ -486,7 +486,7 @@ enum Visibility {
     static let sections: [String: [String]] = [
         "rules": ["Guards", "Rules", "Hook scripts"],
         "ledger": ["Mistakes", "Proposals", "Checkpoints"],
-        "queue": ["Frontdesk", "Agent asks", "Deploy queue"],
+        "queue": ["Frontdesk", "Between agents", "Deploy queue"],
         "library": ["Skills", "Parked skills", "Knowledge", "Personas", "Scripts"],
         "runtime": ["Projects", "Pages", "Background", "Databases", "Dev servers", "One-offs", "Models"],
         "schedules": ["Failing", "Every few minutes", "Hourly", "Daily", "Weekly", "Monthly", "Once", "At login", "Session duties"],

@@ -134,7 +134,7 @@ func probeCardTabs() -> [String] {
     // every subtitle the tabs lead with must fit one line in the narrowest card, at Small and at Large
     let before = UIScale.override
     defer { UIScale.override = before }
-    let names = ["Ports", "Data", "Pages", "Background", "Models", "Hooks", "Library", "MCP", "Checkpoints", "Deploy queue", "Agent asks", "Frontdesk",
+    let names = ["Ports", "Data", "Pages", "Background", "Models", "Hooks", "Library", "MCP", "Checkpoints", "Deploy queue", "Between agents", "Frontdesk",
                  "Unpushed", "Worktrees", "Links", "Folders"]
     let firsts = ["4 servers", "62 hooks", "140 skills", "No servers", "1 server", "128 items", "140 repos", "12 up, 3 down", "9 of 12 up"]
     for z in [UISize.sm, .lg] {

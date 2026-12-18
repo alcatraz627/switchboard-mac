@@ -323,6 +323,9 @@ struct SystemRow: Identifiable {
     var progressHeld = false
     /// Keeps the row's buttons drawn at rest: a thing the owner steers (a download, a warm model) is not found by hovering.
     var buttonsShown = false
+    /// An opened row's own words: its text, drawn without a label, or a fact, drawn as a label beside its value.
+    enum Reading: String { case text, fact }
+    var reading: Reading? = nil
 
     var id: String { key ?? label }
     /// A plain on/off with a single action renders as a switch.
@@ -384,7 +387,7 @@ extension SystemRow {
         var s = [label, note, tip, link ?? "", key ?? "", icon ?? "", word ?? "", failure ?? "", copies ?? "", buttonLabel ?? "",
                  enabled ? "e" : "", labelIsName ? "n" : "", broken ? "b" : "", struck ? "s" : "", startsOpen ? "o" : "",
                  showsBadge ? "" : "nb", "\(noteLines)", timerKey ?? "",
-                 progress.map { "p\(Int($0 * 100))\(progressHeld ? "h" : "")" } ?? "", buttonsShown ? "bs" : ""]
+                 progress.map { "p\(Int($0 * 100))\(progressHeld ? "h" : "")" } ?? "", buttonsShown ? "bs" : "", reading?.rawValue ?? ""]
         switch state {
         case .on(let c): s.append("on\(c.hashValue)")
         case .off: s.append("off")

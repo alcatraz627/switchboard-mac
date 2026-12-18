@@ -79,7 +79,7 @@ final class FoldMemory: ObservableObject {
         "agents::Gates", "agents::Git and PRs","plugins::Plugins off", "plugins::In projects",
         "rules::Scoped rules", "rules::Hook scripts",
         "library::Knowledge", "library::Personas", "library::Parked skills", "library::Scripts",
-        "ledger::All mistakes", "queue::Agent asks",
+        "ledger::All mistakes", "queue::Between agents",
         "runtime::Background", "schedules::Login and sessions",
         "approvals::Ended sessions", "notes::From agents", "timers::Older", "saved::#archive",
     ]

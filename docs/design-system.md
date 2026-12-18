@@ -122,6 +122,7 @@ A composite is a row, card or group made of primitives.
 | `DraftBar`, `DraftRow` | `KitDraft.swift:239`, `:265` | changes not applied yet; not on the page |
 | `HintLine` | `Kit.swift:1258` | keys for the focused row; not on the page |
 | `RowNote` | `Kit.swift:377` | snoozed, everywhere, follows, default (retired by the timing slot, below); drawn under Retiring in the gallery |
+| `KitReading` | `KitReading.swift:5` | an opened list row: one text in reading size, then facts in two columns; a row says which by `SystemRow.reading` |
 | `KitGallery` | `Kit.swift:1159` | every row kind together; also `--snapshot-kit` |
 | `KitCardTabs` | `KitCardTabs.swift:26` | `.go` (one ringed) and `.jump` (none ringed); a card with a lamp; an empty card with no action; subtitle of one or two parts |
 | `KitScopeMenu`, `KitScopeLine`, `KitMenuRow` | `KitScopeMenu.swift:53`, `:264`, `:220` | `.target` (a click writes: Everywhere, projects) and `.filter` (narrows: All, Everywhere, projects); the open list is drawn by `--tab scopes` and `--tab scopes-filter`, the closed face on the page |

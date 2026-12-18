@@ -544,13 +544,13 @@ func probeToggles() -> [String] {
 enum QueueCatalog {
     /// What the panel's Queue tab shows: work waiting on someone. What runs on a clock moved to the Schedules tab.
     static func groups() -> [SystemGroup] {
-        Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Agent asks", IpcRecords.read),
-                                   ("Deploy queue", deployQueue)])
+        Catalog.sections("queue", whenAny: ["Deploy queue"],
+                         [("Frontdesk", FrontdeskRecords.read), ("Between agents", IpcRecords.read), ("Deploy queue", deployQueue)])
     }
 
     /// The phone's Queue keeps Scheduled and Cron duties until csync's export list allows a `schedules` tab.
     static func phoneGroups() -> [SystemGroup] {
-        Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Agent asks", IpcRecords.read),
+        Catalog.sections("queue", [("Frontdesk", FrontdeskRecords.read), ("Between agents", IpcRecords.read),
                                    ("Scheduled", scheduled), ("Cron duties", cronDuties), ("Deploy queue", deployQueue)])
     }
 
@@ -644,7 +644,7 @@ enum QueueCatalog {
         guard !ended.isEmpty else { return live }
         let fold = CatalogEntry(name: "\(ended.count) ended", summary: "",
                                 details: ended.map { ($0.name, $0.tag ?? "") }, path: nil,
-                                tag: "their sessions are gone, so they cannot fire")
+                                tag: "their sessions are gone, so they cannot fire", folds: true)
         return live + [fold]
     }
 
@@ -858,7 +858,7 @@ enum LibraryCatalog {
             let desc = f["description"] ?? ""
             return CatalogEntry(name: "/" + (f["name"] ?? folder), summary: Catalog.firstSentence(desc),
                                 details: [("Description", desc.isEmpty ? "No description in its frontmatter." : desc)],
-                                path: path)
+                                path: path, line: Catalog.firstSentence(desc))
         }
         .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
@@ -884,7 +884,7 @@ enum LibraryCatalog {
             let cmd = "bash ~/.claude/scripts/parked/parked.sh copy \(folder) --to ."
             details.append(("Install into a project", cmd))
             return CatalogEntry(name: "/" + name, summary: Catalog.firstSentence(desc), details: details, path: path,
-                                tag: "parked",
+                                line: Catalog.firstSentence(desc),
                                 actions: [RowButton(label: "Copy", kind: .copy(cmd),
                                                     help: "Copy its install command for this project")])
         }
@@ -928,7 +928,8 @@ enum LibraryCatalog {
                     if let a = age, let l = limit, a > l { tag += " · past review by \(a - l) days" }
                 }
                 out.append(CatalogEntry(name: f["name"].map { $0.count < 60 ? $0 : name } ?? name,
-                                        summary: Catalog.firstSentence(about), details: details, path: path, tag: tag))
+                                        summary: Catalog.firstSentence(about), details: details, path: path, tag: tag,
+                                        line: Catalog.firstSentence(about)))
             }
         }
         if unread.count == 3 { throw CatalogError("none of features, conventions or memory/global could be read") }
@@ -956,7 +957,7 @@ enum LibraryCatalog {
             if let t = f["type"] { details.append(("Kind", t)) }
             details.append(("Adopt it", "/persona \(f["name"] ?? file)"))
             return CatalogEntry(name: f["name"] ?? file, summary: Catalog.firstSentence(role), details: details, path: path,
-                                tag: path.contains("/_proposed/") ? "proposed" : nil)
+                                tag: path.contains("/_proposed/") ? "proposed" : nil, line: Catalog.firstSentence(role))
         }
         .sorted { $0.name.lowercased() < $1.name.lowercased() }
     }
@@ -982,7 +983,7 @@ enum LibraryCatalog {
             let about = Catalog.scriptSummary(path)
             out.append(CatalogEntry(name: rel, summary: about,
                                     details: [("What it says it does", about.isEmpty ? "No header comment." : about)],
-                                    path: path))
+                                    path: path, line: about))
         }
         return out.sorted { $0.name.lowercased() < $1.name.lowercased() }
     }

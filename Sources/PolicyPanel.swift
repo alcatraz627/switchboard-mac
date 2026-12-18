@@ -239,8 +239,8 @@ enum SwitchboardConcerns {
                        footer: "Problems sort first: a hook with no event, or one whose file is gone.",
                        search: "Search rules, gates and hooks", read: RulesCatalog.groups),
             catalogTab(policy, id: "queue", title: Names.tab("queue"), subtitle: "Waiting to happen", icon: Icons.tab["queue"]!,
-                       footer: "Frontdesk cards, agents' unanswered asks and deploys. Older than a day folds into one row.",
-                       search: "Search cards, asks and deploys", read: QueueCatalog.groups),
+                       footer: "Your Frontdesk cards, and what agents asked each other. What waits on your yes is in Approvals.",
+                       search: "Search cards and asks", read: QueueCatalog.groups),
             catalogTab(policy, id: "ledger", title: Names.tab("ledger"), subtitle: "Kept record", icon: Icons.tab["ledger"]!,
                        footer: "Mistakes sort by how often they recur; closed proposals fold; a checkpoint copies its /catchup line.",
                        search: "Search mistakes, proposals and checkpoints", read: LedgerCatalog.groups),
@@ -1039,7 +1039,13 @@ struct SystemRowView: View, Equatable {
             }
             if opens && expanded {
                 VStack(spacing: 0) {
-                    ForEach(row.children) { child in
+                    let words = row.children.filter { $0.reading != nil }
+                    if !words.isEmpty {
+                        KitRule()
+                        KitReading(text: words.first { $0.reading == .text }?.note,
+                                   facts: words.filter { $0.reading == .fact }.map { ($0.label, $0.note) })
+                    }
+                    ForEach(row.children.filter { $0.reading == nil }) { child in
                         KitRule()
                         AnyView(SystemRowView(row: child, store: store, indent: indent + 14).equatable())
                     }

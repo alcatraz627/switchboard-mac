@@ -11,6 +11,8 @@ import Foundation
 /// One thing a list tab shows: a skill, a rule, a script, a mistake.
 struct CatalogEntry {
     var name: String
+    /// What tells it from another row of the same name (a card's number, a message's id).
+    var id: String? = nil
     /// One sentence under the name; the full text goes in `details`.
     var summary: String
     /// Label and value pairs that open below the row, long text allowed.
@@ -19,6 +21,14 @@ struct CatalogEntry {
     var path: String? = nil
     /// A short word before the summary, such as "scoped" or "unwired".
     var tag: String? = nil
+    /// What it is, in one line under the name after the tag, for a name that does not say (a skill, a script).
+    var line: String? = nil
+    /// The age or time at the right end of the row.
+    var when: String? = nil
+    /// An SF Symbol before the name, for a list that mixes kinds.
+    var icon: String? = nil
+    /// This row stands for many: its details are those rows, not facts about one.
+    var folds = false
     /// A number on the right, such as how often a mistake recurred.
     var count: (Int, NSColor)? = nil
     /// Buttons on the row itself, such as copying the command that restores it.
@@ -90,41 +100,61 @@ enum Catalog {
     }
 
     /// A tab's sections, skipping those hidden in Settings without reading them.
-    static func sections(_ tab: String, _ readers: [(String, () throws -> [CatalogEntry])]) -> [SystemGroup] {
+    /// A section named in `whenAny` is listed only while it has something in it, or could not be read.
+    static func sections(_ tab: String, whenAny: Set<String> = [], _ readers: [(String, () throws -> [CatalogEntry])]) -> [SystemGroup] {
         let hidden = Visibility.hiddenTitles(tab)
-        return readers.filter { !hidden.contains($0.0) }.map { section($0.0, $0.1) }
+        return readers.filter { !hidden.contains($0.0) }.map { section($0.0, $0.1) }.filter { g in
+            guard whenAny.contains(g.title), g.rows.isEmpty else { return true }
+            if case .unavailable = g.status { return false }
+            return true
+        }
+    }
+
+    /// Cut at a word, with an ellipsis, so a title never ends mid-word.
+    static func clipped(_ s: String, _ limit: Int) -> String {
+        guard s.count > limit else { return s }
+        let cut = s.prefix(limit)
+        return String(cut[..<(cut.lastIndex(of: " ") ?? cut.endIndex)]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-")) + "…"
     }
 
     static func row(_ e: CatalogEntry, key: String) -> SystemRow {
-        // A row is its name and, under it, its state in a few words (the tag). The summary
-        // sentence is read when the row opens, so a long list stays one glance tall.
+        // A row is its name and, under it, one line: its state in a few words (the tag) and, where the
+        // name alone does not say, what it is. The rest is read when the row opens.
         let summary = e.summary.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\n", with: " ")
         let state: SystemRow.State = e.count.map { .count($0.0, $0.1) } ?? .off
-        var r = SystemRow(label: e.name, state: state, note: e.tag ?? "", tip: summary.isEmpty ? e.name : summary)
+        var r = SystemRow(label: e.name, state: state, note: [e.tag, e.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                          tip: summary.isEmpty ? e.name : summary)
         // Name and path both: one config file can hold several entries.
-        r.key = key + "::" + (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? "")
-        r.showsBadge = e.count != nil
+        r.key = key + "::" + (e.id ?? (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? ""))
+        r.showsBadge = e.count != nil || e.when != nil
+        r.icon = e.icon
+        if let when = e.when {
+            r.word = when
+            // the phone has no right-hand word, so its note keeps the age
+            r.phone["note"] = r.note + (r.note.isEmpty ? "" : " · ") + when
+        }
         r.broken = e.broken
         r.noteLines = 1
         r.buttons = e.actions
         r.struck = e.off
-        // The summary leads the opened row, unless a detail already says the same thing.
-        let saidAlready = e.details.contains { $0.1 == e.summary || $0.1 == summary }
-        var about: [SystemRow] = []
-        if !summary.isEmpty, !saidAlready {
+        // One text leads the opened row: the detail the summary was cut from, or the summary when no detail holds it.
+        let plain = { (s: String) in s.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "\n", with: " ") }
+        let lead = summary.isEmpty ? nil : e.details.firstIndex { plain($0.1).hasPrefix(summary) }
+        var kids: [SystemRow] = []
+        if !summary.isEmpty, lead == nil {
             var a = SystemRow(label: "About", state: .off, note: summary, tip: summary)
-            a.key = key + "::" + (e.path ?? "") + "::" + e.name + "::" + (e.tag ?? "") + "-about"
-            a.showsBadge = false
-            a.noteLines = 0
-            about = [a]
+            a.key = r.key! + "-about"
+            a.reading = .text
+            kids.append(a)
         }
-        var kids: [SystemRow] = about + e.details.enumerated().map { i, d in
+        kids += e.details.enumerated().map { i, d in
             var c = SystemRow(label: d.0, state: .off, note: d.1, tip: d.1)
             c.key = r.key! + "-d\(i)"
-            c.showsBadge = false
             c.noteLines = 0
+            if !e.folds { c.reading = i == lead ? .text : .fact }
             return c
         }
+        for i in kids.indices { kids[i].showsBadge = false }
         if let p = e.path {
             var file = SystemRow(label: (p as NSString).lastPathComponent, state: .off, note: abbreviateHome(p), tip: "Copy the path")
             file.key = r.key! + "-path"
@@ -337,6 +367,15 @@ func probeCatalog() -> String {
     check("a source that fails shows why, not an empty section", failed.status == .failed("the folder is gone") && failed.rows.isEmpty)
     let empty = Catalog.section("Empty") { [] }
     check("a source with nothing says so", empty.status == .unavailable("Nothing here yet."))
+
+    let kept = Catalog.sections("probe", whenAny: ["Idle", "Broken"], [("Idle", { [] }), ("Broken", { throw CatalogError("gone") }), ("Always", { [] })])
+    check("a section listed only when it has something leaves when empty, and stays when it cannot be read",
+          kept.map(\.title) == ["Broken", "Always"], kept.map(\.title).joined(separator: ","))
+    let skill = Catalog.row(CatalogEntry(name: "/x", summary: "Does a thing.", details: [("Description", "Does a thing. Use it when asked."), ("Tags", "a")], path: "/x/SKILL.md"), key: "Skills")
+    check("an opened row reads its text once, then facts, then the file",
+          skill.children.map { $0.reading?.rawValue ?? $0.label } == ["text", "fact", "SKILL.md"], skill.children.map(\.label).joined(separator: ","))
+    check("a long title is cut at a word", Catalog.clipped("allow claude-ipc across multiple devices", 24) == "allow claude-ipc across…",
+          Catalog.clipped("allow claude-ipc across multiple devices", 24))
 
     let many = Catalog.section("Many") { (1...20).map { CatalogEntry(name: "item \($0)", summary: "thing \($0)") } }
     let store = PolicyStore()
