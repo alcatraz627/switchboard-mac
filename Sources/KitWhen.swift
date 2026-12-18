@@ -449,28 +449,30 @@ struct WhenControl: View {
         if let a = engine.accounts.first { out.append(("person.crop.circle", "Claude account", WhenTerm(account: WhenAccount(match: a.id, name: a.name)))) }
         return out
     }
-    /// Blank conditions as icons, then the ones already in use somewhere, ready to be used again.
+    /// What each kind of condition reads now, under its name in the menu.
+    private func reading(_ t: WhenTerm) -> String {
+        if let m = t.meter, let p = readings[m.id]?.percent { return WhenReading.title(m.id) + " at \(Int(p.rounded()))%" }
+        if let r = t.reset, let at = readings[r.id]?.reset { return WhenReading.title(r.id) + " resets " + whenTime(at) }
+        return t.account != nil ? "Signed in: " + t.short : t.short
+    }
+    private func blankItems() -> [KitPickItem] {
+        blanks.map { b in KitPickItem(icon: b.icon, title: b.tip, detail: reading(b.term)) { add(b.term) } }
+    }
+    /// The menu of every kind of condition, then the ones already in use somewhere, ready to be used again.
     private func shelf(_ tally: WhenShelf.Tally) -> some View {
         let open = row.rules.first { $0.id == picked }, ink = look.line(line).color
         let used = tally.used(besides: open.map { WhenChain($0.when).all } ?? []).prefix(6)
         return VStack(alignment: .leading, spacing: sc(5)) {
-            HStack(spacing: 0) {
-                // where a click puts it: the open rule's number, or a new one
-                HStack(spacing: 1) {
-                    Image(systemName: "plus").font(.sbIcon(8, weight: .bold))
-                    if let i = row.rules.firstIndex(where: { $0.id == picked }) { Text("\(i + 1)").font(.sb(10.5, weight: .bold)) }
-                }.foregroundStyle(.secondary).frame(width: sc(26)).footerTip(open == nil ? "Starts a new rule" : "Adds to the open rule")
-                ForEach(blanks, id: \.tip) { b in
-                    shelfItem(b.term, tip: b.tip) { Image(systemName: b.icon).font(.sbIcon(12)).foregroundStyle(ink).frame(maxWidth: .infinity, minHeight: sc(26)) }
-                }
+            HStack(spacing: sc(6)) {
+                KitPick(key: "condition", title: open == nil ? "Starts a new rule" : "Adds to the open rule", items: blankItems) { KitAddFace(words: "Condition", over: $0) }
+                Spacer(minLength: 0)
                 // a sleep is not a condition, so it stands apart from them, and needs a rule to act on
-                Rectangle().fill(look.rule.color).frame(width: 1, height: sc(16))
                 WhenShelfItem(label: Image(systemName: "moon.zzz").font(.sbIcon(12)).foregroundStyle(.secondary).frame(width: sc(40), height: sc(26)))
                     .footerTip(open == nil ? "Snooze every rule" : "Snooze this rule").accessibilityLabel(open == nil ? "Snooze every rule" : "Snooze this rule").accessibilityAddTraits(.isButton)
                     .onTapGesture { snooze(open?.id) }.accessibilityAction { snooze(open?.id) }
                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(space)).onChanged { lift(.sleep(nil, WhenPause(until: morning)), $0.location) }.onEnded { _ in drop() })
                     .opacity(row.rules.isEmpty ? 0.35 : 1).allowsHitTesting(!row.rules.isEmpty)
-            }.background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: sc(7)))
+            }
             if !used.isEmpty {
                 FlowLayout(spacing: sc(4)) {
                     ForEach(Array(used.enumerated()), id: \.offset) { _, u in

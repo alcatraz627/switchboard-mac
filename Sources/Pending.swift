@@ -258,10 +258,10 @@ struct PendingList: View {
                         }.font(PT.caption).multilineTextAlignment(.leading)
                             .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
                             .contentShape(Rectangle())
-                    }.buttonStyle(KitPressStyle()).help("Go to this setting")
+                    }.buttonStyle(KitPressStyle()).footerTip("Go to this setting")
                     Button(action:item.drop) {
                         Image(systemName:"xmark.circle").frame(width:sc(24),height:sc(24))
-                    }.buttonStyle(.borderless).help("Drop this change")
+                    }.buttonStyle(.borderless).footerTip("Drop this change")
                 }.padding(.vertical,sc(4)).padding(.horizontal,sc(10))
             }
         }

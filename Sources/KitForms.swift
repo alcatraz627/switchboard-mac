@@ -100,6 +100,8 @@ struct KitChoice<ID:Hashable>: View {
     var menu = false
     /// The column of the row form; nil draws the roomier editor form.
     var width:CGFloat?
+    /// The option just clicked, drawn as chosen while the page it changes is still being redrawn.
+    @State private var pressed:ID?
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
     @Environment(\.isEnabled) var enabled
@@ -119,9 +121,12 @@ struct KitChoice<ID:Hashable>: View {
     private func track(collapsed:Bool) -> some View {
         HStack(spacing:kitTrackInset) {
             ForEach(options,id:\.0) { item in
-                KitChoiceOption(title:title,word:item.1,icon:item.2,selected:value == item.0,
-                                roomy:width == nil,wordShown:!collapsed || value == item.0) {
-                    if value != item.0 { value = item.0 }
+                let chosen = (pressed ?? value) == item.0
+                KitChoiceOption(title:title,word:item.1,icon:item.2,selected:chosen,
+                                roomy:width == nil,wordShown:!collapsed || chosen) {
+                    guard value != item.0 else { return }
+                    pressed = item.0
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.02) { value = item.0; pressed = nil }
                 }
             }
         }.padding(kitTrackInset).background(.primary.opacity(0.045),in:Capsule()).fixedSize()
@@ -464,19 +469,17 @@ struct FormDate: View {
     func move(_ by:Int) { if let d = calendar.date(byAdding:.day,value:by,to:date) { date = d } }
     var body:some View {
         HStack(spacing:PT.gapXS) {
-            Button { move(-1) } label: { Image(systemName:"minus") }.buttonRepeatBehavior(.enabled).help("Previous day")
+            Button { move(-1) } label: { Image(systemName:"minus") }.buttonRepeatBehavior(.enabled).footerTip("Previous day")
             Button { open = true } label: {
                 HStack(spacing:PT.gapXS) {
                     Image(systemName:"calendar")
                     Text(date.formatted(Date.FormatStyle(date:.abbreviated,time:.omitted,timeZone:zone)))
                     Image(systemName:"chevron.down").font(.sbIcon(8))
                 }.font(PT.caption).monospacedDigit()
-            }.help("Choose date").popover(isPresented:$open) {
-                DatePicker("Date",selection:$date,displayedComponents:.date).labelsHidden()
-                    .datePickerStyle(.graphical).environment(\.timeZone,zone).padding()
-                    .onChange(of:date) { _,_ in open = false }
+            }.footerTip("Choose date").popover(isPresented:$open) {
+                KitMonth(date:$date,zone:zone,picked:{ open = false }).padding(PT.gap)
             }
-            Button { move(1) } label: { Image(systemName:"plus") }.buttonRepeatBehavior(.enabled).help("Next day")
+            Button { move(1) } label: { Image(systemName:"plus") }.buttonRepeatBehavior(.enabled).footerTip("Next day")
         }.buttonStyle(.plain).padding(.horizontal,PT.gapS).frame(height:PT.hit)
             .background(.primary.opacity(0.055),in:Capsule())
             .keyRow(key,RowKeyActions(step:move),name:"Date")

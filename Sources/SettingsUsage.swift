@@ -151,7 +151,7 @@ struct SettingsUsagePage: View {
                    }
                }, slot: {
                    Button(action: line.visit) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                       .buttonStyle(.borderless).help("Go to this rule")
+                       .buttonStyle(.borderless).footerTip("Go to this rule")
                })
             .controlWidth(KitCol.control)
             .kitRowDecor(under: line.condition.isEmpty ? nil : AnyView(Group {

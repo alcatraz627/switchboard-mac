@@ -43,12 +43,12 @@ struct PaceNumberEditor: View, PaceFields {
         VStack(alignment:.leading,spacing:sc(5)) {
             if !base {
                 KitChoice(title:"Change aim",options:operations,value:$aim.op.defaulting("set"))
-                    .help("Replace, adjust or bound the lower aim.")
+                    .footerTip("How it changes the aim")
             }
             FormLine("scope","Aim") {
                 HStack(spacing:sc(6)) {
                     KitChoice(title:"Number",options:kinds,value:Binding(get:{aim.shape},set:reshape))
-                        .help("Choose where this number comes from.")
+                        .footerTip("Where the number comes from")
                     if aim.shape == "fixed" {
                         if aim.op == "add" {
                             field("Adjustment",Binding(get:{aim.value ?? 0},set:{ n in
@@ -71,7 +71,7 @@ struct PaceNumberEditor: View, PaceFields {
                 FormLine("clock","Span") {
                     KitChoice(title:"Span",options:base ? [("week","Whole week","calendar")] :
                         [("block","These hours","clock"),("week","Whole week","calendar")],value:$aim.basis.defaulting("week"))
-                        .help("Choose when the line starts and ends.")
+                        .footerTip("Where the line runs")
                 }
                 line
             }
@@ -94,7 +94,7 @@ struct PaceNumberEditor: View, PaceFields {
                                 (base ? [] : ["used_pct","remaining_pct","ahead_pp","lower_aim_pct"]),id:\.self) { key in
                             Button(key) { aim.text = (aim.text ?? "") + key }
                         }
-                    }.menuStyle(.borderlessButton).fixedSize().help("Add a value to this formula.")
+                    }.menuStyle(.borderlessButton).fixedSize().footerTip("Add a value")
                     Spacer()
                     if let step { Text("At cursor  "+paceFigure(step.before)+" → "+paceFigure(step.after)+"%") }
                 }
@@ -142,7 +142,7 @@ struct PaceNumberEditor: View, PaceFields {
                 }))
                 Spacer(minLength:0)
                 Button(more ? "Less" : "Options") { more.toggle() }.buttonStyle(.borderless)
-                    .help("Set rate, rounding and step size.")
+                    .footerTip("Rate + rounding + step")
             }
             HStack {
                 field("Start",point(0,1),aim.op == "add" ? "pt" : "%","Start",limits)
@@ -205,7 +205,7 @@ struct PaceNumberEditor: View, PaceFields {
                 ForEach(0..<(pts.count-1),id:\.self) { i in
                     FormLine("waveform.path",pts.count > 2 ? "Segment \(i+1)" : "Between values") {
                         KitChoice(title:"Easing",options:[("straight","Straight","line.diagonal"),("round","Round the bends","waveform.path")],value:easing(i,pts.count-1))
-                            .help("Soften both ends of this segment.")
+                            .footerTip("Soften both ends")
                     }
                 }
             }
@@ -228,15 +228,10 @@ struct PaceRuleEditor: View, PaceFields {
     var body: some View {
         VStack(alignment:.leading,spacing:sc(7)) {
             HStack {
-                FormTitle(prompt:"Rule name",value:$rule.name).frame(maxWidth:sw(161)).help("Name this rule for the chart.")
+                FormTitle(prompt:"Rule name",value:$rule.name).frame(maxWidth:sw(161)).footerTip("The rule's name")
                 Spacer()
-                Menu("Add condition") {
-                    Button("One day") { setDates() }
-                    Button("Before reset") { rule.when.until_reset_hours = PaceBounds(max_exclusive:24) }
-                    Button("After reset") { rule.when.since_reset_hours = PaceBounds(max_exclusive:8) }
-                    Button("Ahead of even week") { rule.when.ahead_pp = PaceBounds(min:0) }
-                }.menuStyle(.borderlessButton).fixedSize().help("Require another condition on this rule.")
-                KitToggle(isOn:$rule.enabled).accessibilityLabel("Rule enabled").help("Switch off without losing the settings.")
+                KitPick(key:"pace-"+rule.id,title:"Add a condition",items:conditions) { KitAddFace(words:"Condition",over:$0) }
+                KitToggle(isOn:$rule.enabled).accessibilityLabel("Rule enabled").footerTip("Off keeps its settings")
             }
             ScheduleFields(when:$rule.when, id:rule.id, zone:store.zone,reset:store.output.map { Date(timeIntervalSince1970:$0.reset) })
             bounds("Before reset",$rule.when.until_reset_hours,"h")
@@ -247,17 +242,26 @@ struct PaceRuleEditor: View, PaceFields {
                 PaceNumberEditor(aim:$rule.aim.defaulting(PaceNumber(op:"set",value:70)),
                                  step:store.output?.current.trace.first { $0.id == rule.id })
             }
-            DisclosureGroup("Slowdown, blend and actions",isExpanded:$more) {
-                extras
-            }.help("Adjust pressure, order or duplicate this rule.")
+            KitMore(title:"More Conditions",open:$more) { extras }
+            actions
         }.opacity(rule.enabled ? 1 : 0.67).font(PT.caption).sbControlSize(.small).padding(.horizontal,sc(11)).padding(.vertical,sc(8))
+    }
+    func conditions() -> [KitPickItem] {
+        let t = store.cursor ?? store.output?.current.at ?? Date().timeIntervalSince1970
+        let reset = store.output.map { "Resets "+store.label($0.reset,"EEE HH:mm") }
+        return [
+            KitPickItem(icon:"calendar.badge.clock",title:"Dates",detail:"From "+store.label(t,"EEE d MMM")) { setDates() },
+            KitPickItem(icon:"arrow.clockwise",title:"Before the reset",detail:reset ?? "Last 24h") { rule.when.until_reset_hours = PaceBounds(max_exclusive:24) },
+            KitPickItem(icon:"arrow.counterclockwise",title:"After the reset",detail:reset ?? "First 8h") { rule.when.since_reset_hours = PaceBounds(max_exclusive:8) },
+            KitPickItem(icon:"chart.line.uptrend.xyaxis",title:"Ahead of even week",detail:"Used more than the days gone") { rule.when.ahead_pp = PaceBounds(min:0) }
+        ]
     }
     func setDates() {
         let t = store.cursor ?? store.output?.current.at ?? Date().timeIntervalSince1970
         rule.when.dates = Array(repeating:store.label(t,"yyyy-MM-dd"),count:2)
     }
     func remove(_ action:@escaping () -> Void) -> some View {
-        Button(action:action) { Image(systemName:"minus.circle") }.buttonStyle(.borderless).help("Remove condition")
+        Button(action:action) { Image(systemName:"minus.circle") }.buttonStyle(.borderless).footerTip("Remove condition")
     }
     @ViewBuilder func bounds(_ label:String,_ b:Binding<PaceBounds?>,_ unit:String) -> some View {
         if b.wrappedValue != nil {
@@ -271,7 +275,7 @@ struct PaceRuleEditor: View, PaceFields {
                              range:range,unit:unit,width:96,clear:{ v.wrappedValue = nil },empty:v.wrappedValue == nil)
                 }
                 remove { b.wrappedValue = nil }
-            }.help("Include From and exclude To. Either is optional.")
+            }.footerTip("Up to but not including")
         }
     }
     var extras: some View {
@@ -292,7 +296,7 @@ struct PaceRuleEditor: View, PaceFields {
             FormLine("gauge.with.dots.needle.50percent","Pressure") {
                 KitChoice(title:"Pressure",options:[(0.0,"Inherit","arrow.down"),(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
                            value:Binding(get:{rule.slowdown?.power ?? 0},set:changePower))
-                    .help("Keep or replace the lower pressure curve.")
+                    .footerTip("How pressure builds")
             }
             FormLine("arrow.right.to.line","Blend in") {
                 field("Blend in",$rule.blend.defaulting(PaceBlend()).in_minutes,"min","Ease in from lower rules.",0...10080)
@@ -300,24 +304,26 @@ struct PaceRuleEditor: View, PaceFields {
             FormLine("arrow.left.to.line","Blend out") {
                 field("Blend out",$rule.blend.defaulting(PaceBlend()).out_minutes,"min","Ease back into lower rules.",0...10080)
             }
-            HStack {
-                Button("Move up") { move(-1) }.disabled(index == 0)
-                Button("Move down") { move(1) }.disabled(index+1 >= (store.bank.plan.rules?.count ?? 0))
-                Spacer()
-                Button("Duplicate") {
-                    var copy = rule
-                    copy.id = UUID().uuidString; copy.enabled = false
-                    let next = index+1
-                    store.edit { $0.rules?.insert(copy,at:next) }
-                    store.open = copy.id
-                }.help("Copy below, switched off.")
-                Button("Remove") {
-                    let id = rule.id
-                    store.open = nil
-                    store.edit { $0.rules?.removeAll { $0.id == id } }
-                }.help("Remove this rule from the draft.")
-            }.buttonStyle(.borderless)
         }.padding(.vertical,sc(4))
+    }
+    var actions: some View {
+        HStack(spacing:sc(2)) {
+            KitIconButton(icon:"arrow.up",tip:"Move up") { move(-1) }.disabled(index == 0)
+            KitIconButton(icon:"arrow.down",tip:"Move down") { move(1) }.disabled(index+1 >= (store.bank.plan.rules?.count ?? 0))
+            Spacer(minLength:0)
+            KitIconButton(icon:"plus.square.on.square",tip:"Duplicate") {
+                var copy = rule
+                copy.id = UUID().uuidString; copy.enabled = false
+                let next = index+1
+                store.edit { $0.rules?.insert(copy,at:next) }
+                store.open = copy.id
+            }
+            KitIconButton(icon:"trash",tip:"Remove",tint:look.word(.stop).color) {
+                let id = rule.id
+                store.open = nil
+                store.edit { $0.rules?.removeAll { $0.id == id } }
+            }
+        }
     }
     var index: Int { store.bank.plan.rules?.firstIndex { $0.id == rule.id } ?? 0 }
     func move(_ by: Int) {
@@ -356,15 +362,15 @@ struct ScheduleFields: View {
                     Button("Weekend") { when.weekdays = Array(PaceWhen.days.suffix(2)) }
                     Button("Every day") { when.weekdays = nil }
                 } label: { Label("Days",systemImage:"calendar") }
-                    .menuStyle(.borderlessButton).fixedSize().help("Choose working days, weekend or every day")
+                    .menuStyle(.borderlessButton).fixedSize().footerTip("Pick a set of days")
             }
             if when.dates != nil {
                 HStack {
                     FormDate(key:id+"first",date:date(0),zone:zone)
                     Text("through")
                     FormDate(key:id+"last",date:date(1),zone:zone)
-                    Button { when.dates = nil } label: { Image(systemName:"minus.circle") }.buttonStyle(.borderless).help("Remove dates")
-                }.help("Choose the first and last start dates.")
+                    Button { when.dates = nil } label: { Image(systemName:"minus.circle") }.buttonStyle(.borderless).footerTip("Remove dates")
+                }.footerTip("First and last day")
             }
         }
     }
@@ -389,7 +395,7 @@ struct ScheduleFields: View {
                 handle = i
                 minute(i).wrappedValue = (f*48).rounded().truncatingRemainder(dividingBy:48)*30
             }).simultaneousGesture(DragGesture(minimumDistance:0).onEnded { _ in handle = nil })
-                .help("Drag either end across midnight.")
+                .footerTip("Drag either end")
         }
     }
     func clock(_ i:Int,_ title:String) -> some View {

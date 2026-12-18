@@ -260,7 +260,7 @@ struct DeviceWeb: View {
                 if approval {
                     Button { go("tail-state", section: "Checks") } label: {
                         Color.clear.frame(width: 52*scale, height: 52*scale).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("This Mac needs approval")
+                    }.buttonStyle(.plain).footerTip("This Mac needs approval")
                         .accessibilityLabel("This Mac needs approval")
                         .position(x: 200*scale, y: layout.center.y*scale)
                 }

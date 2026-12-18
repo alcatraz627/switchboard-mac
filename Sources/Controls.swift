@@ -479,7 +479,7 @@ struct ControlCards: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button { controls.failures[key] = nil } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).help("Dismiss this message")
+                            .buttonStyle(.plain).footerTip("Dismiss this message")
                     }.padding(sc(6)).background(look.word(.stop).color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
                 if shown("Sound") {
@@ -548,7 +548,7 @@ struct ControlCards: View {
              .choiceSteps("airdrop-choices", card) { by in
                  if let now = controls.mac.air, let mode = stepped(AirMode.allCases, from: now, by: by) { request(.air(mode)) }
              }
-             .help("Who can send you files. Widening asks first.")
+             .footerTip("Who can send you files")
         } else {
             fallback("AirDrop", mac.airSaved?.title ?? "Check who can send", "AirDrop-Handoff-Settings")
         }

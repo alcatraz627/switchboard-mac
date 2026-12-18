@@ -120,7 +120,7 @@ if args.contains("--probe-shell") {
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
 if args.contains("--probe-catalog") {
-    let lines = probeCatalog().components(separatedBy: "\n").dropLast() + probeCheckpoints() + probeHookCallers() + probeRecords() + probeRedaction() + probeToggles() + probeReorder() + probeWhen()
+    let lines = probeCatalog().components(separatedBy: "\n").dropLast() + probeCheckpoints() + probeHookCallers() + probeRecords() + probeRedaction() + probeToggles() + probeReorder() + probeWhen() + probeMonth() + probeReading()
     print((lines + [lines.contains { $0.hasPrefix("FAIL") } ? "some failed" : "all passed"]).joined(separator: "\n"))
     exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }
@@ -345,11 +345,27 @@ if let out = argAfter("--snapshot-when") {
            WhenTemplate(id: "t-3", title: "45 min Laundry", minutes: 45)] : []
     // --when-typing "fri 5pm" draws it with that in the field
     // --when-choices 4 draws the reminder's repeat, which is more than three choices and so a menu
+    // --when-calendar draws its calendar in place of the usual lengths
     let repeats = argAfter("--when-choices") == "4"
+    WhenPanel.calendarFirst = args.contains("--when-calendar")
     let v = WhenPanel(title: repeats ? "Remind me" : "Switch later, keeping Allow until then", presets: WhenPreset.short,
                       choices: repeats ? ["Once", "Every day", "Every week", "Every month"] : ["To Ask", "To Block"],
                       extra: [("Cancel the timed change", {})], templates: shared, typing: argAfter("--when-typing") ?? "", onPick: { _, _ in })
     let ok = snapshotPanel(v, to: out, dark: !args.contains("--light"))
+    print(ok ? "wrote \(out)" : "snapshot failed")
+    exit(ok ? 0 : 1)
+}
+if let out = argAfter("--snapshot-parts") {
+    // --snapshot-parts <out.png> [--light]: the parts page whole, which the Settings window's picture cuts at its height
+    DesignTabs.override = "primitives"
+    let ok = snapshotPanel(DesignSystemPage().padding(PT.gap).frame(width: sw(540)).environment(\.controlActiveState, .key), to: out, dark: !args.contains("--light"))
+    print(ok ? "wrote \(out)" : "snapshot failed")
+    exit(ok ? 0 : 1)
+}
+if let out = argAfter("--snapshot-range") {
+    // --snapshot-range <out.png> [--light]: the popover that says where the Pace chart looks
+    PaceStore.shared.zoom = "Days"
+    let ok = snapshotPanel(PaceWhere(store: PaceStore.shared).environment(\.lineSpace, "claude"), to: out, dark: !args.contains("--light"))
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }
@@ -570,6 +586,8 @@ if let out = argAfter("--snapshot") {
     if args.contains("--notifications-off") { TimerStore.shared.notificationsOff = true }
     if args.contains("--demo-sync-failure") { NotesSync.shared.demoFailure() }
     SettingsTabView.sectionOverride = argAfter("--settings-section")
+    KitLetters.preview = KitLetters.sample
+    PolicyPanel.wholeHeader = args.contains("--whole-header")
     DesignTabs.override = argAfter("--design-tab")
     // The keyboard on one row (its key as the row registers it, e.g. ctl-sound), so a picture shows its ring and slot.
     if let k = argAfter("--focus") { KeyRows.forSpace(ScrollTargets.space).focused = k }
@@ -595,6 +613,13 @@ if let out = argAfter("--snapshot") {
     if ["usage", "codex", "keepwarm", "appetite", "agents", "house", "localmodels", "settings-window"].contains(tab) { SettingRules.shared.reload(); wait { SettingRules.shared.known || SettingRules.shared.failure != nil } }
     if tab == "appetite" || allRules { LeansStore.shared.reload(); wait { LeansStore.shared.known || LeansStore.shared.failure != nil } }
     if tab == "pace" || allRules { PaceStore.shared.refresh(now: Date()); wait { PaceStore.shared.output != nil || PaceStore.shared.error != nil } }
+    // --pace-rule opens one rule of the schedule, by its number; --pace-replay replays the latest past week
+    if let n = argAfter("--pace-rule").flatMap(Int.init), let rules = PaceStore.shared.bank.plan.rules, rules.indices.contains(n - 1) { PaceStore.shared.open = rules[n - 1].id }
+    if args.contains("--pace-replay") {
+        PaceStore.shared.loadStreams(); wait { PaceStore.shared.streams != nil }
+        FoldMemory.shared.reveal("pace::Past weeks")
+        if let w = PaceStore.shared.streams?.first { PaceStore.shared.play(w); wait { PaceStore.shared.replayed != nil || PaceStore.shared.replayError != nil } }
+    }
     let ok = snapshotPolicyPanel(to: out, dark: !args.contains("--light"), scopeDir: argAfter("--scope"), tab: tab,
                                  system: tab == "remote" || tab == "tailscale" ? [] : fresh,
                                  remote: tab == "remote" ? delegate.panelRemoteGroups() : [],

@@ -1217,7 +1217,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                                note: !up ? "not running" : resident.isEmpty ? "no models loaded"
                                    : "\(resident.count) loaded · \(String(format: "%.1f", gb)) GB",
                                tip: "Models Ollama holds in memory, and how long each stays. Click to open.")
-        ollama.key = "models-ollama"
+        ollama.key = "models-ollama"; ollama.icon = "server.rack"
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         ollama.children = resident.map { r in
             let name = r["name"] as? String ?? "?"
@@ -1280,7 +1280,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
         var p = SystemRow(label: "Memory pressure",
                           state: pressure == "normal" ? .ok : .on(pressure == "warn" ? menuYellow : menuRed),
                           note: pressure, tip: "macOS's own memory pressure level. At critical it starts killing apps.")
-        p.key = "models-pressure"
+        p.key = "models-pressure"; p.icon = "gauge.with.dots.needle.50percent"
         extras.append(p)
 
         let guardOn = m["guard"] as? Bool ?? false
@@ -1290,7 +1290,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
                           action: {
                               DispatchQueue.global(qos: .userInitiated).async { _ = run(["guard", guardOn ? "off" : "on"])() }
                           })
-        g.key = "models-guard"
+        g.key = "models-guard"; g.icon = "shield"
         extras.append(g)
 
         let mlx = m["mlx"] as? [[String: Any]] ?? []
@@ -1298,7 +1298,7 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             var j = SystemRow(label: "mlx jobs", state: .count(mlx.count, menuTeal),
                               note: mlx.compactMap { $0["what"] as? String }.joined(separator: ", "),
                               tip: "Image and vision jobs running outside Ollama (see, imagine).")
-            j.key = "models-mlx"
+            j.key = "models-mlx"; j.icon = "photo"
             extras.append(j)
         }
         return ([record], extras)
@@ -2068,6 +2068,8 @@ extension SwitchboardApp {
         let spaceTabs = d.dictionary(forKey: Visibility.spaceTabKey)
         defer { d.set(spaceTabs, forKey: Visibility.spaceTabKey) }
         Visibility.rememberTab("queue")
+        check("the pages opened lately are kept latest first, each once",
+              Visibility.recentTabs.first == "queue" && Visibility.recent(["a", "b", "c"], adding: "c") == ["c", "a", "b"])
         check("a space reopens on the tab last used in it", Visibility.lastTab(in: "records") == "queue")
 
         // Opening from a red or yellow icon lands on what raised it, once per new cause.

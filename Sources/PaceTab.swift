@@ -55,7 +55,7 @@ struct PaceTab: View {
                         } else {
                             KitChoice(title:"Mode",options:[("off","Off","pause"),("in_blocks","In blocks","clock"),("always","Always","infinity")],
                                        value:Binding(get:{plan.mode ?? "off"},set:{ mode in store.edit { $0.mode = mode } }))
-                                .help("Always includes gaps. Off pauses weekly pressure.")
+                                .footerTip("When Pace applies")
                         }
                     }
                     rangeControls
@@ -84,7 +84,7 @@ struct PaceTab: View {
             Button("Undo last apply") { store.undo() }.disabled(store.saved?.previous == nil)
             Toggle("Show saved aim",isOn:Binding(get:{store.comparing},set:{ store.comparing = $0; store.preview() }))
         } label: { Text(plan.name).font(PT.title).lineLimit(1) }
-        .menuStyle(.borderlessButton).help("Choose a schedule to try before applying.")
+        .menuStyle(.borderlessButton).footerTip("Try another schedule")
     }
     func pan(_ delta:Int) {
         guard let out = store.output else { return }
@@ -96,27 +96,19 @@ struct PaceTab: View {
     var rangeControls: some View {
         HStack(spacing:sc(6)) {
             KitChoice(title:"Show",options:[("Day","Day","sun.max"),("Days","Days","square.stack"),("Week","Week","calendar")],
-                       value:Binding(get:{store.zoom},set:{store.zoom = $0; store.preview()}))
-                .help("Show dates or the full reset week.")
+                       value:Binding(get:{store.zoom},set:{ store.show($0) }))
+                .footerTip("How much to show")
             Spacer(minLength:0)
             if let out = store.output {
-                Button { pan(-1) } label: { Image(systemName:"chevron.left") }.help("Previous dates")
+                Button { pan(-1) } label: { Image(systemName:"chevron.left") }.footerTip("Previous dates")
                 Button(store.label(out.lo,"MMM d") + (store.zoom == "Day" ? "" : "–"+store.label(out.hi-1,"d"))) { showDates.toggle() }
-                    .help("Choose dates").popover(isPresented:$showDates) {
-                        VStack {
-                            let cursor = FormDate(key:"cursor",date:Binding(get:{Date(timeIntervalSince1970:out.current.at)},set:{
-                                store.cursor = $0.timeIntervalSince1970; store.preview()
-                            }),zone:store.zone)
-                            HStack { cursor; cursor.time }.help("Cursor")
-                            if store.zoom == "Days" {
-                                FormDial(key:"pace-days",title:"Days",value:Binding(get:{ Double(store.days) },set:{store.days = Int($0); store.preview()}),range:2...6,unit:"days",integral:true)
-                            }
-                        }.padding()
+                    .footerTip("Choose dates").popover(isPresented:$showDates) {
+                        PaceWhere(store:store).environment(\.look,look)
                     }
-                Button { pan(1) } label: { Image(systemName:"chevron.right") }.help("Next dates")
+                Button { pan(1) } label: { Image(systemName:"chevron.right") }.footerTip("Next dates")
             }
-            Button("Now") { store.cursor = nil; store.trial = nil; store.replay = nil; store.preview() }
-                .help("Go to the current reading.")
+            Button("Now") { store.cursor = nil; store.trial = nil; store.preview() }
+                .footerTip("Back to now")
         }.font(PT.caption).buttonStyle(.borderless)
     }
     @ViewBuilder func reading(_ out:PaceOutput) -> some View {
@@ -128,7 +120,7 @@ struct PaceTab: View {
                 Text(store.label(c.at,"EEE HH:mm")).font(PT.label.bold())
                 Spacer(minLength:0)
                 Button((store.trial != nil ? "Trial " : (out.age ?? 0) > 1800 ? "At least " : c.at > out.now ? "Projected " : "") + (c.pct.map { paceFigure($0)+"%" } ?? "Try %")) { showTrial.toggle() }
-                    .buttonStyle(.borderless).help("Try another reading at the cursor.")
+                    .buttonStyle(.borderless).footerTip("Try another reading")
                     .popover(isPresented:$showTrial) {
                         HStack {
                             FormDial(key:"trial",title:"Trial",value:Binding(get:{store.trial ?? c.pct ?? 0},set:{store.trial = $0; store.preview()}),range:0...100,unit:"%")
@@ -147,7 +139,7 @@ struct PaceTab: View {
                         Text("↔ "+paceFigure(stop-c.aim)+" pt").font(PT.caption.bold())
                             .padding(.horizontal,sc(6)).padding(.vertical,sc(3))
                             .background(look.word(.caution).color.opacity(0.14),in:Capsule())
-                            .help("Room between the aim and Stop.")
+                            .footerTip("Room before Stop")
                         mark("Stop",stop,.stop)
                     } else {
                         Spacer()
@@ -164,7 +156,7 @@ struct PaceTab: View {
             if !c.trace.isEmpty {
                 KitAside(icon:"function",words:c.trace.last.flatMap { c.trace.count > 1 ? $0.name : nil } ?? "Usual pace",lines:c.trace.enumerated().map { i,t in
                     .init(name:"\(i+1). "+t.name,detail:paceFigure(t.before)+" → "+paceFigure(t.after)+"%"+(t.weight < 1 ? " · "+paceFigure(t.weight*100)+"% blend" : ""))
-                },figure:AnyView(moved(c))).help("See what each rule changed.")
+                },figure:AnyView(moved(c))).footerTip("What each rule changed")
             } else { Text(c.name+" · "+plan.zone).font(PT.caption).foregroundStyle(.secondary) }
         }.padding(.bottom,sc(4))
     }
@@ -205,7 +197,7 @@ struct PaceTab: View {
                 store.open = rule.id
                 store.edit { $0.rules?.insert(rule,at:0) }
             } label: { Label("Add rule",systemImage:"plus") }
-            .font(PT.caption).buttonStyle(.borderless).disabled(rules.count >= 64).help("Add a rule at the cursor.")
+            .font(PT.caption).buttonStyle(.borderless).disabled(rules.count >= 64).footerTip("Add at the cursor")
         }) {
             if !rules.isEmpty {
                 KitCard {
@@ -230,7 +222,7 @@ struct PaceTab: View {
                        state:KitState(rule.effect,dim:!rule.enabled))
                     .dimmedName(!rule.enabled)
                     .trailing(Image(systemName:expanded ? "chevron.down" : "chevron.right").font(.sbIcon(9)).foregroundStyle(.secondary))
-            }.buttonStyle(KitPressStyle()).help("Higher rules get the last say.")
+            }.buttonStyle(KitPressStyle()).footerTip("Higher rules win")
             KitFold(expanded) {
                 KitRule()
                 PaceRuleEditor(rule:Binding(get:{store.bank.plan.rules?.first(where:{$0.id == rule.id}) ?? rule},set:{ next in
@@ -248,10 +240,10 @@ struct PaceTab: View {
             KitCard {
                 VStack(alignment:.leading,spacing:sc(8)) {
                     FormLine("textformat","Schedule name") {
-                        FormTitle(prompt:"Name",value:bind(\.name)).help("Name this schedule for the list.")
+                        FormTitle(prompt:"Name",value:bind(\.name)).footerTip("The schedule's name")
                     }
                     FormLine("globe","Time zone") {
-                        ZoneChoice(zone:bind(\.zone)).help("Travel keeps the hours on this clock.")
+                        ZoneChoice(zone:bind(\.zone)).footerTip("Hours follow this clock")
                     }
                     KitRule()
                     PaceNumberEditor(aim:Binding(get:{base.aim},set:{ a in store.edit { $0.base?.aim = a } }),base:true,step:store.output?.current.trace.first)
@@ -289,48 +281,80 @@ struct PaceTab: View {
                     FormLine("waveform.path","Pressure") {
                         KitChoice(title:"Pressure",options:[(1.0,"Steady","line.diagonal"),(2.0,"Gentle at first","waveform.path")],
                             value:Binding(get:{base.slowdown.power ?? 1},set:{ n in store.edit { $0.base?.slowdown.power = n } }))
-                            .help("Choose how quickly reminders become frequent.")
+                            .footerTip("How fast pressure builds")
                     }
                     FormLine("stop.circle","Stop line") {
                         KitToggle(isOn:Binding(get:{plan.stop ?? true},set:{ on in store.edit { $0.stop = on } }))
-                            .accessibilityLabel("Stop line").help("Ask to stop at a safe point.")
+                            .accessibilityLabel("Stop line").footerTip("Agents stop at this line")
                     }
                 }.font(PT.caption).sbControlSize(.small).padding(sc(11))
             }
         }.id("pace-settings")
     }
     var history: some View {
-        KitFoldSection(title:"Past weeks",icon:"clock.arrow.circlepath",words:"Replay") {
-            KitCard {
-                VStack(alignment:.leading,spacing:sc(6)) {
-                    HStack {
-                        Button("Read history") { store.loadStreams() }.help("Read this Mac’s weekly meter archives.")
-                        if !store.streams.isEmpty {
-                            Menu("Replay week") {
-                                ForEach(store.streams) { week in
-                                    Button(store.label(week.reset,"MMM d, yyyy HH:mm")) {
-                                        store.replay = week; store.cursor = week.rows.first?.first
-                                        store.zoom = "Week"; store.trial = nil; store.preview()
-                                    }
+        KitFoldSection(title:"Past weeks",icon:"clock.arrow.circlepath") {
+            VStack(spacing:sc(6)) {
+                KitCard {
+                    HStack(spacing:PT.gapS) {
+                        Image(systemName:"play.circle").font(.sbIcon(12)).foregroundStyle(look.line("claude").color).frame(width:si(17))
+                        Text("Replay a week").font(PT.label)
+                        Spacer(minLength:0)
+                        if let weeks = store.streams {
+                            if weeks.isEmpty { Text("None recorded").font(PT.caption).foregroundStyle(.secondary) }
+                            else {
+                                KitPick(key:"pace-week",title:"Weeks this Mac recorded",items:{ weeks.prefix(12).map { w in
+                                    KitPickItem(icon:"calendar",title:span(w),detail:"\(w.rows.count) readings"+(w.rows.last.map { " · ended at "+paceFigure($0.last ?? 0)+"%" } ?? "")) { store.play(w) }
+                                } }) { over in
+                                    HStack(spacing:sc(5)) {
+                                        Text(store.replay.map(span) ?? "Choose").font(.sb(11,weight:.medium))
+                                        Image(systemName:"chevron.down").font(.sbIcon(8,weight:.semibold)).foregroundStyle(.secondary)
+                                    }.padding(.horizontal,sc(9)).frame(height:PT.hit).background(.primary.opacity(over ? 0.1 : 0.06),in:Capsule())
                                 }
                             }
-                        }
-                        Text("Account unknown").foregroundStyle(.secondary)
-                    }
-                    if let rows = store.output?.history, let row = rows.first {
-                        ForEach(rows.indices,id:\.self) { i in
-                            let r = rows[i]
-                            Text((i == 0 ? "Saved" : "Draft")+" · First observed").bold()
-                            Text("Slowing "+(r.first.map {store.label($0,"MMM d HH:mm")} ?? "—")+" · Stop "+(r.stop.map {store.label($0,"MMM d HH:mm")} ?? "—"))
-                            if let n = r.left { Text(paceFigure(n)+" pt left if parked at Stop") }
-                        }
-                        let ended = (store.replay?.reset ?? 0) <= now.timeIntervalSince1970
-                        let incomplete = ended && (store.replay?.reset ?? 0)-row.last > 1800
-                        Text("\(row.gaps) gaps over 30 min · "+(incomplete ? "At most " : "")+paceFigure(row.unused)+(incomplete ? " pt left at reset" : " pt left at last reading"))
-                    }
-                }.font(PT.caption).padding(sc(9))
+                        } else { ProgressView().controlSize(.mini) }
+                    }.padding(.horizontal,sc(11)).padding(.vertical,sc(5))
+                }
+                if let week = store.replay { replayCard(week) }
             }
-        }
+        }.onAppear { store.loadStreams() }
+    }
+    func span(_ w:PaceStream) -> String { store.label(w.reset-7*86400,"MMM d")+" – "+store.label(w.reset,"MMM d") }
+    /// The replay, on a card of its own under the list it was picked from.
+    func replayCard(_ week:PaceStream) -> some View {
+        KitCard {
+            VStack(alignment:.leading,spacing:sc(8)) {
+                HStack(spacing:PT.gapS) {
+                    Text("Replay").font(.sb(10,weight:.bold)).foregroundStyle(look.word(.changed).color)
+                        .padding(.horizontal,sc(7)).padding(.vertical,sc(2)).background(look.word(.changed).color.opacity(0.14),in:Capsule())
+                    Text(span(week)).font(PT.label.weight(.semibold))
+                    Spacer(minLength:0)
+                    KitIconButton(icon:"xmark",tip:"Close the replay") { store.play(nil) }
+                }
+                if let out = store.replayed {
+                    PacePlot(store:store,result:out,still:true)
+                    if let rows = out.history, let row = rows.first {
+                        // one set of figures while the draft would have done the same as the saved schedule
+                        let same = rows.dropFirst().allSatisfy { $0.first == row.first && $0.stop == row.stop && $0.left == row.left }
+                        ForEach(same ? 0..<1 : rows.indices,id:\.self) { i in
+                            let r = rows[i], at = { (t:Double?) in t.map { store.label($0,"EEE HH:mm") } ?? "Never" }
+                            if !same { Text(i == 0 ? "Saved schedule" : "Draft").font(PT.caption.weight(.semibold)) }
+                            HStack(alignment:.top,spacing:PT.gap) {
+                                KitFact(label:"Slowing from",value:at(r.first))
+                                KitFact(label:"Stop from",value:at(r.stop))
+                                KitFact(label:"Left at Stop",value:r.left.map { paceFigure($0)+" pt" } ?? "None")
+                            }
+                        }
+                        let incomplete = week.reset <= now.timeIntervalSince1970 && week.reset-row.last > 1800
+                        HStack(alignment:.top,spacing:PT.gap) {
+                            KitFact(label:incomplete ? "Unused at most" : "Unused",value:paceFigure(row.unused)+" pt")
+                            KitFact(label:"Gaps in readings",value:"\(row.gaps)")
+                            Color.clear.frame(maxWidth:.infinity,maxHeight:0)
+                        }
+                    }
+                } else if store.replayError == nil { ProgressView().controlSize(.small).frame(maxWidth:.infinity,minHeight:sc(130)) }
+                if let e = store.replayError { notice(e) }
+            }.padding(.horizontal,sc(11)).padding(.vertical,sc(9))
+        }.revealFlash("pace-replay")
     }
     var timer: some View {
         VStack(alignment:.leading) {
@@ -348,7 +372,7 @@ struct PaceTab: View {
                 Spacer()
                 WhenButton(title:"Use this schedule until",presets:WhenPreset.long,extra:[],onPick:{ t,_ in store.until = t; store.preview() }) {
                     Label("Use until…",systemImage:"hourglass")
-                }.help("Choose when the saved schedule returns.")
+                }.footerTip("Then the saved one returns")
             }
             if let until = store.until {
                 HStack {
@@ -358,6 +382,26 @@ struct PaceTab: View {
                 }
             }
         }.font(PT.caption).padding(.horizontal,sc(3))
+    }
+}
+
+/// Where the chart looks: the day, the time, and how many days, one under the other.
+struct PaceWhere:View {
+    @ObservedObject var store:PaceStore
+    var body:some View {
+        let at = Binding(get:{Date(timeIntervalSince1970:store.cursor ?? store.output?.current.at ?? Date().timeIntervalSince1970)},set:{
+            store.cursor = $0.timeIntervalSince1970; store.preview()
+        })
+        VStack(alignment:.leading,spacing:PT.gapS) {
+            KitMonth(date:at,zone:store.zone)
+            KitRule()
+            FormLine("clock","Time") { FormDate(key:"cursor",date:at,zone:store.zone).time }
+            if store.zoom == "Days" {
+                FormLine("square.stack","Show") {
+                    FormDial(key:"pace-days",title:"Days",value:Binding(get:{ Double(store.days) },set:{ store.show("Days",days:Int($0)) }),range:2...6,unit:"days",integral:true)
+                }
+            }
+        }.padding(PT.gap)
     }
 }
 

@@ -91,7 +91,7 @@ struct SettingsTabView: View {
                         if query.isEmpty && store.tabOrder != Visibility.defaultTabOrder {
                             Button("Default order") { store.tabOrder = Visibility.defaultTabOrder }
                                 .buttonStyle(.link).font(PT.caption)
-                                .help("Put the tabs back in the default order")
+                                .footerTip("Back to the default order")
                         }
                     }
                     note(query.isEmpty ? "Drag the grip to change a tab's place within its space. Open a tab to choose its sections; hidden ones are not read at all."

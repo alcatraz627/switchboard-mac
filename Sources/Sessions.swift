@@ -414,7 +414,7 @@ struct SessionsPage: View {
                         SessionActions.openHub { failed = $0 }
                     } label: { Label("Hub", systemImage: "rectangle.grid.2x2") }
                         .buttonStyle(.borderless).font(.sb(11.5))
-                        .help("Every session, past ones too; middle-click for browser")
+                        .footerTip("All sessions")
                         .onMiddleClick("shub", space: cardSpace) { failed = nil; SessionActions.openHub(inBrowser: true) { failed = $0 } }
                     Spacer()
                 }
@@ -540,7 +540,7 @@ struct HeroCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: open) { Label("Open transcript", systemImage: "text.bubble") }
                 .sbControlSize(.small)
-                .help("Read the whole session in the hub")
+                .footerTip("Open the session")
         }
         .padding(.horizontal, sc(10)).padding(.vertical, sc(8))
         .background(shape.fill(look.boardFill.color).overlay(shape.fill(caution.opacity(0.09))))

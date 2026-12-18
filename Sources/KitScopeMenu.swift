@@ -224,6 +224,8 @@ struct KitMenuRow: View {
     /// The icon takes the line colour, for a thing that is a place (a project).
     var tinted = false
     var selected = false
+    /// A menu of things to do has nothing chosen, so it drops the check column.
+    var checks = true
     /// A button at the end: its icon, its tooltip and what it does. The row's own click is not used by it.
     var trailing: (icon: String, help: String, action: () -> Void)?
     let pick: () -> Void
@@ -234,8 +236,10 @@ struct KitMenuRow: View {
     var body: some View {
         let ink = look.line(space).color
         HStack(spacing: PT.gapS) {
-            Image(systemName: "checkmark").font(.sbIcon(10, weight: .semibold)).foregroundStyle(ink)
-                .opacity(selected ? 1 : 0).frame(width: si(12))
+            if checks {
+                Image(systemName: "checkmark").font(.sbIcon(10, weight: .semibold)).foregroundStyle(ink)
+                    .opacity(selected ? 1 : 0).frame(width: si(12))
+            }
             Image(systemName: icon).font(.sbIcon(12)).foregroundStyle(tinted ? ink : Color.secondary).frame(width: si(14))
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(PT.label).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
@@ -269,6 +273,8 @@ struct KitScopeLine: View {
     var summary: String?
     var summaryHelp = ""
     var id = "scope"
+    /// Further controls for the page, at the end of the same line.
+    var controls: AnyView?
     @Environment(\.look) private var look
 
     var body: some View {
@@ -279,10 +285,11 @@ struct KitScopeLine: View {
             if let summary {
                 Text(summary).font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1).help(summaryHelp)
             }
+            if let controls { controls }
         }
-        .frame(height: sc(32))
-        // the same outer padding as the search field beside it on other tabs
-        .padding(.horizontal, PT.gap).padding(.top, PT.gap - 2).padding(.bottom, 2)
+        // as high as its control: the page's own gaps are the room around it
+        .frame(height: PT.hit)
+        .padding(.horizontal, PT.gap).padding(.top, PT.gapXS)
     }
 }
 

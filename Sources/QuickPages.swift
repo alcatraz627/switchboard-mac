@@ -564,7 +564,7 @@ struct QuickCard: View {
                     Image(systemName: "gearshape").font(.sbIcon(12, weight: .medium))
                 }
                 .buttonStyle(.borderless).foregroundStyle(.secondary).headerRing("gear", $focus, state)
-                .help("Hover card settings: pages, delay, what Now shows")
+                .footerTip("Hover card settings")
             }
         }
     }
@@ -638,7 +638,7 @@ struct QuickCard: View {
                 if let n = state.badges.first(where: { $0.id == "approvals" })?.count, n > 0 {
                     Button { state.page = .approvals } label: {
                         Label("Approvals · \(n)", systemImage: "hand.raised")
-                    }.help("Open waiting approvals")
+                    }.footerTip("Open waiting approvals")
                 }
             }.buttonStyle(.plain).font(PT.caption).foregroundStyle(.secondary)
             if showStatus {
@@ -924,7 +924,7 @@ struct QuickCard: View {
                 Spacer(minLength: 0)
             }
         }
-        .help("Claude's weekly limit")
+        .footerTip("Claude's weekly limit")
     }
 
     // ── Lights ──────────────────────────────────────────────────────────────
@@ -1012,7 +1012,7 @@ struct QuickCard: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(n.content, forType: .string)
                 } label: { Image(systemName: "doc.on.doc").font(.sbIcon(10.5)) }
-                    .buttonStyle(.borderless).help("Copy the note")
+                    .buttonStyle(.borderless).footerTip("Copy the note")
                 Button { var m = n; m.pinned.toggle(); notes.update(m) } label: {
                     Image(systemName: n.pinned ? "pin.slash" : "pin").font(.sbIcon(10.5))
                 }
@@ -1051,9 +1051,9 @@ struct QuickCard: View {
                                     .mark(Image(systemName: "bell.and.waves.left.and.right.fill").font(.sbIcon(10.5)).foregroundStyle(timerColor(t.color)))
                                     .stateView(HStack(spacing: sc(5)) {
                                         Button { timers.stopRinging(t.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
-                                            .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).help("Stop the ring")
+                                            .buttonStyle(.borderedProminent).tint(timerColor(t.color)).sbControlSize(.small).footerTip("Stop the ring")
                                         Button { timers.extend(t, by: 60) } label: { Label("1 min", systemImage: "plus") }
-                                            .sbControlSize(.small).help("Stop ringing, run a minute more")
+                                            .sbControlSize(.small).footerTip("One more minute")
                                     }, tappable: false)
                             }
                         }
@@ -1089,9 +1089,9 @@ struct QuickCard: View {
         KitBoardRow(lamp: .clear, name: t.label, slot: {
             HStack(spacing: sc(6)) {
                 Button { timers.extend(t, by: 60) } label: { Image(systemName: "plus.circle").font(.sbIcon(11)) }
-                    .buttonStyle(.borderless).help("Add a minute")
+                    .buttonStyle(.borderless).footerTip("Add a minute")
                 Button { timers.remove(t) } label: { Image(systemName: "xmark.circle").font(.sbIcon(11)) }
-                    .buttonStyle(.borderless).help("Stop it")
+                    .buttonStyle(.borderless).footerTip("Stop it")
             }
             .foregroundStyle(.secondary)
         })

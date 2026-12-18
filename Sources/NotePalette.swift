@@ -192,29 +192,29 @@ struct NoteDotsEditor: View {
     private func row(_ d: NoteDot) -> some View {
         HStack(spacing: 8) {
             ColorPicker("", selection: Binding(get: { NotePalette.color(of: d) }, set: { palette.recolor(d.key, hex: NotePalette.hex(of: $0)) }), supportsOpacity: false)
-                .labelsHidden().help("Change this colour")
+                .labelsHidden().footerTip("Change this colour")
             DotNameField(text: d.label) { palette.rename(d.key, to: $0) }
             Spacer(minLength: 4)
             Text(use(d.key)).font(PT.caption).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
             Button { if count(d.key) > 0 { pendingRemove = d } else { palette.remove(d.key) } } label: {
                 Label("Remove", systemImage: "trash").lineLimit(1).fixedSize()
             }
-            .sbControlSize(.small).disabled(palette.dots.count <= 1).help("Remove this dot")
+            .sbControlSize(.small).disabled(palette.dots.count <= 1).footerTip("Remove this dot")
         }
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
     }
 
     private var addRow: some View {
         HStack(spacing: 8) {
-            ColorPicker("", selection: $newColor, supportsOpacity: false).labelsHidden().help("Colour of the new dot")
+            ColorPicker("", selection: $newColor, supportsOpacity: false).labelsHidden().footerTip("Colour of the new dot")
             TextField("Name a new dot", text: $newLabel).textFieldStyle(.plain).font(PT.label).inputBox(focused: false)
                 .onSubmit(add)
             Spacer(minLength: 4)
             Button(action: add) { Label("Add", systemImage: "plus").lineLimit(1).fixedSize() }
                 .sbControlSize(.small).disabled(newLabel.trimmingCharacters(in: .whitespaces).isEmpty || palette.dots.count >= NotePalette.maxDots)
-                .help("Add a dot with this name and colour")
+                .footerTip("Add a dot")
             Button { palette.reset() } label: { Label("Reset", systemImage: "arrow.counterclockwise").lineLimit(1).fixedSize() }
-                .sbControlSize(.small).disabled(palette.dots == NotePalette.eight).help("Back to the shared eight")
+                .sbControlSize(.small).disabled(palette.dots == NotePalette.eight).footerTip("Back to the shared eight")
         }
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
     }
@@ -233,7 +233,7 @@ struct NoteDotsEditor: View {
         HStack(spacing: 8) {
             Spacer(minLength: 4)
             Button { palette.reset() } label: { Label("Reset", systemImage: "arrow.counterclockwise").lineLimit(1).fixedSize() }
-                .sbControlSize(.small).disabled(palette.dots == NotePalette.eight).help("Back to the shared eight")
+                .sbControlSize(.small).disabled(palette.dots == NotePalette.eight).footerTip("Back to the shared eight")
         }
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
     }

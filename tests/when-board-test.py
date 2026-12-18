@@ -69,8 +69,8 @@ code, doc = board("settings")
 rows = {s["target"]: s for s in doc["settings"]}
 ok("it lists every setting a rule can act on with the owner's own values, and leaves out what has a clock of its own",
    rows[WATCH]["plain"] == "off" and rows["ops.usage5h_amber_pct"]["plain"] == "75"
-   and {"model.fable", "ops.codex_gate_pct", "git.push_main", "keepwarm.due_min"} <= set(rows)
-   and not any(k.startswith(("ops.weekpace", "keepwarm.band_", "svc.")) for k in rows), sorted(rows))
+   and {"model.fable", "ops.codex_gate_pct", "git.push_main", "keepwarm.due_min", "svc.brew_idle_hours"} <= set(rows)
+   and not any(k.startswith(("ops.weekpace", "keepwarm.band_")) for k in rows), sorted(rows))
 ok("and who is signed in", doc["account"] == {"id": "org-work", "name": "org-work@example.com"}, doc["account"])
 ok("looking saves nothing, so every setting still reads as before", not os.path.exists(ROOT + "/when.json") and agent_reads(WATCH, AT) == "off")
 
@@ -100,6 +100,9 @@ code, doc = board("settings-apply", saved(doc, "ops.usage5h_amber_pct", [rule("e
 kept = {r["target"]: r for r in json.load(open(ROOT + "/when.json"))["rows"]}
 ok("a number is stored as a number and reads back as text", code == 0 and kept["ops.usage5h_amber_pct"]["rules"][0]["value"] == 70
    and agent_reads("ops.usage5h_amber_pct", AT + 201) == "70", doc)
+code, doc = board("settings-apply", saved(doc, "svc.brew_idle_hours", [rule("short", "3", work)]), AT + 202)
+ok("the database timer's own read follows a rule", code == 0 and float(agent_reads("svc.brew_idle_hours", AT + 203)) == 3, doc)
+code, doc = board("settings-apply", saved(doc, "svc.brew_idle_hours", []), AT + 204)
 ok("saving one setting leaves the others' rules alone", kept[WATCH]["rules"][0]["id"] == "work", kept)
 
 ok("a save made on an old reading is refused", board("settings-apply", dict(saved(doc, WATCH, []), revision=0), AT + 210)[0] == 3)

@@ -35,7 +35,7 @@ struct AppetiteStudy: View {
             KitRule()
             DisclosureGroup("Work, models and your own entries",isExpanded:$showDefaults) {
                 AppetiteTab(policy:policy)
-            }.font(PT.label).help("See the weekly chart and default choices")
+            }.font(PT.label).footerTip("Weekly chart")
         }.padding(PT.gap)
     }
     func heading(_ name:String,_ icon:String,_ text:String) -> some View {
@@ -78,7 +78,7 @@ struct AppetiteStudy: View {
                         }.frame(width:w)
                     }.frame(height:sc(60))
                 }
-            }.help("Filled share spent so far")
+            }.footerTip("Filled share spent so far")
             KitCard {
                 ForEach(models.indices,id:\.self) { i in
                     if i > 0 { KitRule() }
@@ -134,7 +134,7 @@ struct AppetiteStudy: View {
                         Button {
                             if pin { pins.remove(model) }
                             else { pins.insert(model); exceptions[model] = WhenRow(base:computed(i).lowercased()) }
-                        } label: { Image(systemName:pin ? "pin.fill" : "pin") }.buttonStyle(.borderless).help("Keep this choice when priorities change")
+                        } label: { Image(systemName:pin ? "pin.fill" : "pin") }.buttonStyle(.borderless).footerTip("Keep this choice")
                     }.font(PT.label).padding(.horizontal,sc(12)).frame(height:sc(29))
                     if open == model && pin { editor(model) }
                 }

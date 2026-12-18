@@ -24,10 +24,13 @@ struct PacePlot: View {
     let result: PaceOutput
     @Environment(\.look) private var look
     @ObservedObject var grip: PaceGrip
-    init(store:PaceStore,result:PaceOutput) {
+    /// A picture of a past week: it reads under the pointer and changes nothing.
+    let still: Bool
+    init(store:PaceStore,result:PaceOutput,still:Bool = false) {
         self.store = store
         self.result = result
-        self.grip = store.grip
+        self.still = still
+        self.grip = still ? PaceGrip() : store.grip
     }
     private var drag: Double? { grip.position }
     private var handle:Int? {
@@ -39,7 +42,7 @@ struct PacePlot: View {
     @State private var over: Double?
     private var period: Double { result.hi-result.lo }
     private var grips: [Double] {
-        guard let id = store.open, let rule = store.bank.plan.rules?.first(where:{$0.id == id}),
+        guard !still, let id = store.open, let rule = store.bank.plan.rules?.first(where:{$0.id == id}),
               rule.when.hours != nil, let match = result.current.trace.first(where:{$0.id == id}),
               let start = match.first, let end = match.last else { return [] }
         return [start,end]
@@ -75,7 +78,7 @@ struct PacePlot: View {
                         if case .active(let l) = p, l.x >= axis { t = result.lo+period*(l.x-axis)/w }
                         if over != t { over = t }
                     }
-                    .gesture(DragGesture(minimumDistance:0).onChanged { v in
+                    .gesture(still ? nil : DragGesture(minimumDistance:0).onChanged { v in
                         if drag == nil {
                             let nearest = times.indices.min { abs(x(times[$0])-v.startLocation.x) < abs(x(times[$1])-v.startLocation.x) }
                             if let i = nearest, abs(x(times[i])-v.startLocation.x) < 10, v.startLocation.y > geo.size.height-52 { handle = i }
@@ -107,19 +110,16 @@ struct PacePlot: View {
                         }
                     })
                     .transaction { $0.animation = nil }
-            }.frame(height:sc(178))
-                .keyRow("pace-cursor",RowKeyActions(step:{ n in
-                    store.cursor = min(result.hi-1,max(result.lo,result.current.at+Double(n)*900))
-                    store.preview()
-                }),name:"Time cursor")
-                .help("Scrub the chart. Drag below to add hours.")
+            }.frame(height:sc(still ? 130 : 178))
+                .modifier(CursorKeys(store:store,result:result,on:!still))
+                .footerTip(still ? nil : "Drag: cursor + hours below")
             HStack(spacing:sc(10)) {
                 key("Used",.clear,[])
                 if result.points.contains(where:{$0.projected && $0.pct != nil}) { key("Projected",.clear,[0.5,4]) }
                 if result.points.contains(where:{$0.saved != nil}) { key("Saved",.changed,[5,3]) }
                 key("Aim",.caution,[])
                 if result.points.contains(where:{$0.limit != nil}) { key("Stop",.stop,[3,3]) }
-            }.help("Lines interpolate between samples. Dots show projected use.")
+            }.footerTip("Dots are projected use")
         }
     }
     static func nearest(_ points:[PaceSample],_ t:Double) -> PaceSample? {
@@ -140,10 +140,11 @@ struct PacePlot: View {
             }
         }
         return (0..<7).compactMap { i -> (Double,String)? in
-            let count = store.zoom == "Days" ? store.days : 7
+            let some = !still && store.zoom == "Days"
+            let count = some ? store.days : 7
             guard i < count else { return nil }
             let t = result.lo+period*(Double(i)+0.5)/Double(count)
-            return (t,store.label(t,store.zoom == "Days" ? "EEE d" : "EEE"))
+            return (t,store.label(t,some ? "EEE d" : "EEE"))
         }
     }
     private func key(_ title:String,_ a:Aspect,_ dash:[CGFloat]) -> some View {
@@ -153,6 +154,18 @@ struct PacePlot: View {
                 .frame(width:15,height:8)
             Text(title).font(PT.caption).foregroundStyle(.secondary)
         }.fixedSize()
+    }
+}
+
+private struct CursorKeys: ViewModifier {
+    let store: PaceStore, result: PaceOutput, on: Bool
+    func body(content: Content) -> some View {
+        if on {
+            content.keyRow("pace-cursor",RowKeyActions(step:{ n in
+                store.cursor = min(result.hi-1,max(result.lo,result.current.at+Double(n)*900))
+                store.preview()
+            }),name:"Time cursor")
+        } else { content }
     }
 }
 
@@ -197,7 +210,7 @@ private struct StayInside: ViewModifier {
 }
 
 private struct PaceLines: View, Equatable {
-    static func == (lhs:Self,rhs:Self) -> Bool { lhs.output.identity == rhs.output.identity && lhs.ticks.map(\.1) == rhs.ticks.map(\.1) }
+    static func == (lhs:Self,rhs:Self) -> Bool { lhs.output.identity == rhs.output.identity && lhs.output.lo == rhs.output.lo && lhs.output.hi == rhs.output.hi && lhs.ticks.map(\.1) == rhs.ticks.map(\.1) }
     let output: PaceOutput
     let ticks: [(Double,String)]
     @Environment(\.look) var look

@@ -565,7 +565,7 @@ struct AppetiteTab: View {
                     WhenButton(title: "Applies until", presets: WhenPreset.long, initial: d, onPick: { t, _ in edit(about) { $0.when = .until(t) } }) {
                         Image(systemName: "calendar.badge.clock").font(.sbIcon(12)).foregroundStyle(.secondary)
                     }
-                    .help("Change the time")
+                    .footerTip("Change the time")
                 }
             }
         })
@@ -592,7 +592,7 @@ struct AppetiteTab: View {
             .trailing(Menu {
                 ForEach(Lean.meters, id: \.id) { k in Button(k.name) { edit(about) { $0.when = .above(meter: k.id, pct: pct) } } }
             } label: { Image(systemName: "gauge.with.dots.needle.33percent") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Which meter"))
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().footerTip("Which meter"))
     }
 }
 

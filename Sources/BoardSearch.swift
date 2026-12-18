@@ -37,7 +37,7 @@ struct BoardField: View {
                 Button { change(""); focused = true } label: {
                     Image(systemName: "xmark.circle.fill").font(.sbIcon(11))
                 }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).help("Clear the search")
+                .buttonStyle(.borderless).foregroundStyle(.secondary).footerTip("Clear the search")
             }
         }
         .inputBox(focused: focused)

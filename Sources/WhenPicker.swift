@@ -177,7 +177,9 @@ struct WhenPanel: View {
     @State private var choice = 0
     @State private var typed = ""
     @State private var custom = Date().addingTimeInterval(3600)
-    @State private var showCalendar = false
+    @State private var showCalendar = Self.calendarFirst
+    /// Opens on the calendar, for a picture of it.
+    static var calendarFirst = false
     @FocusState private var fieldFocused: Bool
     @Environment(\.look) private var look
     @Environment(\.lineSpace) private var space
@@ -227,7 +229,7 @@ struct WhenPanel: View {
             TextField(title, text: $typed, prompt: Text("45m, fri 5pm").foregroundColor(look.faint.color))
                 .textFieldStyle(.plain).font(PT.label)
                 .focused($fieldFocused)
-                .help("A time: 90m, 3h, tomorrow 9am, fri 5pm")
+                .footerTip("Example: tomorrow 9am")
                 .onSubmit { if let d = typedDate { pick(d) } }
                 // Escape lets go of the keyboard; a second Escape closes the menu
                 .onExitCommand { fieldFocused = false }
@@ -241,7 +243,7 @@ struct WhenPanel: View {
                     .foregroundStyle(showCalendar ? AnyShapeStyle(look.line(space).color) : AnyShapeStyle(.secondary))
                     .frame(width: PT.hit, height: PT.hit).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Pick on a calendar")
+            .buttonStyle(.plain).footerTip("Pick on a calendar")
         }
         .padding(.leading, sc(8)).padding(.trailing, sc(3))
         .frame(height: Self.fieldHeight)
@@ -271,12 +273,13 @@ struct WhenPanel: View {
 
     private var calendar: some View {
         VStack(alignment: .leading, spacing: PT.gapS) {
-            DatePicker("", selection: $custom, in: Date()..., displayedComponents: [.date]).datePickerStyle(.graphical).labelsHidden()
-            HStack {
-                DatePicker("", selection: $custom, displayedComponents: [.hourAndMinute]).labelsHidden().datePickerStyle(.field)
-                Text(WhenText.end(custom)).font(PT.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Set") { pick(custom) }.sbControlSize(.small).keyboardShortcut(.defaultAction)
+            KitMonth(date: $custom, from: Date()).frame(maxWidth: .infinity)
+            HStack(spacing: PT.gapS) {
+                FormDate(key: "when-menu", date: $custom, zone: .current).time
+                Text(custom <= Date() ? "Passed" : "in " + countdownText(to: custom, now: Date())).font(PT.caption).monospacedDigit().lineLimit(1)
+                    .foregroundStyle(custom <= Date() ? AnyShapeStyle(look.word(.caution).color) : AnyShapeStyle(.secondary))
+                Spacer(minLength: 0)
+                Button("Set") { pick(custom) }.sbControlSize(.small).keyboardShortcut(.defaultAction).disabled(custom <= Date())
             }
         }
         .padding(.horizontal, sc(8)).padding(.bottom, PT.gapXS)

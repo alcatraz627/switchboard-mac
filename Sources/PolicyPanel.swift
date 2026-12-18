@@ -270,6 +270,8 @@ struct PolicyPanel: View {
     @ObservedObject var store: PolicyStore
     /// Fixed-height rendering for snapshots, where a ScrollView would clip.
     var unbounded = false
+    /// Draws the header's every button in a picture too.
+    static var wholeHeader = false
     /// Pins a tab for snapshots; nil follows the owner's last choice.
     var forcedTab: String? = nil
     @StateObject var heights = TabHeights()
@@ -356,24 +358,30 @@ struct PolicyPanel: View {
                         .disabled(page.id != current.id)
                     Spacer(minLength: sc(16)).frame(width: sc(16))
                 }
-                if !unbounded {
+                if !unbounded || Self.wholeHeader {
+                    let places = recents
+                    headerIcon("clock.arrow.circlepath", on: showRecent, ring: "hdr.recent", help: "Recent pages") { showRecent.toggle() }
+                        .disabled(places.isEmpty)
+                        .popover(isPresented: $showRecent, arrowEdge: .bottom) {
+                            KitPickList(items: places) { $0.act(); showRecent = false }.environment(\.look, look)
+                        }
                     headerIcon("pin.square", ring: "hdr.pindesk",
-                               help: "Pin \(current.title) to the desktop (⌘D)") {
+                               help: "Pin to the desktop ⌘D") {
                         DeskPanels.shared.pin(.tab, current.id)
                     }
                     // pinned open: a click outside no longer closes the panel (⌘P)
                     headerIcon(pin.on ? "pin.fill" : "pin", on: pin.on, ring: "hdr.pinopen",
-                               help: pin.on ? "Pinned open; click to let a click outside close it again" : "Keep the panel open until you close it (⌘P)") {
+                               help: pin.on ? "Let the panel close ⌘P" : "Keep the panel open ⌘P") {
                         actions.runners["panel.pinopen"]?()
                     }
                 }
                 // ⓘ keeps the key hints up on every tab; holding ⌘ shows them for a moment
                 headerIcon(actions.hintsPinned ? "info.circle.fill" : "info.circle", on: actions.hintsPinned, ring: "hdr.hints",
-                           help: actions.hintsPinned ? "Hide the key hints (hold ⌘ to see them for a moment)" : "Keep the key hints up on every tab") {
+                           help: actions.hintsPinned ? "Hide the key hints" : "Show the key hints") {
                     actions.hintsPinned.toggle()
                 }
                 ForEach(shown.filter { Visibility.space(of: $0.id) == nil }) { c in
-                    headerIcon(c.icon, on: c.id == current.id, ring: c.id, help: c.title + ": " + c.subtitle) { open(c) }
+                    headerIcon(c.icon, on: c.id == current.id, ring: c.id, help: c.title) { open(c) }
                 }
             }
             .frame(height: sc(42))
@@ -392,6 +400,15 @@ struct PolicyPanel: View {
         .padding(.bottom, 4)
     }
 
+    @State private var showRecent = false
+    /// The pages opened lately, latest first, without the one on screen.
+    private var recents: [KitPickItem] {
+        Visibility.recentTabs.filter { $0 != current.id }.prefix(8).compactMap { id in
+            shown.first { $0.id == id }.map { c in
+                KitPickItem(icon: c.icon, title: c.title, detail: Visibility.spaces.first { $0.tabs.contains(id) }?.title) { open(c) }
+            }
+        }
+    }
     @ObservedObject private var aim = TabAim.shared
     @ObservedObject private var keys = PanelKeys.shared
     @ObservedObject private var pin = PanelPin.shared
@@ -438,7 +455,7 @@ struct PolicyPanel: View {
         .buttonStyle(KitPressStyle())
         .foregroundStyle(on ? tint : Color.secondary)
         .keyRing(keys.zone == .spaces && keys.spacePick == ring, radius: 5, tint: tint)
-        .help(help)
+        .footerTip(help).accessibilityLabel(help)
     }
 
     /// Spaces that have at least one visible tab, with those tabs in the owner's order.
@@ -596,7 +613,7 @@ struct PolicyPanel: View {
                 Image(systemName: "arrow.clockwise").font(.sbIcon(11))
             }
             .buttonStyle(.borderless)
-            .help("Reload this tab")
+            .footerTip("Reload this tab")
         }
     }
 }
@@ -648,16 +665,18 @@ struct AgentsTabView: View {
             // What a Usage tab sets is left to that tab. One repository's override of it has no other place, so it shows here.
             let board = part == .permissions && store.loadedScope == store.scope ? PermissionBoard.rules(store) : []
             if !board.isEmpty { PermissionBoard(read: board, store: store) }
-            ForEach(groups, id: \.name) { g in PolicyGroupView(name: g.name, items: g.items, store: store) }
+            if part != .models { ForEach(groups, id: \.name) { g in PolicyGroupView(name: g.name, items: g.items, store: store) } }
             // What is loaded now, the same rows Services lists. One Mac has one set, whatever the scope.
             if part == .models {
-                LocalModelsLive(store: store)
-                ForEach(store.systemGroups.filter { $0.title == "Models" }) { g in
-                    KitFoldSection(title: "On this Mac", count: g.rows.count, lamp: SectionState.lamp(for: g.rows)) {
+                let mac = store.systemGroups.first { $0.title == "Models" }
+                LocalModelsLive(store: store, settings: groups.flatMap(\.items), server: (mac?.rows ?? []).filter { $0.key == "models-ollama" })
+                if let g = mac {
+                    let rows = g.rows.filter { $0.key != "models-ollama" }
+                    KitFoldSection(title: "Memory", icon: "gauge.with.dots.needle.50percent", count: rows.count, lamp: SectionState.lamp(for: rows)) {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {
-                            let columns = SystemRowView.Columns(g.rows)
-                            KitRows(items: g.rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
+                            let columns = SystemRowView.Columns(rows)
+                            KitRows(items: rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
                         }
                     }
                 }
@@ -1041,6 +1060,7 @@ struct SystemRowView: View, Equatable {
             }
             if opens && expanded {
                 VStack(spacing: 0) {
+                    if let id = row.message { KitRule(); KitLetters(id: id) }
                     let words = row.children.filter { $0.reading != nil }
                     if !words.isEmpty {
                         KitRule()
@@ -1205,9 +1225,9 @@ struct SystemRowView: View, Equatable {
     private static func badgeWord(_ state: SystemRow.State) -> KitState {
         switch state {
         case .on(let c): return KitState("On", aspect: aspect(of: c))
-        case .off: return KitState("Off", dim: true)
+        case .off: return KitState("Off", aspect: .idle)
         case .count(let n, let c): return KitState("\(n)", aspect: aspect(of: c))
-        case .ok: return KitState("OK", dim: true)
+        case .ok: return KitState("OK", aspect: .clear)
         }
     }
 
@@ -1283,11 +1303,11 @@ struct SystemRowView: View, Equatable {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help(TranscriptWindow.isHub(url) ? "Open \(link) in Switchboard's window. Middle-click for the browser." : "Open \(link)")
+                .footerTip(TranscriptWindow.isHub(url) ? "Open + middle-click for browser" : "Open in the browser")
                 .onMiddleClick("link-" + (row.key ?? row.label), space: panelSpace) { NSWorkspace.shared.open(url) }
             }
             if let label = row.buttonLabel, let action = row.action {
-                iconButton(Self.symbol(for: label), tip: "\(label): \(row.tip)", action: action)
+                iconButton(Self.symbol(for: label), tip: FooterTips.brief(row.tip, name: label), action: action)
             }
         }
     }
@@ -1342,7 +1362,7 @@ struct SystemRowView: View, Equatable {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
-        .help(tip)
+        .footerTip(tip).accessibilityLabel(tip)
     }
 
     @ViewBuilder private func rowButton(_ b: RowButton) -> some View {
@@ -1361,7 +1381,7 @@ struct SystemRowView: View, Equatable {
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .foregroundStyle(.secondary)
             .disabled(busyButton != nil)
-            .help(b.help.isEmpty ? b.label : b.help)
+            .footerTip(FooterTips.brief(b.help, name: b.label))
         } else {
             plainRowButton(b)
         }
@@ -1370,12 +1390,12 @@ struct SystemRowView: View, Equatable {
     @ViewBuilder private func plainRowButton(_ b: RowButton) -> some View {
         let copied = copiedButton == b.label
         let symbol = copied ? "checkmark" : (b.icon ?? Self.symbol(for: b.label))
-        let tip = copied ? (b.doneTip ?? "Copied") : (b.help.isEmpty ? b.label : "\(b.label): \(b.help)")
+        let tip = copied ? FooterTips.brief(b.doneTip ?? "Copied") : FooterTips.brief(b.help, name: b.label)
         if b.words {
             Button { press(b) } label: {
                 Label(b.label, systemImage: symbol).labelStyle(.titleAndIcon).font(.sb(11))
             }
-            .sbControlSize(.small).help(tip).disabled(busyButton != nil)
+            .sbControlSize(.small).footerTip(tip).disabled(busyButton != nil)
         } else {
             iconButton(symbol, tip: tip, tint: copied ? look.aspect.clear.color : nil) { press(b) }
                 .disabled(busyButton != nil)
@@ -1471,7 +1491,7 @@ struct SystemRowView: View, Equatable {
                 .foregroundStyle(active ? AnyShapeStyle(look.aspect.changed.color) : AnyShapeStyle(.secondary))
         }
         .fixedSize()
-        .help(row.isOn ? "Turn this off for a while" : "Turn this on for a while")
+        .footerTip(row.isOn ? "Off for a while" : "On for a while")
     }
 }
 
@@ -1714,7 +1734,7 @@ struct PolicyRowContent: View, Equatable {
                     .foregroundStyle(active ? AnyShapeStyle(look.aspect.changed.color) : AnyShapeStyle(.secondary))
             }
             .fixedSize()
-            .help("Change later; current value holds until then")
+            .footerTip("Change later")
         }
     }
 }
@@ -2691,7 +2711,7 @@ struct SearchField: View {
                     Image(systemName: "xmark.circle.fill").font(.sbIcon(11))
                 }
                 .buttonStyle(.borderless).foregroundStyle(.secondary)
-                .help("Clear")
+                .footerTip("Clear")
             }
         }
         .inputBox(focused: focused)

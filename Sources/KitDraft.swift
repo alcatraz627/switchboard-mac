@@ -256,13 +256,13 @@ struct DraftActions: View {
             Button { withAnimation(Motion.slow) { drafts.reset() } } label: { Label("Reset", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(.borderless).font(PT.label)
                 .disabled(drafts.batches > 0)
-                .help("Back to what is saved")
+                .footerTip("Back to what is saved")
             Button { drafts.apply(policy) } label: { Label(drafts.paceUntil == nil && !drafts.temporarySchedule ? "Apply" : "Start", systemImage: "checkmark") }
                 .buttonStyle(.borderedProminent).sbControlSize(.small)
                 .tint(look.aspect.changed.color)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(drafts.batches > 0 || (drafts.scheduleChanged && !drafts.scheduleReady))
-                .help("Save and use it (\u{2318}\u{21A9})")
+                .footerTip("Save and use it (\u{2318}\u{21A9})")
         }
     }
 }

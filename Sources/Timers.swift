@@ -375,7 +375,7 @@ private struct TimersList: View {
             Text("Run on").font(.sb(10.5)).foregroundStyle(.secondary)
             DevicePicker(phone: Binding(get: { device == Runs.other }, set: { device = $0 ? Runs.other : Runs.me }))
         }
-        .help("Which device runs it; phones wait for pickup")
+        .footerTip("Which device rings")
     }
 
     var body: some View {
@@ -466,7 +466,7 @@ private struct TimersList: View {
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(timerColor(color ?? "blue").opacity(0.25)))
                 }
-                .help("Pick a length; it starts at once")
+                .footerTip("Starts at once")
             }
             // the run-on choice, the templates every device shares, then the last few timers, to start again in one click
             FlowLayout(spacing: 5) {
@@ -541,7 +541,7 @@ struct TimerRow: View {
                     } else {
                         Text(timer.label).font(PT.label)
                             .onTapGesture { startRename() }
-                            .help("Click to rename")
+                            .footerTip("Click to rename")
                     }
                     Spacer()
                     if timer.running {
@@ -549,7 +549,7 @@ struct TimerRow: View {
                     } else if timers.ringing.contains(timer.id) {
                         Button { timers.stopRinging(timer.id) } label: { Label("Stop", systemImage: "bell.slash.fill") }
                             .buttonStyle(.borderedProminent).tint(timerColor(timer.color)).sbControlSize(.small)
-                            .help("Stop the ring")
+                            .footerTip("Stop the ring")
                     } else {
                         Label("Done", systemImage: "checkmark.circle").font(PT.caption).foregroundStyle(.secondary)
                     }

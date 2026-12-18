@@ -439,7 +439,12 @@ enum Visibility {
     static func lastTab(in space: String) -> String? {
         (AppDefaults.store.dictionary(forKey: spaceTabKey) as? [String: String])?[space]
     }
+    /// The pages opened lately, latest first, each once.
+    static let recentKey = "switchboard.recentTabs"
+    static var recentTabs: [String] { AppDefaults.store.stringArray(forKey: recentKey) ?? [] }
+    static func recent(_ tabs: [String], adding tab: String) -> [String] { Array(([tab] + tabs.filter { $0 != tab }).prefix(12)) }
     static func rememberTab(_ tab: String) {
+        AppDefaults.store.set(recent(recentTabs, adding: tab), forKey: recentKey)
         if shelf.contains(tab) { AppDefaults.store.set(tab, forKey: shelfKey) }
         guard let s = space(of: tab) else { return }
         var d = (AppDefaults.store.dictionary(forKey: spaceTabKey) as? [String: String]) ?? [:]

@@ -187,7 +187,7 @@ struct CommentsPanel: View {
                 TextField("Reply", text: Binding(get: { reply[t.id] ?? "" }, set: { reply[t.id] = $0 })).textFieldStyle(.plain).font(PT.caption)
                     .inputBox(focused: false).onSubmit { send(t) }
                 Button("Reply") { send(t) }.disabled((reply[t.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty || busy)
-                Button("Done") { close(t) }.disabled(busy).help("Close this thread")
+                Button("Done") { close(t) }.disabled(busy).footerTip("Close this thread")
             }
         }
         .padding(8).background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))

@@ -302,7 +302,8 @@ final class LocalModelsStore: ObservableObject {
     }
 
     /// Models in memory, each with how long it stays and how to change that.
-    func warmRows() -> [SystemRow] {
+    /// `said` when the server's own row above already tells that nothing is loaded.
+    func warmRows(said: Bool = false) -> [SystemRow] {
         var rows: [SystemRow] = resident.map { m in
             let name = m.name
             var r = SystemRow(label: name, state: .on(menuTeal),
@@ -318,7 +319,7 @@ final class LocalModelsStore: ObservableObject {
             ]
             return r
         }
-        if rows.isEmpty {
+        if rows.isEmpty, !said {
             var none = SystemRow(label: "Nothing loaded", state: .off, note: serverUp == false ? "Ollama is off" : "")
             none.key = "lm-warm-none"; none.showsBadge = false; none.icon = "memorychip"
             rows.append(none)
@@ -358,33 +359,39 @@ final class LocalModelsStore: ObservableObject {
 
 // ── The page's sections ─────────────────────────────────────────────────────
 
-/// Downloads, the warm table and the disk, as the three sections that lead the Local models tab.
+/// Everything about the models themselves in one section: what agents may run, then a card each for what is loaded,
+/// what is arriving and what is on disk. Each card says what it is on its own first line.
 struct LocalModelsLive: View {
     @ObservedObject var store: PolicyStore
+    var settings: [PolicyItem] = []
+    /// The server that holds them, from the Mac's own list.
+    var server: [SystemRow] = []
     @ObservedObject private var lm = LocalModelsStore.shared
+    @Environment(\.look) private var look
     @State private var allDisk = false
     /// In-use files shown before "Show all": the unused ones always show, they are what can be acted on.
     private static let fewInUse = 4
 
     var body: some View {
-        Group {
+        KitFoldSection(title: "Models", icon: "cpu", lamp: lm.downloadLamp) {
+            if !settings.isEmpty {
+                Card { KitRows(items: settings) { RuledRow(item: $0, policy: store, mark: Names.policyMark($0.key)) } }
+            }
             if let why = lm.failure, !lm.loaded || (lm.downloads.isEmpty && lm.resident.isEmpty && lm.disk.isEmpty) {
                 ReadingStatus(state: .failed(why), retry: { lm.read() }).padding(.horizontal, 4)
             } else if !lm.loaded {
                 ReadingStatus(state: .loading).padding(.horizontal, 4)
             } else {
+                part("Loaded", icon: "memorychip", rows: server + lm.warmRows(said: !server.isEmpty),
+                     words: lm.resident.isEmpty ? nil : LocalModelsStore.size(lm.resident.reduce(0) { $0 + $1.bytes }))
                 let running = lm.downloads.filter(\.running).count
-                section("Downloads", icon: "arrow.down.circle", rows: lm.downloadRows(), count: lm.downloads.filter { $0.status != "done" }.count,
-                        lamp: lm.downloadLamp, words: running > 0 ? "\(running) running" : nil)
-                section("Warm", icon: "flame", rows: lm.warmRows(), count: lm.resident.count,
-                        lamp: lm.resident.isEmpty ? nil : .clear,
-                        words: lm.resident.isEmpty ? nil : LocalModelsStore.size(lm.resident.reduce(0) { $0 + $1.bytes }))
+                part("Downloads", icon: "arrow.down.circle", rows: lm.downloadRows(), words: running > 0 ? "\(running) running" : nil)
                 if !lm.disk.isEmpty {
                     let rows = lm.diskRows()
                     let few = lm.disk.filter { !$0.inUse }.count + Self.fewInUse
-                    section("On disk", icon: "internaldrive", rows: allDisk ? rows : Array(rows.prefix(few)), count: lm.disk.count, lamp: nil,
-                            words: LocalModelsStore.size(lm.diskBytes) + (lm.diskUnused > 0 ? ", \(LocalModelsStore.size(lm.diskUnused)) unused" : ""),
-                            more: rows.count > few ? (allDisk ? "Show fewer" : "Show all \(rows.count)", { withAnimation(Motion.slow) { allDisk.toggle() } }) : nil)
+                    part("On disk", icon: "internaldrive", rows: allDisk ? rows : Array(rows.prefix(few)),
+                         words: LocalModelsStore.size(lm.diskBytes) + (lm.diskUnused > 0 ? " · \(LocalModelsStore.size(lm.diskUnused)) unused" : ""),
+                         more: rows.count > few ? (allDisk ? "Show fewer" : "Show all \(rows.count)", { withAnimation(Motion.slow) { allDisk.toggle() } }) : nil)
                 }
             }
         }
@@ -392,19 +399,26 @@ struct LocalModelsLive: View {
         .onDisappear { lm.stop() }
     }
 
-    private func section(_ title: String, icon: String, rows: [SystemRow], count: Int, lamp: Aspect?, words: String?,
-                         more: (label: String, toggle: () -> Void)? = nil) -> some View {
-        KitFoldSection(title: title, icon: icon, count: count > 0 ? count : nil, lamp: lamp, words: words) {
-            Card {
-                let columns = SystemRowView.Columns(rows)
-                VStack(spacing: 0) {
-                    KitRows(items: rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
-                    if let more {
-                        KitRule()
-                        Button(more.label, action: more.toggle).buttonStyle(.borderless).font(PT.caption).frame(height: sc(26))
-                    }
+    private func part(_ title: String, icon: String, rows: [SystemRow], words: String?,
+                      more: (label: String, toggle: () -> Void)? = nil) -> some View {
+        Card {
+            let columns = SystemRowView.Columns(rows)
+            VStack(spacing: 0) {
+                HStack(spacing: PT.gapS) {
+                    Image(systemName: icon).font(.sbIcon(10)).foregroundStyle(look.faint.color).frame(width: si(14))
+                    Text(title).font(PT.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if let words { Text(words).font(PT.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                }
+                .padding(.horizontal, KitCol.lead).frame(height: sc(26)).background(.primary.opacity(0.03))
+                KitRule()
+                KitRows(items: rows) { SystemRowView(row: $0, store: store, columns: columns).equatable() }
+                if let more {
+                    KitRule()
+                    Button(more.label, action: more.toggle).buttonStyle(.borderless).font(PT.caption).frame(height: sc(26))
                 }
             }
         }
+        .padding(.top, PT.gapXS)
     }
 }

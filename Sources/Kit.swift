@@ -104,6 +104,20 @@ struct KitLamp: View {
     }
 }
 
+/// A state worth a colour: the lamp says which, the word beside it stays in plain ink.
+struct KitStatus: View {
+    let aspect: Aspect
+    let word: String
+
+    var body: some View {
+        HStack(spacing: sc(5)) {
+            KitLamp(aspect: aspect)
+            Text(word).font(PT.caption.monospacedDigit()).foregroundStyle(.primary.opacity(0.85))
+        }
+        .lineLimit(1).fixedSize().accessibilityElement(children: .combine)
+    }
+}
+
 // ── Press, change ───────────────────────────────────────────────────────────
 
 /// A button style that shows a press: the label dims onto the hover fill while the button is held,
@@ -397,13 +411,13 @@ private struct RowNoteView: View {
             HStack(spacing: PT.gapXS) {
                 Text(text).lineLimit(1)
                 Button(action: cancel) { Image(systemName: "xmark.circle.fill").font(.sbIcon(10)) }
-                    .buttonStyle(.borderless).help("Cancel the timed change; keep the current value")
+                    .buttonStyle(.borderless).footerTip("Cancel the timed change")
             }
             .font(PT.caption).foregroundStyle(look.aspect.changed.color)
         case .everywhere(let text, let reset, let snooze):
             quiet(text) {
                 Button(action: reset) { Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold)) }
-                    .buttonStyle(.borderless).help("Remove this repo's override")
+                    .buttonStyle(.borderless).footerTip("Remove this repo's override")
                 if let snooze { snooze }
             }
         case .follows:
@@ -411,7 +425,7 @@ private struct RowNoteView: View {
         case .defaultIs(let text, let undo, let snooze):
             quiet(text) {
                 Button(action: undo) { Image(systemName: "arrow.uturn.backward").font(.sbIcon(9, weight: .semibold)) }
-                    .buttonStyle(.borderless).help("Back to the default")
+                    .buttonStyle(.borderless).footerTip("Back to the default")
                 if let snooze { snooze }
             }
         }
@@ -681,6 +695,7 @@ struct KitRow<Control: View, Slot: View>: View {
             let word = Text(s.text).font(s.figure ? PT.figure(17) : PT.label.monospacedDigit())
                 .foregroundStyle(style).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             if let signal = s.signal { signal.help(s.text).accessibilityLabel(s.text) }
+            else if let aspect = s.aspect, !s.figure, s.action == nil { KitStatus(aspect: aspect, word: s.text) }
             else if let action = s.action { Button(action: action) { word }.buttonStyle(.plain) } else { word }
         } else {
             Color.clear.frame(width: 0, height: 0)
@@ -1298,6 +1313,15 @@ final class FooterTips: ObservableObject {
         guard over.contains(where: { $0.id == id }) else { return }
         over.removeAll { $0.id == id }
         show()
+    }
+    /// A longer explanation cut to what fits the foot: its first clause when that is five words or fewer, else the button's name.
+    static func brief(_ full: String, name: String = "") -> String {
+        let label = name.trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+        if full.isEmpty || full.hasPrefix("Copy: ") { return full.isEmpty ? label : "Copy the command" }
+        var s = full
+        for stop in [". ", "; ", ", ", ": ", " · ", "\n"] { if let r = s.range(of: stop) { s = String(s[..<r.lowerBound]) } }
+        s = s.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        return s.split(separator: " ").count <= 5 ? s : label.isEmpty ? s : label
     }
     private func show() { if text != over.last?.text { text = over.last?.text } }
 }

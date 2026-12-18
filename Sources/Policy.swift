@@ -327,6 +327,8 @@ struct SystemRow: Identifiable {
     /// An opened row's own words: its text, drawn without a label, or a fact, drawn as a label beside its value.
     enum Reading: String { case text, fact }
     var reading: Reading? = nil
+    /// A message between agents: opening the row reads what it says and what came back.
+    var message: String? = nil
 
     var id: String { key ?? label }
     /// A plain on/off with a single action renders as a switch.

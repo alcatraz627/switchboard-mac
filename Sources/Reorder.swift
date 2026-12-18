@@ -40,7 +40,7 @@ struct ReorderStack<Item: Identifiable, Row: View>: View where Item.ID == String
                 watchDragEnd()
                 return NSItemProvider(object: id as NSString)
             }
-            .help("Drag to reorder")
+            .footerTip("Drag to reorder")
     }
 
     /// A drop outside every row, or Esc, never reaches performDrop. Once the

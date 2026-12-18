@@ -96,12 +96,12 @@ private struct InboxRow: View {
                 Image(systemName: "clock").font(.sbIcon(11))
             }
             .fixedSize().foregroundStyle(.secondary)
-            .help("Returns to the inbox at the chosen time")
+            .footerTip("Bring it back later")
         }
         .padding(.horizontal, PT.rowH - 4).padding(.vertical, 6)
         .keyRing(nav.focus == .inbox(item.id))
         .id("inbox-" + item.id)
-        .help("K keeps, D away, L tomorrow, Return opens")
+        .footerTip("K keep")
     }
 
     private var subtitle: String {

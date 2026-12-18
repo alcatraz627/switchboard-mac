@@ -321,6 +321,11 @@ struct DesignSystemPage: View {
 
     // ── Primitives ──
 
+    private static let picks = [
+        KitPickItem(icon: "gauge.with.dots.needle.33percent", title: "Usage", detail: "Claude week at 41%") {},
+        KitPickItem(icon: "arrow.clockwise", title: "Before a reset", detail: "Claude week resets Tue 09:00") {},
+        KitPickItem(icon: "clock", title: "Hours", detail: "08:00 to 20:00") {}]
+
     private var primitives: some View {
         section("Primitives") {
             Group {
@@ -362,6 +367,27 @@ struct DesignSystemPage: View {
                 }
                 primitive("FormDate") {
                     held("Default") { FormDate(key: "ds-date", date: $date, zone: .current) }
+                }
+                primitive("KitMonth") {
+                    below("Default") { KitMonth(date: $date, from: Date()).frame(maxWidth: .infinity) }
+                }
+                primitive("KitPick") {
+                    held("Closed") { KitPick(key: "ds-pick", title: "Add a condition", items: { Self.picks }) { KitAddFace(words: "Condition", over: $0) } }; KitRule()
+                    below("Open") { KitPickList(items: Self.picks) { _ in }.frame(maxWidth: .infinity) }
+                }
+                primitive("KitReading") {
+                    KitReading(text: "Ran the old build and called it checked.",
+                               facts: [("Check before", "Name the file that proves the claim before typing it."), ("Times", "4"), ("Recent", "2"),
+                                       ("Never again", "Run the thing that changed, then say it works.")])
+                }
+                primitive("KitLetters") { KitLetters(id: "ds", sample: KitLetters.sample) }
+                primitive("KitStatus") {
+                    strip([("", AnyView(KitStatus(aspect: .caution, word: "Unused"))), ("", AnyView(KitStatus(aspect: .stop, word: "Failed"))),
+                           ("", AnyView(KitStatus(aspect: .clear, word: "Warm")))])
+                }
+                primitive("KitIconButton") {
+                    strip([("Move up", AnyView(KitIconButton(icon: "arrow.up", tip: "Move up") {})), ("Duplicate", AnyView(KitIconButton(icon: "plus.square.on.square", tip: "Duplicate") {})),
+                           ("Remove", AnyView(KitIconButton(icon: "trash", tip: "Remove") {}))])
                 }
                 primitive("FormTitle") {
                     held("Empty") { FormTitle(prompt: "Name", value: $title) }; KitRule()

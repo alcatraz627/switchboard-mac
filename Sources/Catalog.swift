@@ -38,6 +38,8 @@ struct CatalogEntry {
     /// Something is wrong with it (a hook script nothing runs, a file that is gone), so a folded
     /// section that holds it still shows a warning lamp.
     var broken = false
+    /// A message between agents, whose words are read when the row opens.
+    var message: String? = nil
 }
 
 /// A reader could not read its source; the message is shown to the owner.
@@ -163,6 +165,7 @@ enum Catalog {
             kids.append(file)
         }
         r.children = kids
+        r.message = e.message
         return r
     }
 

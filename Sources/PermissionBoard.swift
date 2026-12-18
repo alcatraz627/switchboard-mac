@@ -194,7 +194,7 @@ struct PermissionBoard: View {
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(PT.caption) }
-                    .buttonStyle(.borderless).help("Copy the three lists as text")
+                    .buttonStyle(.borderless).footerTip("Copy as text")
                 Button { asking = true } label: { Label("Reset", systemImage: "arrow.uturn.backward").font(PT.caption) }
                     .buttonStyle(.borderless).disabled(n == 0)
                     .help(store.scopeIsProject ? "Follow Everywhere again" : "Put changed rules back to default")

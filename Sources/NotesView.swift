@@ -318,7 +318,7 @@ struct NoteFilterBar: View {
                     .focused($searching)
                 if !nav.query.isEmpty {
                     Button { nav.query = "" } label: { Image(systemName: "xmark.circle.fill").font(.sbIcon(10)) }
-                        .buttonStyle(.borderless).foregroundStyle(.tertiary).help("Clear the search")
+                        .buttonStyle(.borderless).foregroundStyle(.tertiary).footerTip("Clear the search")
                 }
             }
             .inputBox(focused: searching)
@@ -354,7 +354,7 @@ struct NoteFilterBar: View {
                 }
                 if !nav.tagFilter.isEmpty {
                     Button { nav.tagFilter = [] } label: { Label("Clear", systemImage: "xmark.circle").font(.sb(10.5)).lineLimit(1) }
-                        .buttonStyle(.plain).foregroundStyle(.tertiary).help("Show every tag again")
+                        .buttonStyle(.plain).foregroundStyle(.tertiary).footerTip("Show every tag again")
                 }
             }
             .padding(.horizontal, 4)
@@ -419,7 +419,7 @@ struct RecentlyDeleted: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain).padding(.leading, 4).help("Deleted notes, until restored or removed for good")
+            .buttonStyle(.plain).padding(.leading, 4).footerTip("Deleted notes")
             if show {
                 Card {
                     ForEach(Array(notes.trashed.enumerated()), id: \.element.id) { i, t in
@@ -439,9 +439,9 @@ struct RecentlyDeleted: View {
             }
             Spacer(minLength: 4)
             Button { notes.restore(t) } label: { Label("Restore", systemImage: "arrow.uturn.backward").lineLimit(1).fixedSize() }
-                .sbControlSize(.small).help("Put this note back in the list")
+                .sbControlSize(.small).footerTip("Restore")
             Button { notes.purge(t) } label: { Label("Remove", systemImage: "trash").lineLimit(1).fixedSize() }
-                .sbControlSize(.small).help("Remove for good, to the macOS Trash")
+                .sbControlSize(.small).footerTip("Move to the Trash")
         }
         .padding(.horizontal, PT.rowH).padding(.vertical, PT.rowV + 2)
     }
@@ -460,7 +460,7 @@ struct NotesFolderLink: View {
                     Text(abbreviateHome(dir)).font(PT.caption).lineLimit(1).truncationMode(.middle)
                 }
             }
-            .buttonStyle(.link).help("Open the notes folder in Finder")
+            .buttonStyle(.link).footerTip("Open in Finder")
             Button {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(dir, forType: .string)
@@ -470,7 +470,7 @@ struct NotesFolderLink: View {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.sbIcon(10.5))
                     .foregroundStyle(copied ? Color(nsColor: menuGreen) : .secondary)
             }
-            .buttonStyle(.borderless).help("Copy the folder's path")
+            .buttonStyle(.borderless).footerTip("Copy the folder's path")
             Spacer()
         }
         .padding(.horizontal, 4)
@@ -706,7 +706,7 @@ struct NoteRow: View {
             }
             .foregroundStyle(.secondary).fixedSize()
         }
-        .buttonStyle(.plain).help("Back to the list (Esc or ←)")
+        .buttonStyle(.plain).footerTip("Back to the list")
     }
 
     /// Write is the text as typed; Read lays it out. Return starts writing, Esc goes back to reading.
@@ -717,7 +717,7 @@ struct NoteRow: View {
             switchButtons(typing: typing, words: true)
             switchButtons(typing: typing, words: false)
         }
-        .help("Write it, read it, or both")
+        .footerTip("Write + read")
     }
     private func switchButtons(typing: Bool, words: Bool) -> some View {
         HStack(spacing: 0) {
@@ -954,7 +954,7 @@ struct NoteRow: View {
             }
             .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain).help("Every save; pick one to bring back")
+        .buttonStyle(.plain).footerTip("Earlier versions")
         .keyRing(ringed(.history), radius: 6)
         .onChange(of: nav.picker) { p in if p == .history { loadVersions() } }
         .popover(isPresented: pickerBinding(.history), arrowEdge: .bottom) {
@@ -1061,7 +1061,7 @@ struct NoteRow: View {
                         Button { if let url = URL(string: u) { NSWorkspace.shared.open(url) } } label: { Image(systemName: "arrow.up.right.square").font(.sbIcon(10)) }
                             .buttonStyle(.borderless).foregroundStyle(.secondary).help("Open \(u)")
                         Button { copy(u); hint("Link copied") } label: { Image(systemName: "doc.on.doc").font(.sbIcon(10)) }
-                            .buttonStyle(.borderless).foregroundStyle(.secondary).help("Copy the link")
+                            .buttonStyle(.borderless).foregroundStyle(.secondary).footerTip("Copy the link")
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 3)
@@ -1426,14 +1426,14 @@ struct NoteRow: View {
                         d.wrappedValue.remindOn = fresh.remindOn; d.wrappedValue.remindPersist = fresh.remindPersist
                     }
                 } label: { chip(icon: "bell.slash", ringer.ringing.contains(note.id) ? "Dismiss" : "Missed: dismiss", set: true) }
-                .buttonStyle(.plain).help("Dismiss everywhere; repeats move to the next time")
+                .buttonStyle(.plain).footerTip("Dismiss on every device")
             }
             clearButton("Remove the reminder") { d.wrappedValue.remindAt = nil; d.wrappedValue.remindOn = nil; d.wrappedValue.remindPersist = false; expireWithReminder = false }
         }
         // comments, kept beside the note the way bfb keeps them for any markdown file
         let open = NoteComments.openCount(of: note.path)
         Button { showComments.toggle() } label: { chip(icon: "bubble.left", open > 0 ? "\(open) comment\(open == 1 ? "" : "s")" : "Comment", set: open > 0) }
-            .buttonStyle(.plain).help("Comments on this note, shared with bfb")
+            .buttonStyle(.plain).footerTip("Comments")
             .popover(isPresented: $showComments, arrowEdge: .bottom) { CommentsPanel(note: d.wrappedValue) }
     }
 
@@ -1449,7 +1449,7 @@ struct NoteRow: View {
             }
             .help(phone ? "The phone rings this reminder; macOS Reminders gets no copy" : "This Mac rings it; choose the phone to ring it there instead")
             switchRow("Keep ringing until dismissed", isOn: Binding(get: { d.wrappedValue.remindPersist }, set: { d.wrappedValue.remindPersist = $0 }))
-                .help("This Mac rings until dismissed")
+                .footerTip("This Mac rings until dismissed")
             if d.wrappedValue.remindRepeat == .never {
                 switchRow("Expire the note when it fires", isOn: Binding(get: { expireWithReminder }, set: { on in
                     expireWithReminder = on
@@ -1495,7 +1495,7 @@ struct NoteRow: View {
 
     private var trash: some View {
         Button { confirmDelete() } label: { Image(systemName: "trash").font(.sbIcon(11)) }
-            .buttonStyle(.borderless).foregroundStyle(.secondary).help("Delete the note (⌫)")
+            .buttonStyle(.borderless).foregroundStyle(.secondary).footerTip("Delete ⌫")
             .keyRing(ringed(.delete), radius: 5)
     }
 
@@ -1510,7 +1510,7 @@ struct NoteRow: View {
             Image(systemName: "doc.on.doc").font(.sbIcon(11)).foregroundStyle(.secondary)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Copy title, text or path (C copies all)")
+        .footerTip("Copy the note")
     }
 }
 

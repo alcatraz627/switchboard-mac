@@ -17,9 +17,8 @@ def appetite(row):
     return row["target"].startswith("appetite.") and row.get("scope", "global") == "global"
 
 
-# Pace has a schedule of its own, Keep-warm's hours are a clock already, and the database timer is read straight
-# from the policy store, where a rule would change nothing.
-APART = ("appetite.", "advice.", "hook.", "ops.weekpace", "keepwarm.band_", "svc.")
+# Pace has a schedule of its own, and Keep-warm's hours are a clock already.
+APART = ("appetite.", "advice.", "hook.", "ops.weekpace", "keepwarm.band_")
 
 
 def setting(target):

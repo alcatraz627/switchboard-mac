@@ -95,7 +95,7 @@ def device_controls(root: pathlib.Path) -> list[str]:
     for title in ["Keep connected across reboots", "Stop keeping connected"]:
         if f'("{title}",' not in remote:
             bad.append(f'Missing Remote action {title}')
-    for control in ['Button("All off")', 'Button("All on")', 'Button { lights.discover()',
+    for control in ['"All off"', '"All on"', 'lights.setAll(on: on)', '{ lights.discover() }',
                     'Button { showColour.toggle()', 'Button("Rename")', 'Button("White")',
                     'Button(s.1)', 'Button(s.0 +', 'Button { lights.set(bulb, ["rgb=',
                     'Toggle("", isOn:', 'BulbLevel(bulb:', 'ReorderStack(items: lights.bulbs',

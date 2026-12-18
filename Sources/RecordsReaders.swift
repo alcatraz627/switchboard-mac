@@ -12,7 +12,7 @@ func foldRow(_ entries: [CatalogEntry], named: String, tag: String, limit: Int =
     return CatalogEntry(name: named, summary: "", details: details, tag: tag, folds: true)
 }
 
-private func ageWords(_ seconds: Double) -> String {
+func ageWords(_ seconds: Double) -> String {
     let s = Int(seconds)
     if s < 3600 { return "\(max(1, s / 60))m" }
     if s < 86_400 { return "\(s / 3600)h" }
@@ -110,9 +110,33 @@ enum FrontdeskRecords {
 // ── Between agents: claude-ipc questions still waiting for an answer ────────
 
 enum IpcRecords {
+    static var exe: String? {
+        [NSHomeDirectory() + "/.local/bin/claude-ipc", "/opt/homebrew/bin/claude-ipc"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// One message as it was sent: who, when, and its words.
+    struct Letter: Equatable {
+        let from: String, sent: Date?, body: String
+        var answers: [String] = []
+    }
+    /// The answer of `claude-ipc show --json`, or nil when it holds no message. A body the broker kept back is nil words.
+    static func letter(_ text: String) -> Letter? {
+        guard let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], let m = o["message"] as? [String: Any],
+              let body = m["body"] as? String, m["bodyHidden"] as? Bool != true else { return nil }
+        let ids = (o["responses"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        return Letter(from: ipcName(m["fromAlias"] as? String ?? "?"), sent: (m["ts"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) },
+                      body: body.trimmingCharacters(in: .whitespacesAndNewlines), answers: ids)
+    }
+    /// The message and the last few answers to it. Looking marks nothing as read: `show` only asks the broker's log,
+    /// and `--operator` is its word for the owner reading mail between two agents.
+    static func thread(_ id: String) -> [Letter]? {
+        guard let exe else { return nil }
+        func ask(_ id: String) -> Letter? { letter(Services.run(exe, ["show", id, "--operator", "--json"], timeout: 8).out) }
+        guard let first = ask(id) else { return nil }
+        return [first] + first.answers.suffix(3).compactMap(ask)
+    }
+
     static func read() throws -> [CatalogEntry] {
-        let exe = [NSHomeDirectory() + "/.local/bin/claude-ipc", "/opt/homebrew/bin/claude-ipc"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let exe else { throw CatalogError("claude-ipc is not installed") }
         let r = Services.run(exe, ["asks", "--all", "--json"], timeout: 8)
         guard r.ok else { throw CatalogError(r.failure ?? "claude-ipc did not answer") }
@@ -140,7 +164,7 @@ enum IpcRecords {
                                             tag: [query ? "Question" : "Request", project.map { ($0 as NSString).lastPathComponent }]
                                                 .compactMap { $0 }.joined(separator: " · "),
                                             when: ageWords(age), icon: query ? "questionmark.bubble" : "arrow.right.circle",
-                                            actions: [copyButton("Command", show, "Copy: \(show)")])))
+                                            actions: [copyButton("Command", show, "Copy: \(show)")], message: id)))
         }
         let out = fresh.sorted { $0.0 < $1.0 }.map { $0.1 }
         guard !old.isEmpty else { return out }
@@ -184,6 +208,10 @@ func probeRecords() -> [String] {
     check("a fresh ask shows, an answered one does not, and old ones fold by recipient",
           ipc.map(\.name) == ["a → b", "a → b", "2 older than a day"] && ipc.last?.details.first?.0 == "gone",
           ipc.map(\.name).joined(separator: ","))
+    let shown = IpcRecords.letter(#"{"message":{"fromAlias":"a","ts":600,"body":" Ready to merge? \n"},"responses":[{"id":"msg-r"}]}"#)
+    check("an opened message gives its words, its sender and its answers",
+          shown == .init(from: "a", sent: Date(timeIntervalSince1970: 600), body: "Ready to merge?", answers: ["msg-r"]) && ipc.first.map { Catalog.row($0, key: "x").message } == "msg-a")
+    check("a message the broker keeps back is not shown as one", IpcRecords.letter(#"{"message":{"fromAlias":"a","body":"[hidden]","bodyHidden":true}}"#) == nil)
     check("two asks between the same two agents stay two rows",
           Set(ipc.map { Catalog.row($0, key: "Between agents").id }).count == ipc.count)
     return lines

@@ -372,14 +372,12 @@ struct LightsTabView: View {
                     SBGroupHeader(name: "Lights")
                     Spacer()
                     if lights.bulbs.contains(where: { $0.reachable }) {
-                        Button("All off") { lights.setAll(on: false) }.sbControlSize(.small)
-                        Button("All on") { lights.setAll(on: true) }.sbControlSize(.small)
+                        let heard = lights.bulbs.filter(\.reachable), lit = heard.filter(\.on).count
+                        // neither half is filled while some are on and some off
+                        KitChoice<Bool?>(title: "All lights", options: [(false, "All off", "lightbulb.slash"), (true, "All on", "lightbulb.max")],
+                                         value: Binding(get: { lit == 0 ? false : lit == heard.count ? true : nil }, set: { if let on = $0 { lights.setAll(on: on) } }))
                     }
-                    Button { lights.discover() } label: {
-                        Image(systemName: "arrow.clockwise").font(.sbIcon(10))
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Look for bulbs on the network again")
+                    KitIconButton(icon: "arrow.clockwise", tip: "Look for bulbs again") { lights.discover() }
                 }
                 .padding(.trailing, 4)
                 ReadingStatus(state: scanState, staleAfter: 600,
@@ -472,7 +470,7 @@ struct BulbRow: View {
                         Text(bulb.title).font(SBStyle.label)
                             .contentShape(Rectangle())
                             .onTapGesture { startRename() }
-                            .help("Click to rename")
+                            .footerTip("Click to rename")
                     }
                     if !bulb.reachable || (bulb.on && !bulb.modeText.isEmpty) {
                         Text(bulb.reachable ? bulb.modeText : (lights.bulbs.contains { $0.reachable } ? "No reply" : "Not seen from here"))
@@ -485,7 +483,7 @@ struct BulbRow: View {
                         .foregroundStyle(showColour ? Color.accentColor : .secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Colour")
+                .footerTip("Colour")
                 .disabled(!bulb.reachable || !bulb.on)
                 Menu {
                     Section("Scene") {
@@ -533,7 +531,7 @@ struct BulbRow: View {
                             let t = min(6500, max(2200, Double(bulb.temp ?? 2700) - Double(by) * 200))
                             lights.set(bulb, ["temp=\(Int(t / 100) * 100)"])
                         }
-                        .help("Warm to cool white") }
+                        .footerTip("Warm to cool white") }
                 }
                 .padding(.leading, 24)
                 .allowsHitTesting(!busy)
@@ -583,7 +581,7 @@ struct BulbRow: View {
                                startPoint: .leading, endPoint: .trailing)
                     .frame(height: 4).clipShape(Capsule())
             )
-            .help("Drag to pick a colour")
+            .footerTip("Drag to pick a colour")
             HStack(spacing: 6) {
                 ForEach(Self.swatches, id: \.0) { s in
                     Button { lights.set(bulb, ["rgb=\(s.0)"]) } label: {

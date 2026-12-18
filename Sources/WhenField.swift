@@ -151,7 +151,7 @@ struct WhenField: View {
     }
     func meter(_ id:String,_ set:@escaping (String)->Void) -> some View {
         KitChoice(title:"Meter",options:WhenReading.meters.map { ($0.0,$0.1,"gauge.with.dots.needle.33percent") },
-                   value:Binding(get:{id},set:set)).help("Which limit to follow")
+                   value:Binding(get:{id},set:set)).footerTip("Which limit to follow")
     }
 }
 

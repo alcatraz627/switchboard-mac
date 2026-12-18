@@ -568,7 +568,7 @@ struct ColorGrid: View {
                     .padding(.horizontal, 4).padding(.vertical, 2)
                     .keyRing(at == none, radius: 5)
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("0")
+                .buttonStyle(.plain).foregroundStyle(.secondary).footerTip("0")
             }
         }
         .padding(10)

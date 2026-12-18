@@ -191,6 +191,14 @@ func probePace() -> [String] {
     check("on a full day a new block is for once, over the rest", laid == PaceSpan(from: 13, to: 16, aim: 50, when: "2026-12-16"))
     let new = PaceSpan.free(in: two, aim: 50)
     check("a new block goes into the longest free stretch", new == PaceSpan(from: 14, to: 19, aim: 50) && PaceSpan.fit(two + [new!]))
+    let point = { (t: Double) in PaceSample(at: t, aim: 50, start: 45, limit: 60, pct: nil, saved: nil, projected: false) }
+    let week = PaceOutput(points: stride(from: 0.0, through: 700, by: 10).map(point), current: PaceReading(at: 150, start: 45, aim: 50, active: true, name: "", zone: "ok", mode: "always", trace: [], warnings: []),
+                          reset: 700, now: 150, lo: 0, hi: 700, assumed: false, errors: [])
+    let cut = PaceStore.cut(week, 100, 200)
+    check("a day is cut from the week already drawn, and one outside it is not", cut?.points.count == 11 && cut?.lo == 100 && cut?.hi == 200 && PaceStore.cut(week, 650, 750) == nil)
+    let store = PaceStore()
+    store.replay = PaceStream(reset: 700, rows: [[0, 1]])
+    check("replaying a week leaves the main chart's own question alone", store.request().rows == nil && store.request().replay == nil && store.request().reset == nil)
     check("a full day takes no more", PaceSpan.free(in: [PaceSpan(from: 0, to: 0, aim: 50)], aim: 50) == nil)
     return lines
 }

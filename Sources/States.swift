@@ -54,7 +54,7 @@ struct RowFailure: View {
                     .frame(width: PT.hit, height: PT.hit).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .help("Dismiss")
+            .footerTip("Dismiss")
         }
         .font(PT.caption)
         .foregroundStyle(look.word(.stop).color)
