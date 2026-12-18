@@ -72,7 +72,7 @@ extension Drafts {
         }
         let labels = ["ops.subagent_model":"Usual sub-agent","ops.workflow_size":"Biggest team",
                       "keepwarm.due_min":"Keep-warm check","keepwarm.max_pings":"Keep-warm ping limit","keepwarm.friction_m":"Cold start cost",
-                      "keepwarm.compact_margin_pct":"Checkpoint margin","keepwarm.band_weight_pct":"Return chance",
+                      "keepwarm.compact_margin_pct":"Checkpoint margin","keepwarm.band_weight_pct":"Return chance","keepwarm.band_ease_h":"Soft edges",
                       "keepwarm.band_from_hour":"Return window starts","keepwarm.band_to_hour":"Return window ends","away.finish":"Finish own work when away","away.halt_wakes":"Wakes after leaving"]
         for key in values.keys.sorted() {
             guard let v = values[key] else { continue }

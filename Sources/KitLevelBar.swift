@@ -59,6 +59,9 @@ struct KitLevelBar: View {
         return min(range.upperBound, max(range.lowerBound, (grid - Double(by)) * 5))
     }
 
+    /// Whether the bar takes a minus and a plus: where the wheel would move it too.
+    private var steps: Bool { enabled && face == nil && (on || live != nil) }
+
     private var bar: some View {
         let c = look.line(lineSpace).color, lit = on || live != nil
         return ZStack(alignment: .leading) {
@@ -74,6 +77,7 @@ struct KitLevelBar: View {
                 Spacer(minLength: sc(6))
                 Text(lit ? "\(Int(shown.rounded()))%" : word ?? "Off").font(lit ? PT.figure(14) : PT.caption)
                     .foregroundStyle(lit ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .frame(minWidth: steps ? sc(36) : nil).padding(.trailing, steps ? sc(14) : 0)
             }
             .padding(.horizontal, sc(10)).allowsHitTesting(false)
         }
@@ -91,6 +95,13 @@ struct KitLevelBar: View {
                     input.cancel()
                     toggle()
                 }, drag: { s, done in move(Self.level(at: s, in: range), rest: done ? 0 : nil) })
+            }
+            if steps {
+                HStack(spacing: sc(36)) {
+                    KitStepSign(delta: -1, title: name, stop: shown <= range.lowerBound) { _ in move(Self.notch(shown, 1, in: range), rest: 0.3) }
+                    KitStepSign(delta: 1, title: name, stop: shown >= range.upperBound) { _ in move(Self.notch(shown, -1, in: range), rest: 0.3) }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, sc(6))
             }
         }
         .frame(height: sc(height))

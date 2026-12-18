@@ -1490,9 +1490,14 @@ struct SwitchWord: View {
 
 // ── One row: label and state on the left, the control on the right ─────────
 
+/// Where a row keeps the clock for a timed change: with its other buttons, at its end where its neighbours have a
+/// chevron, or nowhere, since a row with rules has them say when.
+enum RowClock { case slot, end, none }
+
 struct PolicyRowView: View {
     let item: PolicyItem
     @ObservedObject var store: PolicyStore
+    var clock: RowClock = .slot
 
     /// Reads what this row shows from the store and hands it to the row proper, which is redrawn
     /// only when one of those values changed: a change to another row, or to nothing this row shows,
@@ -1501,7 +1506,7 @@ struct PolicyRowView: View {
         PolicyRowContent(item: item, store: store, pendingChange: store.pending[item.key], failureText: store.failures[item.key],
                          // the clock matters only to a row counting down to a timed change
                          now: item.snooze == nil ? .distantPast : store.now,
-                         scopeIsProject: store.scopeIsProject, hasOwn: store.hasOwnValue(item))
+                         scopeIsProject: store.scopeIsProject, hasOwn: store.hasOwnValue(item), clock: clock)
             .equatable()
     }
 }
@@ -1515,6 +1520,7 @@ struct PolicyRowContent: View, Equatable {
     let now: Date
     let scopeIsProject: Bool
     let hasOwn: Bool
+    let clock: RowClock
     /// A number waiting out its pause before it is written; this row alone watches it.
     @ObservedObject private var stage: StagedValue
     @Environment(\.look) private var look
@@ -1523,7 +1529,7 @@ struct PolicyRowContent: View, Equatable {
     @State private var dragging = false
 
     init(item: PolicyItem, store: PolicyStore, pendingChange: PendingChange<PolicyValue?>?, failureText: String?,
-         now: Date, scopeIsProject: Bool, hasOwn: Bool) {
+         now: Date, scopeIsProject: Bool, hasOwn: Bool, clock: RowClock = .slot) {
         self.item = item
         self.store = store
         self.pendingChange = pendingChange
@@ -1531,12 +1537,13 @@ struct PolicyRowContent: View, Equatable {
         self.now = now
         self.scopeIsProject = scopeIsProject
         self.hasOwn = hasOwn
+        self.clock = clock
         _stage = ObservedObject(wrappedValue: store.stage(item.key))
     }
 
     static func == (a: PolicyRowContent, b: PolicyRowContent) -> Bool {
         a.item == b.item && a.pendingChange == b.pendingChange && a.failureText == b.failureText
-            && a.now == b.now && a.scopeIsProject == b.scopeIsProject && a.hasOwn == b.hasOwn
+            && a.now == b.now && a.scopeIsProject == b.scopeIsProject && a.hasOwn == b.hasOwn && a.clock == b.clock
     }
 
     /// What the row shows: the number waiting to be written, else the value just asked for
@@ -1559,7 +1566,7 @@ struct PolicyRowContent: View, Equatable {
                                             locked: pendingChange != nil)
                               },
                               slot: { clockSlot })
-                    .changedDot(changedHelp)
+                    .changedDot(changedHelp).tuned(ending)
             case .segmented(let opts):
                 KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
                               value: item.value.cli, note: note, failure: failure, pending: pendingChange?.since,
@@ -1569,7 +1576,7 @@ struct PolicyRowContent: View, Equatable {
                                       .allowsHitTesting(pendingChange == nil)
                               },
                               slot: { clockSlot })
-                    .changedDot(changedHelp).controlWidth(PT.control)
+                    .changedDot(changedHelp).controlWidth(PT.control).tuned(ending)
             case .menu(let opts):
                 KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
                               value: item.value.cli, note: note, failure: failure, pending: pendingChange?.since,
@@ -1579,7 +1586,7 @@ struct PolicyRowContent: View, Equatable {
                                       .allowsHitTesting(pendingChange == nil)
                               },
                               slot: { clockSlot })
-                    .changedDot(changedHelp).controlWidth(PT.control)
+                    .changedDot(changedHelp).controlWidth(PT.control).tuned(ending)
             case .slider(let lo, let hi, let step, let unit):
                 KitSettingRow(key: rowKey, keys: keyActions, name: Names.policy(item.key, item.label), subtitle: item.subtitle,
                        state: KitState(PolicyItem.figure(dragging ? draft : numeric(shown), unit: unit, key: item.key)),
@@ -1587,7 +1594,8 @@ struct PolicyRowContent: View, Equatable {
                        control: {
                            // Snapped by hand rather than with `step:`, which draws a tick
                            // mark per step and turns a 50-100 range into a row of dots.
-                           Slider(value: Binding(
+                           KitStepped(title: item.label, value: numeric(shown), range: lo...hi,
+                                      turn: { store.set(item, .number(min(hi, max(lo, numeric(shown) + Double($0) * step)))) }) { Slider(value: Binding(
                                get: { dragging ? draft : numeric(shown) },
                                set: { draft = (($0 - lo) / step).rounded() * step + lo }),
                                   in: lo...hi,
@@ -1601,10 +1609,10 @@ struct PolicyRowContent: View, Equatable {
                                 .scrollSteps("policy-" + item.key, inContent: true, stepper: .slider()) { by in
                                     let notch = max(step, ((hi - lo) / 20).rounded())
                                     store.set(item, .number(min(hi, max(lo, numeric(shown) - Double(by) * notch))))
-                                }
+                                } }
                        },
                        slot: { clockSlot })
-                    .changedDot(changedHelp)
+                    .changedDot(changedHelp).controlWidth(KitCol.stepped).tuned(ending)
             case .hours:
                 EmptyView()   // drawn as blocks on the Pace tab
             }
@@ -1650,13 +1658,13 @@ struct PolicyRowContent: View, Equatable {
         if scopeIsProject {
             if item.source == "project" {
                 return .everywhere(text: "Everywhere is \(word(item.globalValue ?? item.defaultValue))",
-                                   reset: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
+                                   reset: { store.reset(item) }, snooze: clock != .none && pendingChange == nil ? AnyView(snoozeMenu) : nil)
             }
             return .follows
         }
         if hasOwn && !item.isDefault {
             return .defaultIs(text: "Default is \(word(item.defaultValue))",
-                              undo: { store.reset(item) }, snooze: pendingChange == nil ? AnyView(snoozeMenu) : nil)
+                              undo: { store.reset(item) }, snooze: clock != .none && pendingChange == nil ? AnyView(snoozeMenu) : nil)
         }
         return nil
     }
@@ -1670,7 +1678,12 @@ struct PolicyRowContent: View, Equatable {
 
     /// The timed-change clock in the row's slot, unless the second line already carries it.
     @ViewBuilder private var clockSlot: some View {
-        if !clockInCaption { snoozeMenu }
+        if clock == .slot && !clockInCaption { snoozeMenu }
+    }
+
+    private func ending<C: View, S: View>(_ row: KitRow<C, S>) -> KitRow<C, S> {
+        guard clock == .end else { return row.withoutSlot(clock == .none) }
+        return row.withoutSlot().trailing(Group { if clockInCaption { Color.clear } else { snoozeMenu } }.frame(width: sc(16)))
     }
 
     /// Where a timed change can go: any other named value, or for a number its default and its top.

@@ -17,7 +17,7 @@ struct UsageMeter: View {
     /// The colours and limits of a window; `true` asks for its signal posts too.
     let ring: (UsageWindow, Bool) -> KitRing
     /// A line under the gauge about the days ahead.
-    var note: Text?
+    var note: AnyView?
     var noteHelp = ""
     /// Free full resets the provider has given.
     var credits: [CodexResetCredit] = []
@@ -46,8 +46,7 @@ struct UsageMeter: View {
                 }
                 if let note {
                     KitRule()
-                    note.font(PT.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, sc(12)).padding(.vertical, sc(8))
+                    note.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, sc(12)).padding(.vertical, sc(8))
                         .help(noteHelp)
                 }
                 ForEach(others) { w in

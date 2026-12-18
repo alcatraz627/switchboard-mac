@@ -521,7 +521,9 @@ struct BulbRow: View {
             if bulb.on && bulb.reachable {
                 HStack(spacing: 8) {
                     Image(systemName: "thermometer.medium").font(.sbIcon(10)).foregroundStyle(.secondary)
-                    Slider(value: Binding(get: { editing ? warm : Double(bulb.temp ?? 2700) }, set: { warm = $0 }),
+                    KitStepped(title: "colour temperature", value: Double(bulb.temp ?? 2700), range: 2200...6500, width: nil, turn: { by in
+                        lights.set(bulb, ["temp=\(Int(min(6500, max(2200, Double(bulb.temp ?? 2700) + Double(by) * 100)) / 100) * 100)"])
+                    }) { Slider(value: Binding(get: { editing ? warm : Double(bulb.temp ?? 2700) }, set: { warm = $0 }),
                            in: 2200...6500,
                            onEditingChanged: { e in
                                if e { warm = Double(bulb.temp ?? 2700); editing = true }
@@ -531,7 +533,7 @@ struct BulbRow: View {
                             let t = min(6500, max(2200, Double(bulb.temp ?? 2700) - Double(by) * 200))
                             lights.set(bulb, ["temp=\(Int(t / 100) * 100)"])
                         }
-                        .help("Warm to cool white")
+                        .help("Warm to cool white") }
                 }
                 .padding(.leading, 24)
                 .allowsHitTesting(!busy)

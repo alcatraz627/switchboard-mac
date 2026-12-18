@@ -452,7 +452,7 @@ struct SettingsTabView: View {
         let steps = PolicyStore.lingerSteps
         let index = Double(steps.firstIndex(of: store.hoverLinger) ?? steps.firstIndex(of: PolicyStore.defaultLinger) ?? 0)
         return HStack(spacing: 10) {
-            Slider(value: Binding(get: { index }, set: { store.hoverLinger = steps[Int($0.rounded())] }),
+            KitStepped(title: "delay", value: index, range: 0...Double(steps.count - 1), width: nil, turn: { store.hoverLinger = steps[min(steps.count - 1, max(0, Int(index) + $0))] }) { Slider(value: Binding(get: { index }, set: { store.hoverLinger = steps[Int($0.rounded())] }),
                    in: 0...Double(steps.count - 1), step: 1) {
                 Text("Mouse-away delay")
             } minimumValueLabel: {
@@ -460,7 +460,7 @@ struct SettingsTabView: View {
             } maximumValueLabel: {
                 Text("15 s").font(PT.caption).foregroundStyle(.secondary)
             }
-            .labelsHidden().sbControlSize(.small)
+            .labelsHidden().sbControlSize(.small) }
             Text(store.hoverLinger == 0 ? "0 s" : String(format: store.hoverLinger < 1 ? "%.2f s" : "%.1f s", store.hoverLinger))
                 .font(PT.label.monospacedDigit()).frame(width: sw(44), alignment: .trailing)
         }

@@ -516,13 +516,13 @@ struct AppetiteTab: View {
             edit(about) { $0.way = ways[min(2, max(0, (ways.firstIndex(of: $0.way) ?? 1) + by))] }
         }, isOpen: { open == about }, setOpen: { want in withAnimation(Motion.slow) { open = want ? about : nil } })
         return VStack(spacing: 0) {
-            let reason = answer.map { a in
-                let why = l.plan.why(a,at:policy.now)
-                return [why,a.next.map { (why == nil ? "Until " : "until ")+whenTime($0) }].compactMap { $0 }.joined(separator:" · ")
+            let said = answer.flatMap { a -> WhenSaying? in
+                let s = WhenSaying(why: l.plan.why(a, at: policy.now), next: a.next) { l.plan.holding(a, store.engine, at: policy.now) }
+                return s.words.isEmpty ? nil : s
             }
             KitRow(key: "lean-" + l.id, keys: keys,
                    mark: .symbol(icon),
-                   name: name, detail: reason.flatMap { $0.isEmpty ? nil : $0 } ?? l.subtitle, detailLines: 2,
+                   name: name, detail: said == nil ? l.subtitle : nil, detailLines: 2,
                    control: {
                        KitLean(key:l.id,title:name,now:answer.map(\.value),value:Binding(get:{lean(about).way},set:{ w in edit(about) { $0.way = w } }))
                    })
@@ -533,6 +533,7 @@ struct AppetiteTab: View {
                     Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary).opacity(on || !l.rules.isEmpty ? 1 : 0.4)
                         .rotationEffect(.degrees(on ? 90 : 0)).frame(width: sc(16), height: sc(24)).contentShape(Rectangle())
                 }.buttonStyle(KitPressStyle()).accessibilityLabel(on ? "Close" : "Open"))
+                .kitRowDecor(under: said.map { AnyView($0) })
             if on {
                 KitRule()
                 VStack(spacing: 0) { editor(l, about, mine) }.geometryGroup().transition(Motion.arrive)

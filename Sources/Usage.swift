@@ -324,7 +324,7 @@ struct UsageTabView: View {
         case .claude:
             KitBoardPage {
                 UsageMeter(tab: "usage", source: "claude", windows: usage.claude, models: claudeModels, state: usage.claudeState, asOf: usage.claudeAsOf, now: now,
-                           ring: ring, note: outlookWords, noteHelp: "From your slowest to your quickest days", link: "https://claude.ai/settings/usage",
+                           ring: ring, note: outlook, noteHelp: "Slowest to quickest days", link: "https://claude.ai/settings/usage",
                            refresh: { usage.reload() }, refreshHelp: "Read the numbers again")
             } rows: {
                 claudeSections
@@ -353,12 +353,12 @@ struct UsageTabView: View {
         }
     }
 
-    /// "Runs out between Thu 14:50 and Sat 09:20", or that it lasts. The meter climbs in bursts, so this is
+    /// When the week usually runs out, or that it lasts. The meter climbs in bursts, so this is
     /// a range from past days, and it says nothing until there are enough of them.
-    private var outlookWords: Text? {
+    private var outlook: AnyView? {
         guard let f = usage.claudeOutlook, f.isGood, let reset = f.resetsAt, reset > now,
               let early = (f.more["early"] as? NSNumber)?.doubleValue, let late = (f.more["late"] as? NSNumber)?.doubleValue else { return nil }
-        return UsageWords.outlook(early: Date(timeIntervalSince1970: early), late: Date(timeIntervalSince1970: late), reset: reset)
+        return AnyView(KitRunOut(now: now, early: Date(timeIntervalSince1970: early), late: Date(timeIntervalSince1970: late), reset: reset))
     }
 
     /// The week, the 5 hours and a model's own week each keep one colour, on every meter and in the line under the gauge.
@@ -370,7 +370,8 @@ struct UsageTabView: View {
     // ── Claude ──
 
     @ViewBuilder private var claudeSections: some View {
-        KitFoldSection(title: "Week", icon: "calendar", words: isOn("ops.usage_watch_7d") ? "warn \(usage.warnPct), danger \(usage.dangerPct)" : "not watched") {
+        KitFoldSection(title: "Week", icon: "calendar", words: isOn("ops.usage_watch_7d") ? "warn \(usage.warnPct), danger \(usage.dangerPct)" : "not watched",
+                       gist: isOn("ops.usage_watch_7d") ? limits(usage.warnPct, usage.dangerPct, .stop) : nil) {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_7d", mark: .symbol("eye"), divider: false)
@@ -388,7 +389,8 @@ struct UsageTabView: View {
             }
         }
         // hidden on a plan without a 5-hour limit; with no reading at all it stays, since nobody knows yet
-        if usage.claude.isEmpty || usage.claude.contains(where: \.isFive) { KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched") {
+        if usage.claude.isEmpty || usage.claude.contains(where: \.isFive) { KitFoldSection(title: "5 hours", icon: "clock", words: isOn("ops.usage_watch_5h") ? "warn \(policyNumber("ops.usage5h_amber_pct") ?? 80), danger \(policyNumber("ops.usage5h_red_pct") ?? 90)" : "not watched",
+                       gist: isOn("ops.usage_watch_5h") ? limits(policyNumber("ops.usage5h_amber_pct") ?? 80, policyNumber("ops.usage5h_red_pct") ?? 90, .stop) : nil) {
             KitCard {
                 VStack(spacing: 0) {
                     policyRow("ops.usage_watch_5h", mark: .symbol("eye"), divider: false)
@@ -403,7 +405,8 @@ struct UsageTabView: View {
             }
         } }
         if pol("model.fable") != nil {
-            KitFoldSection(title: "Fable", icon: "cpu", words: isOn("model.fable") ? "warn \(policyNumber("ops.fable_warn_pct") ?? 80), ask \(policyNumber("ops.fable_strong_pct") ?? 90)" : "blocked") {
+            KitFoldSection(title: "Fable", icon: "cpu", words: isOn("model.fable") ? "warn \(policyNumber("ops.fable_warn_pct") ?? 80), ask \(policyNumber("ops.fable_strong_pct") ?? 90)" : "blocked",
+                           gist: isOn("model.fable") ? limits(policyNumber("ops.fable_warn_pct") ?? 80, policyNumber("ops.fable_strong_pct") ?? 90, .caution) : nil) {
                 KitCard {
                     VStack(spacing: 0) {
                         policyRow("model.fable", divider: false)
@@ -430,6 +433,8 @@ struct UsageTabView: View {
         }
     }
 
+    private func limits(_ warn: Int, _ then: Int, _ aspect: Aspect) -> KitGist { .limits([.init(at: Double(warn), aspect: .caution), .init(at: Double(then), aspect: aspect)]) }
+
     /// A share of something and not a limit, so it wears the tab's own colour and never reads as a warning.
     private func share(_ part: Double) -> KitRing {
         let line = look.line(lineSpace)
@@ -455,7 +460,9 @@ struct UsageTabView: View {
                         }
                         if let p = usage.claudePoint, p.isGood, let v = p.value {
                             KitRule()
-                            KitRow(name: "1% of the week", detail: UsageWords.spread(p), state: KitState("≈ $\(Int(v.rounded()))", figure: true))
+                            KitRow(name: "1% of the week", state: KitState("≈ $\(Int(v.rounded()))", figure: true), control: {
+                                if let (low, high) = UsageWords.spread(p) { KitSpread(low: low, mid: v, high: high) { "$\(Int($0.rounded()))" } }
+                            }).controlWidth(sw(150)).trailing(RuledRow.blank)
                                 .help("List price. Other devices are not counted")
                         }
                     }
@@ -468,7 +475,8 @@ struct UsageTabView: View {
 
     @ViewBuilder private var codexSections: some View {
         if pol("model.codex") != nil {
-            KitFoldSection(title: "Week", icon: "calendar", words: isOn("model.codex") ? "warn \(usage.codexWarnPct), stand down \(codexGate)" : "blocked") {
+            KitFoldSection(title: "Week", icon: "calendar", words: isOn("model.codex") ? "warn \(usage.codexWarnPct), stand down \(codexGate)" : "blocked",
+                           gist: isOn("model.codex") ? limits(usage.codexWarnPct, codexGate, .stop) : nil) {
                 KitCard {
                     VStack(spacing: 0) {
                         policyRow("model.codex", divider: false)
@@ -496,7 +504,8 @@ struct UsageTabView: View {
         }
         // Astra's own lines on the week stand only while a lane runs it.
         if astraInUse {
-            KitFoldSection(title: "Astra", icon: "cpu", words: "warn \(policyNumber("ops.astra_warn_pct") ?? 80), ask \(policyNumber("ops.astra_strong_pct") ?? 90)") {
+            KitFoldSection(title: "Astra", icon: "cpu", words: "warn \(policyNumber("ops.astra_warn_pct") ?? 80), ask \(policyNumber("ops.astra_strong_pct") ?? 90)",
+                           gist: limits(policyNumber("ops.astra_warn_pct") ?? 80, policyNumber("ops.astra_strong_pct") ?? 90, .caution)) {
                 KitCard {
                     VStack(spacing: 0) {
                         policyRow("ops.astra_warn_pct", mark: .lamp(.caution), divider: false)
@@ -663,7 +672,7 @@ struct ZoneSlider: View {
                mark: .lamp(aspect, hold: hold), name: label,
                state: KitState("\(dragging ? Int(draft) : value)%"), indent: true,
                control: {
-                   Slider(value: Binding(get: { dragging ? draft : Double(value) },
+                   KitStepped(title: label, value: Double(value), range: 50...100, turn: { value = min(100, max(50, value + $0)) }) { Slider(value: Binding(get: { dragging ? draft : Double(value) },
                                          set: { draft = ($0 / 5).rounded() * 5 }),
                           in: 50...100,
                           onEditingChanged: { editing in
@@ -675,8 +684,9 @@ struct ZoneSlider: View {
                        // up raises the threshold, 5 points a notch, as every slider in the app turns
                        .scrollSteps("usage-threshold-" + id, inContent: true, stepper: .slider()) { by in
                            value = min(100, max(50, value - by * 5))
-                       }
+                       } }
                })
+            .controlWidth(KitCol.stepped)
     }
 }
 
@@ -714,8 +724,9 @@ enum UsageWords {
         n >= 1_000_000 ? String(format: "%.1fM", n / 1_000_000) : n >= 1_000 ? "\(Int((n / 1_000).rounded()))k" : "\(Int(n))"
     }
 
-    static func spread(_ f: Fact) -> String {
-        guard let l = (f.more["low"] as? NSNumber)?.doubleValue, let h = (f.more["high"] as? NSNumber)?.doubleValue else { return "of this Mac's tokens" }
-        return "of this Mac's tokens, $\(Int(l.rounded())) to $\(Int(h.rounded()))"
+    /// What a point of the week was mostly worth, from the low end to the high.
+    static func spread(_ f: Fact) -> (Double, Double)? {
+        guard let l = (f.more["low"] as? NSNumber)?.doubleValue, let h = (f.more["high"] as? NSNumber)?.doubleValue else { return nil }
+        return (l, h)
     }
 }

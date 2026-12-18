@@ -241,8 +241,8 @@ struct RuledRow: View {
             let row = Self.tried(item.key, saved, drafts)
             let engine = SettingRules.Engine(store: rules, target: item.key)
             VStack(spacing: 0) {
-                usual(rules.plain(item))
-                    .kitRowDecor(mark: mark, indent: indent, detail: saved.locked == true ? told(saved.worded.first?.answer, saved.row) : detail(row, engine),
+                usual(rules.plain(item), clock: saved.locked == true ? .end : .none)
+                    .kitRowDecor(mark: mark, indent: indent, under: saved.locked == true ? told(saved.worded.first?.answer, saved.row, engine) : detail(row, engine),
                                   tail: saved.locked == true ? AnyView(Self.blank) : AnyView(chevron), click: saved.locked == true ? nil : toggle)
                 if open, saved.locked != true {
                     KitRule()
@@ -254,7 +254,7 @@ struct RuledRow: View {
             }
             .revealFlash(Self.place(item.key, draft)).id(Self.place(item.key, draft))
         } else {
-            usual(item).kitRowDecor(mark: mark, indent: indent, tail: AnyView(Self.blank))
+            usual(item, clock: policy.scopeIsProject ? .slot : rules.known || rules.failure != nil ? .end : .none).kitRowDecor(mark: mark, indent: indent, tail: AnyView(Self.blank))
                 .revealFlash(Self.place(item.key, draft)).id(Self.place(item.key, draft))
         }
     }
@@ -269,8 +269,8 @@ struct RuledRow: View {
         return row
     }
 
-    @ViewBuilder private func usual(_ item: PolicyItem) -> some View {
-        if let draft { DraftRow(item: item, name: draft, mark: mark, indent: indent) } else { PolicyRowView(item: item, store: policy) }
+    @ViewBuilder private func usual(_ item: PolicyItem, clock: RowClock) -> some View {
+        if let draft { DraftRow(item: item, name: draft, mark: mark, indent: indent) } else { PolicyRowView(item: item, store: policy, clock: clock) }
     }
 
     /// Keeps a row without rules in line with the rows that have them.
@@ -288,15 +288,15 @@ struct RuledRow: View {
         .buttonStyle(KitPressStyle()).accessibilityLabel("Rules").footerTip("Rules")
     }
 
-    private func detail(_ row: WhenRow, _ engine: SettingRules.Engine) -> String? {
+    private func detail(_ row: WhenRow, _ engine: SettingRules.Engine) -> AnyView? {
         guard !row.rules.isEmpty else { return nil }
         let on = row.rules.filter(\.enabled).count
-        return told(engine.preview(row, at: policy.now).first?.answer, row) ?? (on == 0 ? "Rules off" : on == 1 ? "1 rule, waiting" : "\(on) rules, waiting")
+        return told(engine.preview(row, at: policy.now).first?.answer, row, engine) ?? AnyView(WhenSaying(lead: on == 0 ? "Rules off" : on == 1 ? "1 rule, waiting" : "\(on) rules, waiting"))
     }
 
-    private func told(_ answer: WhenAnswer?, _ row: WhenRow) -> String? {
+    private func told(_ answer: WhenAnswer?, _ row: WhenRow, _ engine: SettingRules.Engine) -> AnyView? {
         guard let a = answer, a.winner != nil else { return nil }
-        return ["Now " + (a.said ?? a.value), row.why(a, at: policy.now), a.next.map { "until " + whenTime($0) }].compactMap { $0 }.joined(separator: " · ")
+        return AnyView(WhenSaying(lead: "Now " + (a.said ?? a.value), why: row.why(a, at: policy.now), next: a.next) { row.holding(a, engine, at: policy.now) })
     }
 
     private var number: WhenNumber? {
@@ -306,8 +306,7 @@ struct RuledRow: View {
 
     private var choices: [WhenChoice] {
         item.options.map { v in
-            let icon = ["on": "checkmark", "allow": "checkmark", "off": "xmark", "block": "xmark", "smart": "wand.and.stars", "always": "infinity", "never": "nosign"][v.cli]
-            return WhenChoice(id: v.cli, name: SettingRules.word(v.cli, item.key), help: "", icon: icon ?? "circle")
+            WhenChoice(id: v.cli, name: SettingRules.word(v.cli, item.key), help: "", icon: Names.optionIcon(v.cli))
         }
     }
 }

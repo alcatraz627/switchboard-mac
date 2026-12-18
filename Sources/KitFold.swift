@@ -172,6 +172,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     var count: Int?
     var lamp: Aspect?
     var words: String?
+    var gist: KitGist?
     let trailing: Trailing
     let content: () -> Content
     private var gap: CGFloat = PT.gapXS
@@ -182,9 +183,9 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     @Environment(\.look) private var look
     @ObservedObject private var memory = FoldMemory.shared
 
-    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil,
+    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil, gist: KitGist? = nil,
          @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title; self.icon = icon; self.count = count; self.lamp = lamp; self.words = words
+        self.title = title; self.icon = icon; self.count = count; self.lamp = lamp; self.words = words; self.gist = gist
         self.trailing = trailing(); self.content = content
     }
 
@@ -218,11 +219,11 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
                               lamp: lamp, words: words, searching: searching, appearances: appearances)
                     }) { stamp in
                         let title = title, scope = scope, key = stamp.key, searching = searching
-                        let count = count, words = words, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
+                        let count = count, words = words, gist = gist, lamp = lamp, icon = icon, look = look, line = line, trailing = trailing
                         let foldable = foldable
                         let face: () -> BoardStack.Face = {
                             // the end controls keep their room in the drawing and work from a layer of their own
-                            .init(view: AnyView(KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, open: open,
+                            .init(view: AnyView(KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, gist: gist, open: open,
                                                             foldable: foldable) { trailing.hidden() }),
                                   trailing: Trailing.self == EmptyView.self ? nil : AnyView(trailing), look: look, line: line)
                         }
@@ -277,7 +278,7 @@ struct KitFoldSection<Trailing: View, Content: View>: View {
     }
 
     private func plate(_ open: Bool) -> some View {
-        KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, open: open, foldable: foldable, tap: tap) { trailing }
+        KitFoldHead(title: title, icon: icon, count: count, lamp: lamp, words: words, gist: gist, open: open, foldable: foldable, tap: tap) { trailing }
         .help(!foldable ? "" : searching ? "A search shows every match" : "Fold or open this section. Option-click does every section of the tab.")
         .contextMenu {
             if DeskSection.source(scope) != nil {
@@ -310,8 +311,9 @@ struct KitFoldHead<Trailing: View>: View {
     var icon: String?
     var count: Int?
     var lamp: Aspect?
-    /// Said after the count while the section is folded.
+    /// Said after the count while the section is folded, or drawn where it is all numbers.
     var words: String?
+    var gist: KitGist?
     let open: Bool
     let foldable: Bool
     var tap: () -> Void = {}
@@ -342,16 +344,17 @@ struct KitFoldHead<Trailing: View>: View {
             if let count { Text("\(count)").font(PT.caption).foregroundStyle(look.faint.color) }
             if let lamp { KitLamp(aspect: lamp) }
             if !open, let words {
-                Text(words).font(PT.caption).foregroundStyle(look.faint.color).lineLimit(1)
+                Group { if let gist { KitGistView(gist: gist).accessibilityElement(children: .ignore).accessibilityLabel(words) } else { Text(words).lineLimit(1) } }
+                    .font(PT.caption).foregroundStyle(look.faint.color)
             }
         }
     }
 }
 
 extension KitFoldSection where Trailing == EmptyView {
-    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil,
+    init(title: String, icon: String? = nil, count: Int? = nil, lamp: Aspect? = nil, words: String? = nil, gist: KitGist? = nil,
          @ViewBuilder content: @escaping () -> Content) {
-        self.init(title: title, icon: icon, count: count, lamp: lamp, words: words, trailing: { EmptyView() }, content: content)
+        self.init(title: title, icon: icon, count: count, lamp: lamp, words: words, gist: gist, trailing: { EmptyView() }, content: content)
     }
 }
 

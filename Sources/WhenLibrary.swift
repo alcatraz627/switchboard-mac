@@ -96,12 +96,6 @@ struct WhenLibrary: View {
             edit(linked.id+(linked.when.children.first?.children.isEmpty == false ? "-0-0" : "-0"))
         }
     }
-    /// Every condition in as few words as it takes, so a long rule is read whole. The tooltip has the full wording.
-    static func brief(_ when:WhenTerm) -> String {
-        guard when.leaves.count > 1 else { return when.label }
-        return when.label.replacingOccurrences(of:" and ",with:" · ")
-            .replacingOccurrences(of:" week",with:"").replacingOccurrences(of:" away",with:"")
-    }
     func entry(_ item:WhenRule)->some View {
         let source = row.rules.first { $0.preset == item.id }
         let current = source ?? item
@@ -113,7 +107,7 @@ struct WhenLibrary: View {
                 TermMark(term:current.when.leaves.first ?? current.when)
                 VStack(alignment:.leading,spacing:sc(1)) {
                     Text(item.name ?? "Rule").fontWeight(enabled ? .semibold : .medium)
-                    Text(Self.brief(current.when)).foregroundStyle(.secondary).font(.sb(10)).fixedSize(horizontal:false,vertical:true)
+                    WhenBrief(chain:WhenChain(current.when),most:44).foregroundStyle(.secondary).font(.sb(10.5))
                 }.opacity(enabled ? 1 : 0.76)
                 Spacer(minLength:0)
                 FormActions(key:key,over:hover == item.id,rows:KeyRows.forSpace(panel)) {

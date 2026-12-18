@@ -84,7 +84,7 @@ struct PolicyItem: Identifiable, Equatable {
         "ops.weekpace", "ops.weekpace_aim_pct", "ops.weekpace_ramp_pct", "ops.weekpace_daily_pct", "ops.weekpace_blocks",
         "ops.weekpace_from_hour", "ops.weekpace_to_hour", "ops.weekpace_day_aim_pct",
         "keepwarm.friction_m", "keepwarm.due_min", "keepwarm.max_pings", "keepwarm.compact_margin_pct",
-        "keepwarm.band_from_hour", "keepwarm.band_to_hour", "keepwarm.band_weight_pct",
+        "keepwarm.band_from_hour", "keepwarm.band_to_hour", "keepwarm.band_weight_pct", "keepwarm.band_ease_h",
         "away.finish", "away.halt_wakes", "ops.subagent_model", "ops.workflow_size"]
 
     /// Every value this policy can take, for the snooze menu and pickers.

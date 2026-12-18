@@ -30,7 +30,7 @@ struct KitRowDecor {
     var mark: KitMark = .none
     var indent = false
     /// A line under the name, and something at the row's end such as a chevron, for a row the group draws more under.
-    var detail: String?
+    var under: AnyView?
     var tail: AnyView?
     /// What a click on the row does, outside its controls, for a row the group opens.
     var click: (() -> Void)?
@@ -46,8 +46,8 @@ extension EnvironmentValues {
 
 extension View {
     /// Rows inside this view get a mark and an indent unless they bring their own.
-    func kitRowDecor(mark: KitMark = .none, indent: Bool = false, detail: String? = nil, tail: AnyView? = nil, click: (() -> Void)? = nil) -> some View {
-        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent, detail: detail, tail: tail, click: click))
+    func kitRowDecor(mark: KitMark = .none, indent: Bool = false, under: AnyView? = nil, tail: AnyView? = nil, click: (() -> Void)? = nil) -> some View {
+        environment(\.kitRowDecor, KitRowDecor(mark: mark, indent: indent, under: under, tail: tail, click: click))
     }
 }
 
@@ -311,7 +311,6 @@ struct KitCard<Content: View>: View {
             if let title { head(title) }
             content
         }
-        .modifier(SharedChoiceWidth())
         .background(shape.fill((board ? look.boardFill : look.cardFill).color))
         .overlay(shape.strokeBorder(look.cardLine.color))
         .clipShape(shape)
@@ -437,6 +436,8 @@ enum KitCol {
     static var control: CGFloat { sw(112) }
     static var state: CGFloat { sw(48) }
     static var slot: CGFloat { sw(34) }
+    /// A slider between its minus and its plus.
+    static var stepped: CGFloat { sw(146) }
     static var gap: CGFloat { PT.gapS }
     static var lead: CGFloat { PT.gapS }
     static var trail: CGFloat { PT.gapS }
@@ -479,6 +480,7 @@ struct KitRow<Control: View, Slot: View>: View {
     private var controlWidth: CGFloat?
     private var controlHidden = false
     private var slotMin: CGFloat = 0
+    private var slotNone = false
     private var copies: String?
     private var flashKey: String?
 
@@ -521,6 +523,8 @@ struct KitRow<Control: View, Slot: View>: View {
     func controlWidth(_ w: CGFloat?) -> Self { with(\.controlWidth, w) }
     /// A wider slot column, so every row of a card keeps its state word in one place when a few rows hold more buttons.
     func slotMinWidth(_ w: CGFloat) -> Self { with(\.slotMin, w) }
+    /// Gives up the slot column although a slot was passed, for a row that keeps nothing in it.
+    func withoutSlot(_ none: Bool = true) -> Self { with(\.slotNone, none) }
     /// Draws no control column although a control was passed, so the name keeps the room.
     func withoutControl(_ none: Bool = true) -> Self { with(\.controlHidden, none) }
     /// The value the row's flash follows, for a row whose state word is not the value (a choice has none).
@@ -560,6 +564,9 @@ struct KitRow<Control: View, Slot: View>: View {
     /// A row with a wide control and no state word gives the state column's room to the control.
     private var reservesState: Bool { state != nil || controlWidth == nil }
 
+    /// A row that ends in a chevron and has no buttons of its own needs no column for them.
+    private var slotless: Bool { (tail ?? decor.tail) != nil && (slotNone || Slot.self is EmptyView.Type) }
+
     private func laidOut(_ focused: Bool) -> some View {
         let showSlot = hover || focused
         let markInset = hasMark ? KitCol.mark + KitCol.gap : 0
@@ -578,8 +585,13 @@ struct KitRow<Control: View, Slot: View>: View {
                     else { guarded.frame(width: KitCol.control, alignment: .trailing) }
                 }
                 if reservesState { stateView.frame(minWidth: KitCol.state, alignment: .trailing).layoutPriority(1) }
-                slotColumn(showSlot)
-                if let tail = tail ?? decor.tail { tail }
+                if slotless {
+                    // nothing to keep room for, so the control stands by the chevron, which makes way while a change saves
+                    if let pending { PendingMark(since: pending).frame(width: sc(16)) } else if let end = tail ?? decor.tail { end }
+                } else {
+                    slotColumn(showSlot)
+                    if let end = tail ?? decor.tail { end }
+                }
             }
             .padding(.leading, KitCol.lead + (shownIndent ? KitCol.indent : 0)).padding(.trailing, KitCol.trail)
             .frame(minHeight: hasControl ? PT.hit : 0)
@@ -656,9 +668,7 @@ struct KitRow<Control: View, Slot: View>: View {
                     .lineLimit(detailLines > 0 ? detailLines : nil).fixedSize(horizontal: false, vertical: true)
                     .selectable(textSelectable)
             }
-            if let under = decor.detail {
-                Text(under).font(PT.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(under)
-            }
+            if let under = decor.under { under }
             if let copies { KitCopyLine(text: copies) }
             if let note { RowNoteView(note: note) }
         }
@@ -762,6 +772,7 @@ struct KitSettingRow<Control: View, Slot: View>: View {
     }
     func changedDot(_ help: String?) -> Self { tuned { $0.changedDot(help) } }
     func controlWidth(_ w: CGFloat?) -> Self { tuned { $0.controlWidth(w) } }
+    func withoutSlot(_ none: Bool = true) -> Self { tuned { $0.withoutSlot(none) } }
 
     var body: some View { row }
 }

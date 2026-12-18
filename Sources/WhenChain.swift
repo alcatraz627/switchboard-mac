@@ -285,6 +285,10 @@ struct WhenTermRow: View {
     let link: () -> Void
     let detail: () -> Void
     let remove: (() -> Void)?
+    /// A pause of the rule, drawn as the time it lasts until.
+    var asleep = false
+    /// Moves the condition up or down by one, for the keyboard and VoiceOver.
+    var shift: ((Int) -> Void)?
     /// The grip's drag, in the editor's own space.
     let carry: (DragGesture.Value, Bool) -> Void
     let space: String
@@ -310,9 +314,12 @@ struct WhenTermRow: View {
 
     var body: some View {
         let t = shown, ink = look.line(line).color
-        HStack(spacing: sc(5)) {
-            Image(systemName: over ? "line.3.horizontal" : t.icon).font(.sbIcon(11)).foregroundStyle(over ? Color.secondary : ink)
-                .frame(width: sc(16), height: PT.hit).contentShape(Rectangle())
+        HStack(spacing: sc(4)) {
+            HStack(spacing: sc(3)) {
+                Image(systemName: "line.3.horizontal").font(.sbIcon(8.5)).foregroundStyle(.secondary).opacity(over ? 1 : 0.55)
+                Image(systemName: asleep ? "moon.zzz.fill" : t.icon).font(.sbIcon(11)).foregroundStyle(asleep ? Color.secondary : ink).frame(width: sc(15))
+            }
+                .frame(height: PT.hit).contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named(space)).onChanged { carry($0, false) }.onEnded { carry($0, true) })
                 .footerTip("Drag to move")
             name(t).frame(width: sw(72), alignment: .leading)
@@ -331,18 +338,21 @@ struct WhenTermRow: View {
                         .background(ink.opacity(linked ? 0.2 : 0), in: Capsule()).contentShape(Rectangle())
                 }.buttonStyle(KitPressStyle()).footerTip(linked ? "Changes every rule using it" : "Changes only this rule")
             } }.frame(width: sc(26))
-            ZStack {
+            if !asleep || remove != nil { ZStack {
                 Circle().fill(holds ? look.tone(.clear).color : .clear).overlay(Circle().strokeBorder(holds ? .clear : Color.secondary.opacity(0.5), lineWidth: 1))
-                    .frame(width: sc(7), height: sc(7)).opacity((over || open) && remove != nil ? 0 : 1).footerTip(holds ? "True now" : "Not true now")
+                    .frame(width: sc(7), height: sc(7)).opacity(asleep || (over || open) && remove != nil ? 0 : 1).footerTip(holds ? "True now" : "Not true now")
                 if over || open, let remove {
                     Button(action: remove) { Image(systemName: "xmark").font(.sbIcon(9, weight: .semibold)).foregroundStyle(.secondary).frame(width: sc(16), height: PT.hit).contentShape(Rectangle()) }
-                        .buttonStyle(KitPressStyle()).footerTip("Remove")
+                        .buttonStyle(KitPressStyle()).footerTip(asleep ? "Wake" : "Remove")
                 }
-            }.frame(width: sc(16))
+            }.frame(width: sc(16)) }
         }
         .frame(minHeight: sc(28)).contentShape(Rectangle()).onHover { over = $0 }
         .accessibilityElement(children: .contain).accessibilityLabel(t.label).accessibilityValue(holds ? "True now" : "Not true now")
-        .accessibilityActions { if let remove { Button("Remove", action: remove) } }
+        .accessibilityActions {
+            if let shift { Button("Move up") { shift(-1) }; Button("Move down") { shift(1) } }
+            if let remove { Button("Remove", action: remove) }
+        }
     }
 
     // ── The columns ──
@@ -356,7 +366,7 @@ struct WhenTermRow: View {
             } label: { Text(WhenReading.title(id)) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         } else {
             let s = t.schedule
-            word(t.account != nil ? "Signed in" : t.until != nil ? "Until" : s?.hours.map { $0.joined(separator: "–") } ?? (s?.dates != nil ? "Dates" : "Days"))
+            word(asleep ? "Asleep until" : t.account != nil ? "Signed in" : t.until != nil ? "Until" : s?.hours.map { $0.joined(separator: "–") } ?? (s?.dates != nil ? "Dates" : "Days"))
         }
     }
     private func word(_ text: String) -> some View {
@@ -402,7 +412,7 @@ struct WhenTermRow: View {
     }
     /// Seven cells, clicked or painted across.
     private func days(_ s: WhenSchedule) -> some View {
-        let on = s.weekdays ?? PaceWhen.days, ink = look.line(line).color
+        let on = s.weekdays ?? PaceWhen.days, ink = look.line(line).color, today = FormDays.resetIndex(now, TimeZone(identifier: s.zone) ?? .current)
         return GeometryReader { g in
             HStack(spacing: 2) {
                 ForEach(0..<7, id: \.self) { i in
@@ -410,6 +420,7 @@ struct WhenTermRow: View {
                     Text(String(FormDays.names[i].prefix(1))).font(.sb(10, weight: .semibold)).foregroundStyle(lit ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(lit ? ink.opacity(holds ? 0.5 : 0.24) : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 3))
+                        .overlay(alignment: .bottom) { if i == today { Circle().fill(Color.primary).frame(width: sc(3), height: sc(3)).padding(.bottom, 1) } }
                 }
             }
             .contentShape(Rectangle())
@@ -583,9 +594,10 @@ func probeWhenChain(picture: String? = nil) -> [String] {
     let top = (host.bounds.height - host.fittingSize.height) / 2
     func at(_ r: CGRect?, _ x: CGFloat) -> CGPoint { CGPoint(x: x, y: (r?.midY ?? 0) + top) }
     // the first condition's track runs from here to here in its line
-    let line = carry.terms["2-0"]
+    let line = carry.terms["2-0"], right = (line?.maxX ?? 0) - 66
+    func grip(_ id: String) -> CGPoint { at(carry.terms[id], (carry.terms[id]?.minX ?? 0) + 10) }
     let before = held.row.rules[1].when.leaves[0].meter?.number
-    drag(at(line, 290), at(line, 250))
+    drag(at(line, right), at(line, right - 40))
     let after = held.row.rules[1].when.leaves[0].meter?.number ?? -1
     check("dragging a track changes its number", before == 70 && after != 70 && after >= 0 && after <= 100, "\(after)")
     check("and leaves the same condition elsewhere alone", held.row.rules[0].when.leaves[0].meter?.number == 70)
@@ -593,10 +605,10 @@ func probeWhenChain(picture: String? = nil) -> [String] {
         // how long one step of a drag takes from the event to the finished drawing
         let y = host.bounds.height - at(line, 0).y
         var took: [Double] = [], seen = Set<Int>()
-        send(.leftMouseDown, at(line, 290))
+        send(.leftMouseDown, at(line, right))
         for i in 0..<90 {
             let start = CACurrentMediaTime()
-            if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: NSPoint(x: 290 - Double(i % 60), y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            if let e = NSEvent.mouseEvent(with: .leftMouseDragged, location: NSPoint(x: right - Double(i % 60), y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(e) }
             RunLoop.current.run(mode: .default, before: Date())
             host.layoutSubtreeIfNeeded(); host.displayIfNeeded(); CATransaction.flush()
@@ -604,13 +616,13 @@ func probeWhenChain(picture: String? = nil) -> [String] {
             seen.insert(held.row.rules[1].when.leaves[0].meter?.number ?? -1)
             pump(0.008)
         }
-        send(.leftMouseUp, at(line, 250))
+        send(.leftMouseUp, at(line, right - 40))
         took.sort()
         check("the timed drag really moved the number", seen.count > 2, "\(seen.sorted())")
         lines.append(String(format: "     a drag step: median %.1f ms, worst tenth %.1f ms, worst %.1f ms", took[45], took[81], took[89]))
         pump(0.4)
     }
-    drag(at(carry.terms["2-0"], 40), CGPoint(x: 60, y: (carry.terms["2-2"]?.maxY ?? 0) + top + 2)) {
+    drag(grip("2-0"), CGPoint(x: 60, y: (carry.terms["2-2"]?.maxY ?? 0) + top + 2)) {
         if let picture, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: picture))
@@ -618,12 +630,12 @@ func probeWhenChain(picture: String? = nil) -> [String] {
     }
     check("a condition dragged by its icon lands where the line showed", held.row.rules[1].when.leaves.last?.meter != nil, held.row.rules[1].when.label)
     let first = held.row.rules[0].id, whole = held.row
-    drag(at(carry.terms["2-0"], 40), CGPoint(x: 60, y: carry.fresh.maxY + top + 24))
+    drag(grip("2-0"), CGPoint(x: 60, y: carry.fresh.maxY + top + 24))
     check("a condition let go under New rule changes nothing", held.row == whole, held.row.rules.map { $0.when.label }.joined(separator: " | "))
     drag(at(carry.rules["1"], 23), CGPoint(x: 23, y: (carry.rules["2"]?.maxY ?? 0) + top + 4))
     check("a rule dragged by its number changes the order", held.row.rules.last?.id == first, held.row.rules.map(\.id).joined(separator: ","))
     let count = held.row.rules.count
-    drag(at(carry.terms["2-0"], 40), CGPoint(x: 60, y: carry.fresh.midY + top))
+    drag(grip("2-0"), CGPoint(x: 60, y: carry.fresh.midY + top))
     check("a condition dropped on New rule starts one and leaves its own", held.row.rules.count == count + 1 && held.row.rules.first { $0.id == "2" }?.when.leaves.count == 2,
           held.row.rules.map { $0.when.label }.joined(separator: " | "))
     return lines

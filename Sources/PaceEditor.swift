@@ -393,7 +393,7 @@ struct ScheduleFields: View {
         }
     }
     func clock(_ i:Int,_ title:String) -> some View {
-        FormDial(key:id+title,title:title,value:minute(i),range:0...1439,step:30,clock:true,width:90)
+        FormDial(key:id+title,title:title,value:minute(i),range:0...1439,step:30,clock:true,width:80)
             .help(i == 0 ? "Include this minute, using the start day." : "An earlier end means the next day.")
     }
     func date(_ i:Int) -> Binding<Date> {

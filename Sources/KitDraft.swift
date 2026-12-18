@@ -291,23 +291,23 @@ struct DraftRow: View {
             switch item.kind {
             // an hour of the clock steps round midnight, as a block on Pace does
             case .slider where item.key.hasSuffix("_hour"):
-                KitRow(key: "draft-" + item.key, keys: RowKeyActions(step: turn), mark: mark, name: title, detail: was, detailLines: 2,
-                       state: KitState(PaceSpan.clock(Int(number))), indent: indent, control: {
-                           Stepper(title, onIncrement: { turn(1) }, onDecrement: { turn(-1) }).labelsHidden().sbControlSize(.small)
-                               .scrollSteps("draft-" + item.key, inContent: true, stepper: .slider()) { turn(-$0) }
-                       })
-                    .changedDot(changed ? "Not applied yet" : nil)
+                KitRow(mark: mark, name: title, detail: was, detailLines: 2, indent: indent, control: {
+                    FormDial(key: "draft-" + item.key, title: title, value: Binding(get: { number * 60 }, set: { put(.number(Double(Int($0) / 60 % 24))) }),
+                             range: 0...1439, step: 60, clock: true, width: 104)
+                })
+                    .changedDot(changed ? "Not applied yet" : nil).controlWidth(sw(104))
             case .slider(let lo,let hi,let step,let unit) where item.key == "ops.workflow_size":
                 KitRow(mark:mark,name:title,detail:was,control:{
                     FormDial(key:"draft-"+item.key,title:title,value:Binding(get:{number},set:{put(.number($0))}),
                              range:lo...hi,step:step,unit:unit,integral:true)
-                }).changedDot(changed ? "Not applied yet" : nil)
+                }).changedDot(changed ? "Not applied yet" : nil).controlWidth(sw(106))
             case .slider(let lo, let hi, let step, let unit):
                 KitRow(key: "draft-" + item.key, keys: RowKeyActions(step: { nudge($0, lo, hi, step) }), mark: mark, name: title,
                        detail: slide.value == nil ? was : (slide.reserveDetail ? " " : nil), detailLines: 2,
                        state: KitState(PolicyItem.figure(slide.value ?? number, unit: unit, key: item.key)), indent: indent,
                        control: {
-                           Slider(value: Binding(get: { slide.value ?? number }, set: {
+                           KitStepped(title: title, value: slide.value ?? number, range: lo...hi,
+                                      turn: { put(.number(min(hi, max(lo, number + Double($0) * step)))) }) { Slider(value: Binding(get: { slide.value ?? number }, set: {
                                drafts.slide(slide, in: space, key: item.key, stored: item.value,
                                             to: (($0 - lo) / step).rounded() * step + lo)
                            }), in: lo...hi, onEditingChanged: { editing in
@@ -315,9 +315,9 @@ struct DraftRow: View {
                            })
                                .onDisappear { drafts.finishSlide(slide) }
                                .sbControlSize(.mini).tint(look.line(lineSpace).color)
-                               .scrollSteps("draft-" + item.key, inContent: true, stepper: .slider()) { nudge(-$0, lo, hi, step) }
+                               .scrollSteps("draft-" + item.key, inContent: true, stepper: .slider()) { nudge(-$0, lo, hi, step) } }
                        })
-                    .wrapsName().changedDot((slide.value == nil ? changed : slide.reserveDetail) ? "Not applied yet" : nil)
+                    .wrapsName().changedDot((slide.value == nil ? changed : slide.reserveDetail) ? "Not applied yet" : nil).controlWidth(KitCol.stepped)
             case .toggle(let on, let off):
                 KitSwitchRow(key: "draft-" + item.key, keys: RowKeyActions(toggle: { put(.text(shown == .text(on) ? off : on)) }), mark: mark, name: title,
                              isOn: Binding(get: { shown == .text(on) }, set: { put(.text($0 ? on : off)) }))
@@ -336,8 +336,6 @@ struct DraftRow: View {
         }
         .help(item.help).id("draft-"+item.key)
     }
-
-    private func turn(_ by: Int) { put(.number(Double((Int(number) + by + 24) % 24))) }
 
     private func nudge(_ by: Int, _ lo: Double, _ hi: Double, _ step: Double) {
         let notch = max(step, ((hi - lo) / 20).rounded())
@@ -360,10 +358,13 @@ struct KitAside: View {
     let words: String
     let lines: [Line]
     var key: String?
+    /// A small drawing after the words.
+    var figure: AnyView?
     @State private var open: Bool
     @Environment(\.look) private var look
 
-    init(icon: String, words: String, lines: [Line], key: String? = nil, startOpen: Bool = false) {
+    init(icon: String, words: String, lines: [Line], key: String? = nil, figure: AnyView? = nil, startOpen: Bool = false) {
+        self.figure = figure
         self.icon = icon; self.words = words; self.lines = lines; self.key = key
         _open = State(initialValue: startOpen)
     }
@@ -374,6 +375,7 @@ struct KitAside: View {
                 HStack(spacing: PT.gapS) {
                     Image(systemName: icon).font(.sbIcon(11)).foregroundStyle(look.faint.color).frame(width: si(16))
                     Text(words).font(PT.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if let figure { figure }
                     Spacer(minLength: 4)
                     if !lines.isEmpty {
                         Image(systemName: "chevron.right").font(.sbIcon(9, weight: .semibold)).foregroundStyle(look.faint.color)

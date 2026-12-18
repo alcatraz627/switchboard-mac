@@ -7,6 +7,8 @@ import SwiftUI
 struct RuleLine: Identifiable {
     let tab, key, section: String
     let name, answer, condition: String
+    /// Its conditions, where the shared engine keeps them.
+    var when: WhenTerm?
     let enabled: Bool
     /// It decides the setting at this moment.
     let deciding: Bool
@@ -34,7 +36,7 @@ struct RuleLine: Identifiable {
         return row.rules.map { rule in
             var renewed = rule
             let over = rule.ended(now) != nil && !renewed.setEnabled(true, at: now, readings: engine.readings)
-            return RuleLine(tab: tab, key: key, section: section, name: name, answer: word(rule.value), condition: rule.when.label,
+            return RuleLine(tab: tab, key: key, section: section, name: name, answer: word(rule.value), condition: rule.when.label, when: rule.when,
                             enabled: rule.enabled, deciding: rule.enabled && winner == rule.id, over: over,
                             accounts: rule.when.leaves.compactMap { $0.account.map { WhenSignedIn(id: $0.id, name: $0.name ?? "Another account") } }, id: key + "/" + rule.id) { on in
                 var next = row
@@ -77,7 +79,9 @@ struct RuleLine: Identifiable {
         return (store.bank.plan.rules ?? []).map { rule in
             var shown = rule
             shown.enabled = true   // the switch says whether it is off
-            return RuleLine(tab: "pace", key: "pace-" + rule.id, section: "Rules", name: rule.name, answer: shown.effect, condition: rule.when.summary,
+            return RuleLine(tab: "pace", key: "pace-" + rule.id, section: "Rules", name: rule.name, answer: shown.effect,
+                            // a rule named after its hours does not say them twice
+                            condition: rule.when.hours?.joined(separator: " to ") == rule.name && rule.when.weekdays == nil && rule.when.dates == nil ? "" : rule.when.summary,
                             enabled: rule.enabled, deciding: rule.enabled && acting.contains(rule.id), id: "pace/" + rule.id) { on in
                 store.edit { plan in
                     if let i = plan.rules?.firstIndex(where: { $0.id == rule.id }) { plan.rules?[i].enabled = on }
@@ -138,13 +142,21 @@ struct SettingsUsagePage: View {
     }
 
     private func row(_ line: RuleLine) -> some View {
-        KitSwitchRow(key: "rule-" + line.id, keys: RowKeyActions(primary: line.visit, toggle: { line.set(!line.enabled) }),
-                     mark: .lamp(line.deciding ? .clear : .idle), name: line.name,
-                     isOn: Binding(get: { line.enabled }, set: { line.set($0) }), disabled: line.over && !line.enabled, slot: {
-                         Button(action: line.visit) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
-                             .buttonStyle(.borderless).help("Go to this rule")
-                     })
-            .kitRowDecor(detail: line.answer + " · " + line.condition + (line.over ? " · over" : ""))
+        KitRow(key: "rule-" + line.id, keys: RowKeyActions(primary: line.visit, toggle: { line.set(!line.enabled) }),
+               mark: .lamp(line.deciding ? .clear : .idle), name: line.name, control: {
+                   HStack(spacing: PT.gapS) {
+                       if line.over { Text("Ended").font(PT.caption).foregroundStyle(.secondary) }
+                       Text(line.answer).font(PT.label.weight(.semibold)).monospacedDigit().foregroundStyle(line.enabled ? .primary : .secondary).fixedSize()
+                       KitToggle(isOn: Binding(get: { line.enabled }, set: { line.set($0) }), disabled: line.over && !line.enabled)
+                   }
+               }, slot: {
+                   Button(action: line.visit) { Image(systemName: "arrow.up.right").font(.sbIcon(11)) }
+                       .buttonStyle(.borderless).help("Go to this rule")
+               })
+            .controlWidth(KitCol.control)
+            .kitRowDecor(under: line.condition.isEmpty ? nil : AnyView(Group {
+                if let when = line.when { WhenBrief(chain: WhenChain(when), most: 34) } else { Text(line.condition).lineLimit(2) }
+            }.font(PT.caption).foregroundStyle(.secondary)))
     }
 
     /// The accounts seen on this Mac, then any a rule names that has not been seen here.

@@ -86,36 +86,11 @@ struct KitWords: View {
 /// The gap between a choice's track and its options; the track as a whole is one control high.
 private let kitTrackInset: CGFloat = 1
 
-/// What the widest row-form choice below needs to show every word, reported up to its card.
-struct ChoiceNeed: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-private struct ChoiceNeedKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-
-extension EnvironmentValues {
-    /// The track width every row-form choice in this card takes, so none shows icons while another shows words.
-    var choiceNeed: CGFloat {
-        get { self[ChoiceNeedKey.self] }
-        set { self[ChoiceNeedKey.self] = newValue }
-    }
-}
-
-/// Collects the widest choice's need and hands it back down, so one card has one track width.
-struct SharedChoiceWidth: ViewModifier {
-    @State private var need: CGFloat = 0
-    func body(content: Content) -> some View {
-        content.environment(\.choiceNeed, need)
-            .onPreferenceChange(ChoiceNeed.self) { v in if abs(v - need) > 0.5 { need = v } }
-    }
-}
-
 /// A choice of two or three named values, each with its icon; four or more go in a menu.
 /// The chosen one takes the space's line colour and no other tone, so the control reads the
-/// same whatever the words mean. With `width` it is the row form: options of equal width fill
-/// that width, and when the words do not fit the unchosen ones shrink to their icons. Without
-/// it, the editor form keeps the width its words need. A `menu` or more than four options
+/// same whatever the words mean. Each option is as wide as its own word, so the control takes no
+/// more room than it uses. With `width` it is the row form, and in a column narrower than a
+/// control the unchosen options shrink to their icons. A `menu` or more than four options
 /// (unless `width` is set) draws one capsule that opens a list.
 struct KitChoice<ID:Hashable>: View {
     let title:String
@@ -123,43 +98,33 @@ struct KitChoice<ID:Hashable>: View {
     @Binding var value:ID
     /// Words too long to stand side by side go in a menu however few there are.
     var menu = false
-    /// The width of the row form; nil draws the editor form at its natural width.
+    /// The column of the row form; nil draws the roomier editor form.
     var width:CGFloat?
     @Environment(\.look) var look
     @Environment(\.lineSpace) var space
     @Environment(\.isEnabled) var enabled
-    @Environment(\.choiceNeed) var cardNeed
 
     var body: some View {
         Group {
             if menu || (width == nil && options.count > 4) { menuForm }
-            else if let width {
-                // a column of PT.control or more is the card's shared track; a narrower one is the icons-only form
-                let shared = width >= PT.control
+            else if let width, width < PT.control {
                 ViewThatFits(in:.horizontal) {
-                    track(spread:true,collapsed:false)
-                    track(spread:true,collapsed:true)
-                }.frame(width:shared ? max(width,cardNeed) : width)
-                .background(alignment:.leading) { if shared { need } }
-            } else { track(spread:false,collapsed:false) }
+                    track(collapsed:false)
+                    track(collapsed:true)
+                }.frame(width:width,alignment:.trailing)
+            } else { track(collapsed:false) }
         }.opacity(enabled ? 1 : 0.45)
     }
 
-    /// An unseen copy of the track with every word, measured so the card can size all its choices to the widest.
-    private var need: some View {
-        track(spread:true,collapsed:false).fixedSize(horizontal:true,vertical:false).hidden().accessibilityHidden(true)
-            .background(GeometryReader { g in Color.clear.preference(key:ChoiceNeed.self,value:g.size.width) })
-    }
-
-    private func track(spread:Bool,collapsed:Bool) -> some View {
+    private func track(collapsed:Bool) -> some View {
         HStack(spacing:kitTrackInset) {
             ForEach(options,id:\.0) { item in
                 KitChoiceOption(title:title,word:item.1,icon:item.2,selected:value == item.0,
-                                spread:spread,roomy:!spread,wordShown:!collapsed || value == item.0) {
+                                roomy:width == nil,wordShown:!collapsed || value == item.0) {
                     if value != item.0 { value = item.0 }
                 }
             }
-        }.padding(kitTrackInset).background(.primary.opacity(0.045),in:Capsule()).fixedSize(horizontal:!spread,vertical:true)
+        }.padding(kitTrackInset).background(.primary.opacity(0.045),in:Capsule()).fixedSize()
     }
 
     private var menuForm: some View {
@@ -173,7 +138,7 @@ struct KitChoice<ID:Hashable>: View {
                 Image(systemName:chosen?.2 ?? "list.bullet").font(.sbIcon(10)).foregroundStyle(look.line(space).color)
                 Text(chosen?.1 ?? title).font(.sb(11.5,weight:.medium))
                 Image(systemName:"chevron.up.chevron.down").font(.sbIcon(8,weight:.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal,PT.gapS).frame(height:PT.hit).background(.primary.opacity(0.06),in:Capsule())
+            }.padding(.horizontal,sc(10)).frame(height:PT.hit).background(.primary.opacity(0.06),in:Capsule())
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel(title)
     }
@@ -182,7 +147,7 @@ struct KitChoice<ID:Hashable>: View {
 /// One option of a `KitChoice`: its icon and word, filled with the line colour when chosen.
 private struct KitChoiceOption: View {
     let title, word, icon:String
-    let selected, spread, roomy, wordShown:Bool
+    let selected, roomy, wordShown:Bool
     let pick:()->Void
     @State private var over = false
     @Environment(\.look) var look
@@ -191,15 +156,14 @@ private struct KitChoiceOption: View {
     var body: some View {
         let ink = look.line(space).color
         Button(action:pick) {
-            HStack(spacing:PT.gapXS) {
+            HStack(spacing:sc(5)) {
                 Image(systemName:icon).font(.sbIcon(roomy ? 11 : 10)).foregroundStyle(selected ? ink : Color.secondary)
                 if wordShown {
                     Text(word).font(.sb(roomy ? 11.5 : 11,weight:.medium)).fixedSize()
                         .foregroundStyle(selected ? Color.primary : Color.secondary)
                 }
             }
-            .padding(.horizontal,spread ? PT.gapXS / 2 : PT.gapXS).frame(minWidth:roomy ? sc(56) : nil,minHeight:PT.hit - 2 * kitTrackInset)
-            .frame(maxWidth:spread ? .infinity : nil)
+            .padding(.horizontal,sc(9)).frame(minWidth:roomy ? sc(56) : nil,minHeight:PT.hit - 2 * kitTrackInset)
             .background(selected ? ink.opacity(0.17) : over ? look.cardHover.color : Color.clear,in:Capsule())
             .contentShape(Capsule())
         }.buttonStyle(KitPressStyle(radius:sc(12))).onHover { over = $0 }.footerTip(wordShown ? nil : word)
@@ -348,12 +312,7 @@ struct FormDial: View {
         value = limit((v/step).rounded()*step)
     }
     func sign(_ delta:Int) -> some View {
-        let stop = !clock && !empty && (delta < 0 ? value <= range.lowerBound : value >= range.upperBound)
-        return Button { turn(delta) } label: {
-            Image(systemName:delta < 0 ? "minus" : "plus").font(.sbIcon(10,weight:.semibold))
-                .frame(width:sc(20),height:PT.hit).contentShape(Rectangle())
-        }.buttonStyle(.plain).buttonRepeatBehavior(.enabled).disabled(stop)
-            .opacity(stop ? 0.22 : over ? 1 : 0.52).help((delta < 0 ? "Decrease " : "Increase ")+title)
+        KitStepSign(delta:delta,title:title,stop:!clock && !empty && (delta < 0 ? value <= range.lowerBound : value >= range.upperBound),lit:over,width:20,turn:turn)
     }
     func finish() {
         if let input, input != display { commit(input) }
@@ -421,15 +380,15 @@ struct FormDays: View {
         let active = (days ?? PaceWhen.days).contains(PaceWhen.days[i])
         let color = look.line(index == i ? "around" : i > 4 ? "records" : space).color
         let help = Self.names[i]+" · Use "+PaceWhen.days[i].capitalized+" as a start day."+(i == index ? " Weekly reset." : "")
-        let circle = Text(String(Self.names[i].prefix(1))).font(.sb(11,weight:.semibold))
+        let cell = Text(String(Self.names[i].prefix(1))).font(.sb(11,weight:.semibold))
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .frame(width:PT.hit,height:PT.hit)
-            .background(color.opacity(active ? 0.36 : 0),in:Circle())
-            .overlay(Circle().strokeBorder(color.opacity(active || over == i ? 1 : 0.52),lineWidth:over == i ? 2 : 1))
+            .background(color.opacity(active ? 0.36 : 0.06),in:RoundedRectangle(cornerRadius:sc(4)))
+            .overlay(RoundedRectangle(cornerRadius:sc(4)).strokeBorder(color.opacity(over == i ? 1 : active ? 0.55 : 0.25),lineWidth:1))
             .overlay(alignment:.bottom) {
                 if index == i { Circle().fill(color).frame(width:sc(3),height:sc(3)).offset(y:sc(1)) }
             }
-        return circle.help(Text(help))
+        return cell.help(Text(help))
             .onHover { over = $0 ? i : nil }
             .accessibilityLabel(Self.names[i]).accessibilityValue(active ? "Selected" : "Off")
             .accessibilityAction { paint(i,i,!active) }

@@ -162,16 +162,22 @@ struct PaceTab: View {
             if out.assumed { notice("No current meter. Assuming this reset week.") }
             ForEach(c.warnings,id:\.self) { notice($0) }
             if !c.trace.isEmpty {
-                KitAside(icon:"function",words:reason(c),lines:c.trace.enumerated().map { i,t in
+                KitAside(icon:"function",words:c.trace.last.flatMap { c.trace.count > 1 ? $0.name : nil } ?? "Usual pace",lines:c.trace.enumerated().map { i,t in
                     .init(name:"\(i+1). "+t.name,detail:paceFigure(t.before)+" → "+paceFigure(t.after)+"%"+(t.weight < 1 ? " · "+paceFigure(t.weight*100)+"% blend" : ""))
-                }).help("See what each rule changed.")
+                },figure:AnyView(moved(c))).help("See what each rule changed.")
             } else { Text(c.name+" · "+plan.zone).font(PT.caption).foregroundStyle(.secondary) }
         }.padding(.bottom,sc(4))
     }
-    func reason(_ c:PaceReading) -> String {
-        guard let t = c.trace.last, c.trace.count > 1 else { return "Usual pace · "+paceFigure(c.aim)+"%" }
-        if t.after == t.before { return t.name+" leaves the aim at "+paceFigure(t.after)+"%." }
-        return t.name + (t.after > t.before ? " adds " : " takes ") + paceFigure(abs(t.after-t.before))+" pt "+(t.after > t.before ? "to " : "from ")+paceFigure(t.before)+"%."
+    /// What the last rule did to the aim, as the two figures.
+    func moved(_ c:PaceReading) -> some View {
+        let t = c.trace.last
+        return HStack(spacing:sc(4)) {
+            if let t, c.trace.count > 1, t.after != t.before {
+                Text(t.before.formatted(.number.precision(.fractionLength(0...1)))).foregroundStyle(.secondary)
+                Image(systemName:"arrow.right").font(.sbIcon(8.5)).foregroundStyle(.secondary)
+            }
+            Text(paceFigure(t?.after ?? c.aim)+"%").fontWeight(.semibold)
+        }.font(PT.caption).monospacedDigit()
     }
     func mark(_ label:String,_ value:Double,_ aspect:Aspect?) -> some View {
         HStack(spacing:sc(4)) {
@@ -214,7 +220,9 @@ struct PaceTab: View {
     func row(_ rule:PaceRule,_ i:Int) -> some View {
         let expanded = store.open == rule.id
         let toggle: () -> Void = { store.open = expanded ? nil : rule.id }
-        let detail = rule.when.summary+(rule.slowdown?.width.map { " · Slow "+paceFigure($0)+" pt" } ?? "")
+        // a rule named after its hours does not say them twice
+        let hours = rule.when.hours?.joined(separator:" to ") == rule.name && rule.when.weekdays == nil && rule.when.dates == nil
+        let detail = [hours ? nil : rule.when.summary,rule.slowdown?.width.map { "Slow "+paceFigure($0)+" pt" }].compactMap { $0 }.joined(separator:" · ")
         return VStack(spacing:0) {
             Button(action:toggle) {
                 KitRow(key:"pace-"+rule.id,keys:RowKeyActions(primary:toggle,isOpen:{expanded},setOpen:{ if $0 != expanded { toggle() } }),
@@ -236,7 +244,7 @@ struct PaceTab: View {
     }
     var usual: some View {
         let base = plan.base ?? PaceBase()
-        return KitFoldSection(title:"Usual pace",icon:"chart.line.uptrend.xyaxis",words:base.aim.summary+" · Slow "+paceFigure(base.slowdown.width ?? 5)+" pt") {
+        return KitFoldSection(title:"Usual pace",icon:"chart.line.uptrend.xyaxis",words:base.aim.summary) {
             KitCard {
                 VStack(alignment:.leading,spacing:sc(8)) {
                     FormLine("textformat","Schedule name") {

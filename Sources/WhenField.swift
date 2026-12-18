@@ -133,8 +133,12 @@ struct WhenField: View {
                     let cal = Calendar.current
                     Button("Today") { term.until = cal.date(bySettingHour:23,minute:59,second:0,of:now) }
                     Button("Tomorrow") { term.until = cal.date(byAdding:.day,value:1,to:now) }
-                    let next = readings["claude.week"]?.reset
-                    Button("Reset") { term.until = next }.disabled((next ?? .distantPast) <= now).help("Claude weekly reset")
+                    Menu("Reset") {
+                        ForEach(WhenReading.meters,id:\.0) { id,name in
+                            let next = readings[id]?.reset
+                            Button(name+(next.map { " · "+whenTime($0) } ?? "")) { term.until = next }.disabled((next ?? .distantPast) <= now)
+                        }
+                    }.menuStyle(.button).menuIndicator(.hidden).fixedSize()
                     Button("A week") { term.until = cal.date(byAdding:.day,value:7,to:now) }
                 }.buttonStyle(.borderless)
                 if bars { FormSpan(start:0,end:min(1,max(0,end.timeIntervalSince(now)/604800))) }
@@ -159,6 +163,8 @@ struct WhenWeek: View, Equatable {
     var rule: String?
     /// What a band's times do not say about it, if anything.
     var why: (WhenAnswer) -> String? = { _ in nil }
+    /// The conditions behind a band, for where its reason is too long for the line.
+    var terms: (WhenSlice) -> [WhenTerm] = { _ in [] }
     var over: (String?) -> Void = { _ in }
     @State private var at: Int?
     @Environment(\.look) private var look
@@ -169,8 +175,8 @@ struct WhenWeek: View, Equatable {
     static let lane: CGFloat = 18
 
     init(slices: [WhenSlice], ids: [String], base: String, choices: [WhenChoice], reset: Date? = nil, rule: String? = nil,
-         why: @escaping (WhenAnswer) -> String?, over: @escaping (String?) -> Void = { _ in }) {
-        self.why = why; self.slices = slices; self.ids = ids; self.base = base; self.choices = choices; self.reset = reset; self.rule = rule; self.over = over
+         why: @escaping (WhenAnswer) -> String?, terms: @escaping (WhenSlice) -> [WhenTerm] = { _ in [] }, over: @escaping (String?) -> Void = { _ in }) {
+        self.why = why; self.terms = terms; self.slices = slices; self.ids = ids; self.base = base; self.choices = choices; self.reset = reset; self.rule = rule; self.over = over
         _at = State(initialValue: Self.preview)
     }
     static func == (a: Self, b: Self) -> Bool {
@@ -244,8 +250,9 @@ struct WhenWeek: View, Equatable {
         return HStack(spacing: sc(5)) {
             Image(systemName: c.icon).font(.sbIcon(9, weight: .bold)).foregroundStyle(tone).frame(width: sc(16))
             Text(s.answer.said ?? c.name).fontWeight(.semibold)
-            if let why = why(s.answer) { Text(why).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
-            Spacer(minLength: sc(6))
+            let why = why(s.answer), boxes = (why?.count ?? 0) > 26 ? terms(s) : []
+            if !boxes.isEmpty { WhenChips(all: boxes, wraps: false).padding(.top, sc(4)) }
+            else { if let why { Text(why).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }; Spacer(minLength: sc(6)) }
             Text(hovered ? whenTime(s.start) + " – " + whenTime(s.end) : s.answer.next.map { "until " + whenTime($0) } ?? (s.answer.checking ? "" : "All week"))
                 .foregroundStyle(.secondary).fixedSize()
         }.monospacedDigit()

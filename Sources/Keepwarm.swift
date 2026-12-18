@@ -12,6 +12,8 @@ import SwiftUI
 struct KeepwarmHour: Decodable, Equatable {
     let hour: Int
     let band: Bool
+    /// How much of the weight counts in this hour. Missing from an engine that only knows whole hours.
+    var share: Double?
     let chance: [String: Double]
     let warm: [String: Bool]
 }
@@ -103,6 +105,9 @@ struct KeepwarmGrid: View {
     @Environment(\.look) private var look
     @Environment(\.colorScheme) private var scheme
 
+    /// The strip over the cells that the owner's hours are drawn in.
+    private static var strip: CGFloat { sc(9) }
+
     static func label(_ minutes: Int) -> String { minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h" }
 
     var body: some View {
@@ -113,18 +118,18 @@ struct KeepwarmGrid: View {
                         Text(Self.label(a)).font(.sb(9)).monospacedDigit().foregroundStyle(look.faint.color)
                             .frame(height: sc(14))
                     }
-                }
+                }.padding(.top, Self.strip)
                 GeometryReader { g in
                     Canvas { ctx, size in draw(&ctx, size) }
                         .contentShape(Rectangle())
                         .onContinuousHover { phase in
                             if case .active(let p) = phase, g.size.width > 0, g.size.height > 0 {
                                 over = KeepwarmCell(hour: min(23, max(0, Int(p.x / g.size.width * 24))),
-                                                    row: min(preview.away.count - 1, max(0, Int(p.y / g.size.height * CGFloat(preview.away.count)))))
+                                                    row: min(preview.away.count - 1, max(0, Int((p.y - Self.strip) / sc(14)))))
                             } else { over = nil }
                         }
                 }
-                .frame(height: sc(14) * CGFloat(preview.away.count))
+                .frame(height: sc(14) * CGFloat(preview.away.count) + Self.strip)
                 .help("Green: worth a ping. Stronger: likelier you're back.")
             }
             HStack {
@@ -136,10 +141,14 @@ struct KeepwarmGrid: View {
         .padding(.horizontal, sc(12)).padding(.top, sc(8))
     }
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+    private func draw(_ whole: inout GraphicsContext, _ full: CGSize) {
+        var ctx = whole
+        ctx.translateBy(x: 0, y: Self.strip)
+        let size = CGSize(width: full.width, height: full.height - Self.strip)
         let warm = look.tone(.clear).flat(scheme), cold = look.tone(.stop).flat(scheme)
         let band = look.tone(.caution).flat(scheme)
         let w = size.width / 24, h = size.height / CGFloat(max(preview.away.count, 1))
+        let eased = preview.hours.contains { (0.001..<0.999).contains($0.share ?? 0) }
         for col in preview.hours {
             let x = CGFloat(col.hour) * w
             for (r, a) in preview.away.enumerated() {
@@ -150,7 +159,20 @@ struct KeepwarmGrid: View {
                          with: .color((on ? warm : cold).opacity(on ? 0.18 + 0.82 * c : 0.14 + 0.5 * c)))
             }
             // the owner's weighted band, as a bar along the top of its hours
-            if col.band { ctx.fill(Path(CGRect(x: x, y: 0, width: w, height: 2)), with: .color(band)) }
+            if col.band, !eased { whole.fill(Path(CGRect(x: x, y: 1, width: w, height: Self.strip - 3)), with: .color(band.opacity(0.85))) }
+        }
+        // a soft edge climbs and falls across the hours beside the band
+        if eased {
+            let base = Self.strip - 2, tall = base - 1
+            let top = Path { p in
+                p.move(to: CGPoint(x: 0, y: base))
+                p.addLine(to: CGPoint(x: 0, y: base - tall * ((preview.hours.last?.share ?? 0) + (preview.hours.first?.share ?? 0)) / 2))
+                for col in preview.hours { p.addLine(to: CGPoint(x: (CGFloat(col.hour) + 0.5) * w, y: base - tall * (col.share ?? 0))) }
+                p.addLine(to: CGPoint(x: size.width, y: base - tall * ((preview.hours.last?.share ?? 0) + (preview.hours.first?.share ?? 0)) / 2))
+                p.addLine(to: CGPoint(x: size.width, y: base))
+                p.closeSubpath()
+            }
+            whole.fill(top, with: .color(band.opacity(0.85)))
         }
         // now, as a frame round its hour
         let nx = CGFloat(Int(preview.now_hour) % 24) * w
@@ -388,10 +410,10 @@ struct KeepwarmBoard: View {
             VStack(spacing: 0) {
                 if let v {
                     KitSwitchRow(key: "keepwarm-on", keys: RowKeyActions(toggle: { store.turn(!v.on, knobs: knobs) }),
-                                 mark: .symbol("flame"), name: "Keep idle sessions warm",
+                                 mark: .symbol("flame"), name: "Keep sessions warm",
                                  isOn: Binding(get: { v.on }, set: { store.turn($0, knobs: knobs) }))
                 } else {
-                    KitRow(mark: .symbol("flame"), name: "Keep idle sessions warm", control: { ReadingStatus(state: .loading) })
+                    KitRow(mark: .symbol("flame"), name: "Keep sessions warm", control: { ReadingStatus(state: .loading) })
                 }
                 if v != nil && lanes.isEmpty {
                     KitRule()
@@ -413,8 +435,8 @@ struct KeepwarmBoard: View {
                     KitRule()
                     hours(before, after)
                     KitRule()
-                    KitRow(name: "All of them for", failure: store.failure.map { f in KitFailure(message: f, dismiss: { store.failure = nil }) }, control: {
-                        KitChoice(title: "All of them for", options: [(0, "Usual", "equal"), (60, "1h", "clock"), (180, "3h", "clock"), (360, "6h", "clock"), (720, "12h", "clock")], value: Binding(
+                    KitRow(name: "All for", failure: store.failure.map { f in KitFailure(message: f, dismiss: { store.failure = nil }) }, control: {
+                        KitChoice(title: "Keep all warm for", options: [(0, "Usual", "equal"), (60, "1h", "clock"), (180, "3h", "clock"), (360, "6h", "clock"), (720, "12h", "clock")], value: Binding(
                             get: { span(lanes) }, set: { m in store.keep(lanes.map(\.session), m == 0 ? nil : m, knobs: knobs) }), width: sc(248))
                     }).controlWidth(sc(248))
                 }
@@ -550,13 +572,14 @@ struct KeepwarmChance: View {
             KitRow(key: "usage-keepwarm-ctx", keys: RowKeyActions(step: { by in ctxK = min(1000, max(50, ctxK + by * 50)) }),
                    mark: .symbol("eye"), name: "Show for a session of", state: KitState("\(ctxK)k"),
                    control: {
-                       Slider(value: Binding(get: { Double(ctxK) }, set: { ctxK = Int(($0 / 50).rounded() * 50) }), in: 50...1000)
+                       KitStepped(title: "session size", value: Double(ctxK), range: 50...1000, turn: { ctxK = min(1000, max(50, ctxK + $0 * 50)) }) { Slider(value: Binding(get: { Double(ctxK) }, set: { ctxK = Int(($0 / 50).rounded() * 50) }), in: 50...1000)
                            .sbControlSize(.mini)
                            .tint(look.line(lineSpace).color)
                            .scrollSteps("usage-keepwarm-ctx", inContent: true, stepper: .slider()) { by in
                                ctxK = min(1000, max(50, ctxK - by * 50))
-                           }
+                           } }
                    })
+                .controlWidth(KitCol.stepped).trailing(RuledRow.blank)
         }
         .onAppear { store.want(trial, now: now) }
         .onChange(of: trial) { _, t in store.want(t, now: Date()) }
@@ -569,21 +592,46 @@ struct KeepwarmChance: View {
         return Group {
             if let o = over, let col {
                 let a = v.away[o.row], on = col.warm[String(a)] ?? false
-                KitAside(icon: "clock", words: String(format: "%02d:00, away %@   %@ back within the hour   %@", o.hour, KeepwarmGrid.label(a),
-                                                      pct(col.chance[String(a)] ?? 0), on ? "Pinged" : "Left cold"), lines: [], key: "keepwarm-chance")
+                KitAside(icon: "clock", words: String(format: "%02d:00, %@ away", o.hour, KeepwarmGrid.label(a)), lines: [], key: "keepwarm-chance",
+                         figure: AnyView(ChanceMark(chance: col.chance[String(a)] ?? 0, needed: v.needed, said: on ? "Pinged" : "Left cold")))
             } else {
-                KitAside(icon: "flame", words: "Pinged above \(pct(v.needed))", lines: [
+                KitAside(icon: "flame", words: "Pinged above", lines: [
                     .init(lamp: .clear, name: "Green is pinged", detail: "stronger means likelier back"),
                     .init(lamp: .stop, name: "Red is left to go cold"),
                     .init(lamp: .caution, name: "Checkpoint past \(Int(v.compact_line / 1000))k", detail: "from the second ping"),
                     .init(name: "Chance \u{00D7} cost of a cold start", detail: "has to beat the session's size"),
-                ], key: "keepwarm-chance")
+                ], key: "keepwarm-chance", figure: AnyView(ChanceMark(chance: nil, needed: v.needed)))
             }
         }
         .padding(.horizontal, sc(3)).padding(.vertical, sc(2))
     }
+}
 
-    private func pct(_ d: Double) -> String { String(format: "%.1f%%", d * 100) }
+/// A chance of return against the line it has to pass: green past it, red short of it.
+private struct ChanceMark: View {
+    let chance: Double?
+    let needed: Double
+    var said: String?
+    @Environment(\.look) private var look
+
+    var body: some View {
+        let on = (chance ?? 1) > needed
+        HStack(spacing: PT.gapXS) {
+            Canvas { c, s in
+                let most = max(needed * 2, (chance ?? 0) * 1.15, 0.0001), line = s.width * needed / most, y = s.height / 2
+                c.fill(Path(CGRect(x: 0, y: y - 3, width: line, height: 6)), with: .color(look.tone(.stop).color.opacity(0.3)))
+                c.fill(Path(CGRect(x: line, y: y - 3, width: s.width - line, height: 6)), with: .color(look.tone(.clear).color.opacity(0.4)))
+                c.fill(Path(CGRect(x: line - 0.75, y: 0, width: 1.5, height: s.height)), with: .color(.primary))
+                if let chance {
+                    let r = CGRect(x: s.width * chance / most - 3.5, y: y - 3.5, width: 7, height: 7)
+                    c.fill(Path(ellipseIn: r), with: .color(look.tone(on ? .clear : .stop).color))
+                }
+            }
+            .frame(width: sc(72), height: sc(12))
+            Text(String(format: "%.1f%%", (chance ?? needed) * 100)).font(PT.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.primary)
+            if let said { Text(said).font(PT.caption).foregroundStyle(look.word(on ? .clear : .stop).color) }
+        }
+    }
 }
 
 /// What a ping, a checkpoint and a cold start have cost here, per model: the middle, and the range most fell in.
@@ -686,7 +734,7 @@ struct KeepwarmTab: View {
         KitBoardPage {
             KeepwarmBoard(knobs: knobs, now: now)
         } rows: {
-            KitFoldSection(title: "Pings", icon: "dot.radiowaves.left.and.right", words: "every \(said("keepwarm.due_min")), at most \(said("keepwarm.max_pings"))") {
+            KitFoldSection(title: "Pings", icon: "dot.radiowaves.left.and.right", words: "\(said("keepwarm.due_min")) \u{00D7} \(said("keepwarm.max_pings"))") {
                 rows([("keepwarm.due_min", "Every", .symbol("clock")), ("keepwarm.max_pings", "At most", .symbol("number")),
                       ("keepwarm.friction_m", "Cold start costs", .symbol("snowflake")),
                       ("keepwarm.compact_margin_pct", "Checkpoint this close to full", .symbol("gauge.high"))])
@@ -696,10 +744,11 @@ struct KeepwarmTab: View {
                     KitCard { KeepwarmCosts(costs: costs) }
                 }
             }
-            KitFoldSection(title: "Chance you return", icon: "figure.walk.arrival", words: "\(said("keepwarm.band_weight_pct")) from \(said("keepwarm.band_from_hour")) to \(said("keepwarm.band_to_hour"))") {
+            KitFoldSection(title: "Chance you return", icon: "figure.walk.arrival", words: "\(said("keepwarm.band_weight_pct")) from \(said("keepwarm.band_from_hour")) to \(said("keepwarm.band_to_hour"))",
+                           gist: .hours(from: Int(knobs["keepwarm.band_from_hour"] ?? 0), to: Int(knobs["keepwarm.band_to_hour"] ?? 0), ease: knobs["keepwarm.band_ease_h"] ?? 0, said: said("keepwarm.band_weight_pct"))) {
                 KitCard { KeepwarmChance(knobs: knobs, now: now) }
                 rows([("keepwarm.band_weight_pct", "Chance in these hours", .lamp(.caution)), ("keepwarm.band_from_hour", "From", .symbol("arrow.right.to.line")),
-                      ("keepwarm.band_to_hour", "Until", .symbol("arrow.left.to.line"))])
+                      ("keepwarm.band_to_hour", "Until", .symbol("arrow.left.to.line")), ("keepwarm.band_ease_h", "Soft edges", .symbol("point.bottomleft.forward.to.point.topright.scurvepath"))])
             }
             KitFoldSection(title: "When you leave", icon: "door.left.hand.open", words: said("away.finish").lowercased()) {
                 rows([("away.finish", "Own work", .symbol("hammer")), ("away.halt_wakes", "Wakes afterwards", .symbol("bell.slash"))])
