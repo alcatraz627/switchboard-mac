@@ -143,6 +143,34 @@ if args.contains("--probe-timers-tab") {
     print(report)
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
+if args.contains("--probe-options") {
+    // every option word in the live policy registry has an icon, and every House rules setting a short line; reads only
+    let path = SwitchboardPaths.gccRoot + "/policy/registry.json"
+    let rows = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path)))) as? [[String: Any]] ?? []
+    var lines = [rows.isEmpty ? "FAIL the registry reads (\(path))" : "ok   the registry reads: \(rows.count) settings"]
+    let words = Set(rows.flatMap { r -> [String] in
+        (r["options"] as? [String] ?? []) + ((r["type"] as? String) == "bool" ? ["allow", "block"] : [])
+    })
+    let missing = words.filter { Names.optionIcons[$0] == nil }.sorted()
+    lines.append(missing.isEmpty ? "ok   every option word has an icon (\(words.count))"
+                                 : "FAIL option words with no icon: \(missing.joined(separator: ", "))")
+    let unknown = Names.optionIcons.filter { NSImage(systemSymbolName: $0.value, accessibilityDescription: nil) == nil }.keys.sorted()
+    lines.append(unknown.isEmpty ? "ok   every option icon is a symbol this Mac draws"
+                                 : "FAIL option icons this Mac cannot draw: \(unknown.joined(separator: ", "))")
+    lines.append(Names.optionIcons["off"] != Names.optionIcons["block"]
+                 ? "ok   off and block never share an icon" : "FAIL off and block share an icon")
+    // A line under a name earns its place only with what the name does not say: short, and none of the name's words.
+    let labels = Dictionary(rows.compactMap { r in (r["key"] as? String).map { ($0, (r["label"] as? String ?? "").lowercased()) } },
+                            uniquingKeysWith: { a, _ in a })
+    let words4 = { (s: String) in Set(s.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count >= 4 }) }
+    let padded = Names.policySubtitles.filter { key, line in
+        line.count > 26 || line.split(separator: " ").count > 4 || !words4(line).isDisjoint(with: words4(labels[key] ?? ""))
+    }.keys.sorted()
+    lines.append(padded.isEmpty ? "ok   every subtitle is 4 words or fewer and repeats nothing from its name"
+                                : "FAIL subtitles that are long or repeat their name: \(padded.joined(separator: ", "))")
+    print((lines + [lines.contains { $0.hasPrefix("FAIL") } ? "some failed" : "all passed"]).joined(separator: "\n"))
+    exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
+}
 if args.contains("--probe-spec") {
     // the notes spec's fixtures against the reader and writer; reads fixtures only, writes nothing
     let lines = probeSpecFixtures()

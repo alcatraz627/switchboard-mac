@@ -107,6 +107,11 @@ extension EnvironmentValues {
 // Ids never change (they key saved state, Settings, --json and the phone); only
 // the words shown change, and they change here.
 
+extension PolicyItem {
+    /// What the setting adds to its name, in a line short enough never to wrap; nil when it adds nothing.
+    var subtitle: String? { Names.policySubtitles[key] }
+}
+
 enum Names {
     /// Panel tab titles by tab id.
     static let tabs: [String: String] = [
@@ -133,6 +138,30 @@ enum Names {
     /// Row notes read from the machine that wrap to a second line beside a switch, by their full text.
     static let rowNotes: [String: String] = [
         "up to 3 sessions, bypass mode": "3 sessions, bypass",
+    ]
+    /// The icon each option word of a choice wears; a chosen one takes the line colour like
+    /// the rest of the choice. Off and block never share an icon.
+    static let optionIcons: [String: String] = [
+        "off": "minus.circle", "nudge": "bell", "warn": "exclamationmark.triangle",
+        "block": "hand.raised.fill", "enforce": "lock.fill", "allow": "checkmark.circle",
+        "ask": "questionmark.circle", "prefer": "star", "on": "checkmark.circle",
+        "smart": "wand.and.stars", "always": "infinity", "never": "nosign",
+        "lean": "hare", "balanced": "scalemass", "thorough": "tortoise",
+        "haiku": "leaf", "sonnet": "text.quote", "opus": "music.note",
+        "less": "minus", "usual": "equal", "more": "plus",
+        "encourage": "hand.thumbsup", "luna": "moon", "sol": "sun.max", "astra": "sparkles",
+        "low": "gauge.with.dots.needle.0percent", "medium": "gauge.with.dots.needle.33percent",
+        "high": "gauge.with.dots.needle.67percent", "xhigh": "gauge.with.dots.needle.100percent",
+        "max": "flame", "small": "rectangle.compress.vertical", "large": "rectangle.expand.vertical",
+        "finish": "flag.checkered", "hold": "pause.circle", "stop": "stop.circle",
+        "through": "arrow.right.circle", "overnight": "moon.stars",
+    ]
+    /// A setting's line under its name, only where it adds what the name does not say. No entry, no line.
+    static let policySubtitles: [String: String] = [
+        "gates.prose_smell": "AI-sounding replies", "gh.commit_add_list": "4+ paths",
+        "gh.push_actions_budget": "Under 20%", "gh.tidy_destructive_git": "Force push, reset, clean",
+        "gh.gh_attribution": "On GitHub posts", "gh.pr_screenshots": "On UI changes",
+        "gh.pr_body_shape": "No verdicts, no wraps", "gh.merge_who": "Listed repos",
     ]
     /// The mark a policy row wears wherever it is drawn. The two Codex review lanes each have one
     /// icon, so a quick and a premium review read apart at a glance on every tab.
