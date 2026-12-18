@@ -25,26 +25,45 @@ struct WhenPause: Equatable, Codable {
     var reset: String?
 }
 
-struct WhenMeter: Equatable, Codable {
+struct WhenMeter: Hashable, Codable {
     var id = "codex.week"
     var lt: Int?
     var gte: Int?
     var gt: Int?
     var truncate: Bool?
+    var lte: Int?
     var number: Int {
-        get { lt ?? gte ?? gt ?? 0 }
-        set { if gt != nil { gt = newValue } else if lt == nil { gte = newValue } else { lt = newValue } }
+        get { lt ?? lte ?? gte ?? gt ?? 0 }
+        set { if gt != nil { gt = newValue } else if lt != nil { lt = newValue } else if lte != nil { lte = newValue } else { gte = newValue } }
     }
-    var label: String { WhenReading.title(id) + (gt != nil ? " > " : lt == nil ? " ≥ " : " < ") + "\(number)%" }
+    /// Whether it holds under its number and not over it.
+    var below: Bool { lt != nil || lte != nil }
+    var sign: String { lt != nil ? "<" : lte != nil ? "≤" : gt != nil ? ">" : "≥" }
+    func holds(_ percent: Double) -> Bool {
+        let p = truncate == true ? percent.rounded(.towardZero) : percent, n = Double(number)
+        return lt != nil ? p < n : lte != nil ? p <= n : gt != nil ? p > n : p >= n
+    }
+    var label: String { WhenReading.title(id) + " " + sign + " \(number)%" }
 }
 
-struct WhenReset: Equatable, Codable {
+struct WhenReset: Hashable, Codable {
     var id = "codex.week"
     var edge = "end"
     var offset_s = 0
     var test = "before"
     // A saved deadline belongs to one occurrence. A repeating comparison has none.
     var bound: Date?
+    /// Counted from when the window opened, and not back from when it resets.
+    var fromStart: Bool { bound == nil && (edge == "start" || offset_s > 0) }
+    /// The same test on another limit, whose window may be too short for the time asked for.
+    func on(_ id: String, _ readings: [String:WhenReading]) -> WhenReset {
+        var next = self
+        let most = (id.contains("five_hour") ? 285 : 10065)*60
+        next.id = id
+        next.offset_s = max(-most,min(most,offset_s))
+        if bound != nil { next.bound = readings[id]?.reset }
+        return next
+    }
     var label: String {
         let minutes = abs(offset_s)/60
         if test == "before", offset_s < 0, bound == nil {
@@ -58,7 +77,7 @@ struct WhenReset: Equatable, Codable {
     }
 }
 
-struct WhenSchedule: Equatable, Codable {
+struct WhenSchedule: Hashable, Codable {
     var zone = TimeZone.current.identifier
     var all_day: Bool?
     var hours, weekdays, dates: [String]?
@@ -111,7 +130,7 @@ struct WhenSchedule: Equatable, Codable {
 struct WhenSignedIn: Equatable, Codable { var id, name: String }
 
 /// The Claude account this Mac is signed in to, or any but that one.
-struct WhenAccount: Equatable, Codable {
+struct WhenAccount: Hashable, Codable {
     var match: String?
     var except: String?
     var name: String?
@@ -123,7 +142,7 @@ struct WhenAccount: Equatable, Codable {
     static var short: [String: String] = [:]
 }
 
-struct WhenTerm: Equatable, Codable {
+struct WhenTerm: Hashable, Codable {
     var account: WhenAccount?
     var meter: WhenMeter?
     var reset: WhenReset?
@@ -289,7 +308,7 @@ struct WhenPreview: WhenEngine {
                 if let id = term.meter?.id ?? term.reset?.id, let reading = readings[id] {
                     cut(reading.reset)
                     if let r = term.reset {
-                        cut((r.offset_s > 0 ? reading.start : reading.reset)?.addingTimeInterval(Double(r.offset_s)))
+                        cut((r.fromStart ? reading.start : reading.reset)?.addingTimeInterval(Double(r.offset_s)))
                     }
                 }
             }
@@ -304,15 +323,13 @@ struct WhenPreview: WhenEngine {
                 }
                 if let m = term.meter {
                     guard let fact = readings[m.id], let p = fact.percent, fact.reset.map({ t < $0 }) ?? true else { missing = true; return nil }
-                    let threshold = Double(m.number)
-                    let matches = m.gt != nil ? p > threshold : m.lt == nil ? p >= threshold : p < threshold
-                    guard matches else { return nil }
+                    guard m.holds(p) else { return nil }
                     return WhenReading.title(m.id)+" "+paceFigure(p)+"%"
                 }
                 if let r = term.reset {
                     if let end = term.end { return t < end ? WhenReading.title(r.id)+" reset" : nil }
                     guard let fact = readings[r.id], let end = fact.reset, t < end,
-                          let edge = r.offset_s > 0 ? fact.start : fact.reset else { missing = true; return nil }
+                          let edge = r.fromStart ? fact.start : fact.reset else { missing = true; return nil }
                     let date = edge.addingTimeInterval(Double(r.offset_s))
                     return (r.test == "before" ? t < date : t >= date) ? r.label : nil
                 }

@@ -429,8 +429,14 @@ if args.contains("--time-tabs") {
     }
     exit(0)
 }
+// The rule editor's checks alone, with a picture of a condition being dragged if a path follows.
+if args.contains("--probe-when") {
+    let r = probeWhenChain(picture: argAfter("--probe-when")).joined(separator: "\n")
+    print(r)
+    exit(r.contains("FAIL") ? 1 : 0)
+}
 if args.contains("--probe-quick") {
-    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns() + probePace() + probePermissions() + probeDayClock() + probeLevelBar() + probeNow() + probeAppetite() + probeDrafts()).joined(separator: "\n")
+    let r = probeQuickCycle() + "\n" + (probePointer() + probeScale() + probeDesk() + probeTimerShorthand() + probeKeys() + probeActions() + probeLook() + probeFolds() + probeArrival() + probeWhatRuns() + probePace() + probePermissions() + probeDayClock() + probeLevelBar() + probeNow() + probeAppetite() + probeWhenChain() + probeDrafts()).joined(separator: "\n")
     print(r)
     exit(r.contains("FAIL") ? 1 : 0)
 }
@@ -581,6 +587,9 @@ if let out = argAfter("--snapshot") {
     }
     // --rules opens the rules of one setting on the Claude tab, by its policy key
     RuledRow.startOpen = argAfter("--rules")
+    // --carry draws a condition on its way into the open rule
+    WhenControl.startCarry = args.contains("--carry")
+    WhenControl.startPicked = argAfter("--pick").flatMap(Int.init)
     // Settings' Usage page lists the rules of all three tabs
     let allRules = tab == "settings-window" && argAfter("--settings-section") == "usage"
     if ["usage", "codex", "keepwarm", "appetite", "agents", "house", "localmodels", "settings-window"].contains(tab) { SettingRules.shared.reload(); wait { SettingRules.shared.known || SettingRules.shared.failure != nil } }

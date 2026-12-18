@@ -64,8 +64,6 @@ def display_rule(rule, preset=None):
             term["reset"] = {"test": "before", "edge": "end", "offset_s": 0, **term["reset"]}
         if "until" in term:
             term["until"] = w.instant(term["until"])
-        if "meter" in term:
-            w.require("lte" not in term["meter"], "Edit inclusive upper bounds in When first")
         w.require("from" not in term, "Edit absolute starts in When first")
         for child in term.get("all", term.get("any", [])):
             normalize(child)

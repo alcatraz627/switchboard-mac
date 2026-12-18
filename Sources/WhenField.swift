@@ -7,6 +7,7 @@ struct WhenField: View {
     var accounts = [WhenSignedIn]()
     let now: Date
     @Environment(\.look) var look
+    @Environment(\.whenBars) private var bars
     @State private var resetOrigin:Double?
 
     var threshold:Binding<Double> {
@@ -23,6 +24,7 @@ struct WhenField: View {
         guard var m = term.meter else { return }
         let number = m.number
         m.lt = kind == "lt" ? number : nil
+        m.lte = kind == "lte" ? number : nil
         m.gt = kind == "gt" ? number : nil
         m.gte = kind == "gte" ? number : nil
         term.meter = m
@@ -37,27 +39,20 @@ struct WhenField: View {
                 }
                 let fraction = Double(m.number)/100
                 HStack(spacing:sc(4)) {
-                    KitChoice(title:"Usage",options:[("lt","Below","lessthan"),("gt","Above","greaterthan"),("gte","At least","greaterequal")],value:Binding(
-                        get:{m.gt != nil ? "gt" : m.lt == nil ? "gte" : "lt"},
+                    KitChoice(title:"Usage",options:[("lt","Below","lessthan"),("lte","At most","lessthanorequalto"),("gt","Above","greaterthan"),("gte","At least","greaterthanorequalto")],value:Binding(
+                        get:{m.lt != nil ? "lt" : m.lte != nil ? "lte" : m.gt != nil ? "gt" : "gte"},
                         set:comparison))
-                    FormSpan(start:m.lt == nil ? fraction : 0,end:m.lt == nil ? 1 : fraction,
+                    if bars { FormSpan(start:m.below ? 0 : fraction,end:m.below ? fraction : 1,
                              marker:readings[m.id]?.percent.map { $0/100 },limit:fraction,
                              select:{ _,v in term.meter?.number = Int((v*100).rounded()) })
                         .scrollSteps(key+"bar",inContent:true,stepper:.slider()) {
                             term.meter?.number = min(100,max(0,m.number-$0))
-                        }.help("Click, drag or scroll to adjust")
+                        }.help("Click, drag or scroll to adjust") }
                 }.padding(sc(3)).background(.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:6))
             }
             if let r = term.reset {
                 HStack {
-                    meter(r.id) { id in
-                        var next = r
-                        next.id = id
-                        let maxSeconds = (id.contains("five_hour") ? 285 : 10065)*60
-                        next.offset_s = max(-maxSeconds,min(maxSeconds,next.offset_s))
-                        if r.bound != nil { next.bound = readings[id]?.reset }
-                        term.reset = next
-                    }
+                    meter(r.id) { term.reset = r.on($0,readings) }
                     Spacer()
                     let available = (readings[r.id]?.reset ?? .distantPast) > now
                     KitChoice(title:"Repeat",options:[(true,"Each reset","repeat"),(false,"Next reset only","1.circle")],value:Binding(get:{ r.bound == nil },set:{ repeatIt in
@@ -83,7 +78,7 @@ struct WhenField: View {
                 let edge = r.bound ?? readings[r.id]?.reset
                 let fraction = (minutes.wrappedValue > 0 && r.bound == nil ? 0 : 1)+minutes.wrappedValue/cycle
                 let cut = min(1,max(0,fraction))
-                FormSpan(start:r.test == "before" ? 0 : cut,end:r.test == "before" ? cut : 1,
+                if bars { FormSpan(start:r.test == "before" ? 0 : cut,end:r.test == "before" ? cut : 1,
                          marker:edge.map { 1-$0.timeIntervalSince(now)/(cycle*60) },limit:cut,
                          select:{ _,v in
                             let origin = resetOrigin ?? (minutes.wrappedValue > 0 && r.bound == nil ? 0.0 : 1.0)
@@ -93,7 +88,7 @@ struct WhenField: View {
                     .simultaneousGesture(DragGesture(minimumDistance:0).onEnded { _ in resetOrigin = nil })
                     .scrollSteps(key+"bar",inContent:true,stepper:.slider()) { n in
                         minutes.wrappedValue = min(limit,max(-limit,minutes.wrappedValue-Double(n)*step))
-                    }.help("Click, drag or scroll to adjust")
+                    }.help("Click, drag or scroll to adjust") }
                 if !term.valid { Text("After reset, use From or Next reset only.").foregroundStyle(look.word(.caution).color) }
                 if let end = term.end { Text("Ends "+whenTime(end)) }
                 else if readings[r.id]?.reset == nil { Text("Reset time unavailable").foregroundStyle(.secondary) }
@@ -142,7 +137,7 @@ struct WhenField: View {
                     Button("Reset") { term.until = next }.disabled((next ?? .distantPast) <= now).help("Claude weekly reset")
                     Button("A week") { term.until = cal.date(byAdding:.day,value:7,to:now) }
                 }.buttonStyle(.borderless)
-                FormSpan(start:0,end:min(1,max(0,end.timeIntervalSince(now)/604800)))
+                if bars { FormSpan(start:0,end:min(1,max(0,end.timeIntervalSince(now)/604800))) }
             }
         }.padding(.horizontal,sc(6)).padding(.vertical,sc(4))
     }

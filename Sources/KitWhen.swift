@@ -19,6 +19,25 @@ struct WhenNumber: Equatable {
     var unit: String
 }
 
+/// What is being dragged in the editor and where it would land. Only the two small views that draw it watch it, so a
+/// drag never redraws the rules under it.
+final class WhenCarry: ObservableObject {
+    enum Load: Equatable { case rule(String), term(String, Int, WhenTerm), fresh(WhenTerm) }
+    enum Drop: Equatable { case rule(Int), term(String, Int), newRule }
+    @Published var load: Load?
+    @Published var at = CGPoint.zero
+    @Published var drop: Drop?
+    @Published var mark = CGRect.zero
+    /// Where each rule and each condition stands, kept by the views themselves and read only while dragging.
+    var rules = [String: CGRect]()
+    var terms = [String: CGRect]()
+    var fresh = CGRect.zero
+    /// The editor last put on screen, for a check that drags in it.
+    static weak var last: WhenCarry?
+}
+
+/// The rules of one setting. A rule is one quiet line until it is picked; the picked one opens into a line for each
+/// condition, each with its own track. The shelf under the rules holds what can be added, by a click or a drag.
 struct WhenControl: View {
     @Binding var row: WhenRow
     let key: String
@@ -26,103 +45,123 @@ struct WhenControl: View {
     var number: WhenNumber?
     let engine: any WhenEngine
     let now: Date
+    /// The condition whose exact values are open, as "rule-place".
     @State var editing: String?
     /// Opens on the ready-made rules, for a picture.
     static var startInLibrary = false
-    @State var libraryOpen = Self.startInLibrary
+    /// Draws a drag in progress, for a picture.
+    static var startCarry = false
+    /// Opens the rule at this place, for a picture.
+    static var startPicked: Int?
+    @State var libraryOpen: Bool
     @State private var warning: String?
-    @State private var dragging: String?
     @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var line
 
-    @State var hoverRule:String?
+    @State var hoverRule: String?
     /// The rule whose band in the week the pointer is on.
-    @State private var weekRule:String?
-    @State private var grip:String?
+    @State private var weekRule: String?
+    /// The rule that is open. Nil puts the shelf's conditions in a new one.
+    @State private var picked: String?
+    /// Conditions whose edits reach other rules, and the places each reaches, fixed when its link was switched on.
+    @State private var linked = [String: [WhenPlace]]()
+    /// Counts the reads of the other tabs' rules, so the shelf is drawn again when they arrive.
+    @State private var reads = 0
+    @State private var carry = WhenCarry()
     @Environment(\.panelSpace) var panel
-    @FocusState private var focus:String?
-    var readings: [String:WhenReading] { engine.readings }
+    var readings: [String: WhenReading] { engine.readings }
+
+    init(row: Binding<WhenRow>, key: String, choices: [WhenChoice], number: WhenNumber? = nil, engine: any WhenEngine, now: Date,
+         editing: String? = nil, libraryOpen: Bool = WhenControl.startInLibrary, hoverRule: String? = nil) {
+        _row = row; self.key = key; self.choices = choices; self.number = number; self.engine = engine; self.now = now
+        _editing = State(initialValue: editing); _libraryOpen = State(initialValue: libraryOpen); _hoverRule = State(initialValue: hoverRule)
+        let rules = row.wrappedValue.rules
+        // a lone rule is open from the start, which saves the click that would always follow
+        _picked = State(initialValue: rules.first { editing?.hasPrefix($0.id + "-") == true }?.id ?? Self.startPicked.flatMap { rules.indices.contains($0) ? rules[$0].id : nil } ?? (rules.count == 1 ? rules[0].id : nil))
+    }
+
+    private var space: String { "rules-" + key }
     var body: some View {
-        let projection = engine.preview(row,at:now)
-        VStack(alignment:.leading,spacing:sc(7)) {
+        let projection = engine.preview(row, at: now), tally = { _ in WhenShelf.Tally(WhenShelf.rows.map(\.row)) }(reads)
+        VStack(alignment: .leading, spacing: sc(6)) {
             if libraryOpen {
-                WhenLibrary(row:$row,now:now,readings:readings,back:{ libraryOpen = false },edit:{ id in
+                WhenLibrary(row: $row, now: now, readings: readings, back: { libraryOpen = false }, edit: { id in
                     libraryOpen = false
                     editing = id
+                    picked = row.rules.first { id.hasPrefix($0.id + "-") }?.id
                 })
             } else {
-                HStack(spacing:sc(12)) {
-                    if choices == WhenChoice.appetite {
-                        Button { libraryOpen = true } label: { Label("Library",systemImage:"books.vertical") }
-                            .footerTip("Ready-made rules")
-                    }
-                    pause($row.snooze,title:"Snooze row")
-                    Spacer(minLength:0)
-                    Menu {
-                        additions { term in insert(term) }
-                        if choices == WhenChoice.appetite {
-                            Divider()
-                            ForEach(starters) { rule in
-                                Button(title(rule.value)+" · "+rule.when.label) { row.rules.append(rule) }
-                            }
-                        }
-                    } label: { Label("Add rule",systemImage:"plus") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(row.rules.count >= 16)
-                    .footerTip("New rules start off")
-                }.buttonStyle(.plain).font(PT.caption.weight(.medium)).foregroundStyle(.primary).tint(.primary)
-            if row.rules.isEmpty {
-                Text("Start with a rule, then switch it on.").foregroundStyle(.secondary)
+                let winner = row.rules.firstIndex { $0.id == projection.first?.answer.winner }
+                VStack(alignment: .leading, spacing: sc(2)) {
+                    ForEach(Array(row.rules.enumerated()), id: \.element.id) { i, rule in card(i, rule, winner, tally) }
+                    newRule
+                }
+                if let warning { Text(warning).foregroundStyle(look.word(.caution).color) }
+                shelf(tally)
+                if !row.rules.isEmpty {
+                    KitRule()
+                    WhenWeek(slices: projection, ids: row.rules.map(\.id), base: row.base, choices: choices, reset: readings["claude.week"]?.reset,
+                             rule: hoverRule ?? picked, why: { row.why($0, at: now) }, over: { weekRule = $0 }).equatable()
+                }
             }
-            let winner = row.rules.firstIndex { $0.id == projection.first?.answer.winner }
-            VStack(spacing:0) {
-            ForEach(Array(row.rules.enumerated()),id:\.element.id) { i, rule in
-                ruleLine(i,rule,winner)
-            }
-            }
-            if let warning { Text(warning).foregroundStyle(look.word(.caution).color) }
-            if !row.rules.isEmpty {
-                KitRule()
-                WhenWeek(slices:projection,ids:row.rules.map(\.id),base:row.base,choices:choices,reset:readings["claude.week"]?.reset,
-                         rule:hoverRule,why:{ row.why($0,at:now) },over:{ weekRule = $0 }).equatable()
-            }
-            }
-        }.font(PT.caption).sbControlSize(.small).padding(.horizontal,sc(10)).padding(.vertical,sc(8))
-            .onReceive(Reveal.shared.$key) { key in
-                if key?.hasPrefix("preset-") == true { libraryOpen = true }
-            }
+        }
+        .font(PT.caption).sbControlSize(.small).padding(.horizontal, sc(10)).padding(.vertical, sc(8))
+        .coordinateSpace(name: space)
+        .overlay(alignment: .topLeading) { CarryMark(carry: carry) }
+        .overlay(alignment: .topLeading) { CarryGhost(carry: carry) }
+        .onReceive(Reveal.shared.$key) { key in if key?.hasPrefix("preset-") == true { libraryOpen = true } }
+        .onAppear { WhenCarry.last = carry; WhenShelf.load { reads += 1 }; if Self.startCarry { DispatchQueue.main.async { showCarry() } } }
     }
 
-    func title(_ value:String) -> String { choices.first { $0.id == value }?.name ?? value.capitalized }
-    var starters: [WhenRule] {
-        let high = WhenTerm(meter:WhenMeter(id:"claude.week.fable",gte:80))
-        let quiet = WhenTerm(schedule:WhenSchedule(hours:["22:00","08:00"]))
-        let spare = WhenTerm(meter:WhenMeter(lt:70))
-        let reset = WhenTerm(reset:WhenReset(offset_s:-10800))
-        return [
-            WhenRule(value:choices.last?.id ?? row.base,when:WhenTerm(all:[spare,reset])),
-            WhenRule(value:choices.first?.id ?? row.base,when:WhenTerm(any:[high,quiet])),
-            WhenRule(value:choices.first?.id ?? row.base,when:WhenTerm(all:[WhenTerm(meter:WhenMeter(id:"claude.five_hour",gte:85))]))
-        ]
-    }
-    func insert(_ term:WhenTerm) {
+    func title(_ value: String) -> String { choices.first { $0.id == value }?.name ?? value.capitalized }
+    func insert(_ term: WhenTerm) {
         // a rule that answers what the row already says would change nothing, so it starts on another choice
         let other = choices == WhenChoice.appetite ? "more" : choices.first { $0.id != row.base }?.id
-        let rule = WhenRule(value:other ?? row.base,when:WhenTerm(all:[term]))
+        let rule = WhenRule(value: other ?? row.base, when: WhenTerm(all: [term]))
         row.rules.append(rule)
-        editing = rule.id+"-0"
+        picked = rule.id
+        editing = nil
     }
-    @ViewBuilder func additions(_ add:@escaping (WhenTerm)->Void) -> some View {
-        if let a = engine.accounts.first { Button("Account") { add(WhenTerm(account:WhenAccount(match:a.id,name:a.name))) } }
-        Button("Meter") { add(WhenTerm(meter:WhenMeter(lt:70))) }
-        Button("Reset") { add(WhenTerm(reset:WhenReset())) }
-        Button("Hours and days") { add(WhenTerm(schedule:WhenSchedule(hours:["08:00","20:00"]))) }
-        Button("Date") { add(WhenTerm(schedule:WhenSchedule(all_day:true,dates:today))) }
-        Button("Until") { add(WhenTerm(until:now.addingTimeInterval(3600))) }
+    /// Puts a condition in the open rule, or starts a new one with it.
+    private func add(_ term: WhenTerm) {
+        withAnimation(Motion.slow) {
+            guard let rule = row.rules.first(where: { $0.id == picked }) else {
+                if row.rules.count < 16 { insert(term) }
+                return
+            }
+            let chain = WhenChain(rule.when)
+            if term.end != nil, !chain.ends.isEmpty { editing = token(rule.id, chain.terms.count) }
+            else if chain.all.count >= 8 { warning = "Eight conditions at most." }
+            else { change(rule.id) { $0.insert(term, at: $0.terms.count) } }
+        }
+    }
+    private func change(_ id: String, _ body: (inout WhenChain) -> Void) {
+        guard let i = row.rules.firstIndex(where: { $0.id == id }) else { return }
+        var next = row.rules[i]
+        next.edit(at: now, body)
+        // the places after a new or a lost condition are no longer the ones they were
+        if size(next) != size(row.rules[i]) { linked = [:]; editing = nil }
+        warning = nil
+        row.rules[i] = next
+    }
+    private func size(_ rule: WhenRule) -> Int { WhenChain(rule.when).all.count }
+    private func term(_ rule: String, _ i: Int) -> WhenTerm? {
+        let all = row.rules.first { $0.id == rule }.map { WhenChain($0.when).all } ?? []
+        return all.indices.contains(i) ? all[i] : nil
+    }
+    /// Changes one condition, here or everywhere its link reaches. It starts from what the condition is now.
+    private func set(_ rule: String, _ i: Int, _ edit: (WhenTerm) -> WhenTerm) {
+        guard let old = term(rule, i) else { return }
+        let next = edit(old)
+        guard next != old else { return }
+        if let places = linked[token(rule, i)] { WhenShelf.replace(old, with: next, at: places, now: now) }
+        if term(rule, i) == old { change(rule) { $0[i] = next } }
     }
     var today: [String] {
         let f = DateFormatter()
-        f.locale = Locale(identifier:"en_US_POSIX")
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        return Array(repeating:f.string(from:now),count:2)
+        return Array(repeating: f.string(from: now), count: 2)
     }
     func pause(_ binding:Binding<WhenPause?>,title:String) -> some View {
         let cal = Calendar.current
@@ -148,7 +187,6 @@ struct WhenControl: View {
             HStack(spacing:sc(3)) {
                 Image(systemName:"moon.zzz")
                 if let active, title == "Snooze row" { Text("until "+whenTime(active.until,day:!Calendar.current.isDate(now,inSameDayAs:active.until))) }
-                else if title == "Snooze row" { Text(title) }
             }
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().footerTip(title)
     }
@@ -164,176 +202,367 @@ struct WhenControl: View {
         var new = ref.wrappedValue
         warning = nil
         if !new.setEnabled(on,at:now,readings:readings) {
-            if let path = paths(new.when).first(where:{ ($0.1.end ?? .distantFuture) <= now }) {
-                editing = token(new.id,path.0)
-                warning = path.1.until != nil ? "Choose a later time, then switch on." : "Waiting for the next reset time."
+            let all = WhenChain(new.when).all
+            if let i = all.firstIndex(where:{ ($0.end ?? .distantFuture) <= now }) {
+                picked = new.id
+                editing = token(new.id,i)
+                warning = all[i].until != nil ? "Choose a later time, then switch on." : "Waiting for the next reset time."
             }
         }
         ref.wrappedValue = new
     }
-    func ruleLine(_ i:Int,_ rule:WhenRule,_ winner:Int?) -> some View {
+    func actions(_ rule: WhenRule) -> RowKeyActions {
         let ref = binding(rule)
-        let end = rule.ended(now)
-        let on = end == nil && rule.enabled
-        let selected = paths(rule.when).first { token(rule.id,$0.0) == editing }
-        let id = key+"-"+rule.id
-        let ink = look.line("claude").color
-        let asleep = [rule.snooze?.until,row.snooze?.until].compactMap { $0 }.filter { $0 > now }.max()
-        let fits = on && winner.map { i > $0 } == true && asleep == nil &&
-            WhenPreview(readings:readings,account:engine.account).preview(WhenRow(base:row.base,rules:[rule]),at:now).first?.answer.winner == rule.id
-        return HStack(alignment:.top,spacing:sc(6)) {
-            ZStack {
-                Circle().fill(look.cardFill.color)
-                Circle().fill(i == winner ? ink : on ? look.inkPlate.color : .clear)
-                Circle().strokeBorder(i == winner ? ink : Color.secondary,style:StrokeStyle(lineWidth:1,dash:on ? [] : [2,2]))
-                if grip == rule.id { Image(systemName:"line.3.horizontal").font(.sbIcon(9)) }
-                else { Text("\(i+1)").font(.sb(10,weight:.semibold)) }
-            }.foregroundStyle(on ? Color.white : Color.secondary).frame(width:sc(16),height:sc(16)).padding(.top,sc(9))
-                .contentShape(Rectangle()).onHover { grip = $0 ? rule.id : nil }
-                .gesture(DragGesture(minimumDistance:4).onChanged { _ in dragging = rule.id }.onEnded { v in
-                    row.move(rule.id,by:Int((v.translation.height/sc(55)).rounded()))
-                    dragging = nil
-                }).footerTip("First match wins + drag")
-                .accessibilityLabel("Rule \(i+1). First match wins. Otherwise use the row’s usual setting. Drag to change priority.")
-                .scrollSteps("order-"+rule.id,inContent:true,stepper:.slider()) { row.move(rule.id,by:-$0) }
-            VStack(alignment:.leading,spacing:sc(3)) {
-                HStack(spacing:sc(3)) {
-                    let choice = Binding<String>(get:{ref.wrappedValue.value},set:{ref.wrappedValue.value = $0})
-                    if let number {
-                        FormDial(key:id+"-answer",title:"Answer",value:Binding(get:{Double(choice.wrappedValue) ?? 0},set:{choice.wrappedValue = PolicyValue.number($0).cli}),
-                                 range:number.range,step:number.step,unit:number.unit,integral:number.step == number.step.rounded(),helpText:"Value when this rule wins")
-                    } else if choices == WhenChoice.appetite {
-                        KitLean(key:id,title:"Answer",value:choice)
-                    } else {
-                        KitChoice(title:"Answer",options:choices.map { ($0.id,$0.name,$0.icon) },value:choice)
-                    }
-                    KitToggle(isOn:Binding(get:{on},set:{enable(rule,$0)})).accessibilityLabel("Rule \(i+1)")
-                        .footerTip(on ? "Rule on" : "Rule off")
-                    Spacer(minLength:0)
-                    FormActions(key:id,over:hoverRule == rule.id || focus == id,rows:KeyRows.forSpace(panel)) {
-                        pause(ref.snooze,title:"Snooze rule")
-                        Menu {
-                            additions { term in
-                                ref.wrappedValue.when.children.append(term)
-                                editing = token(rule.id,[rule.when.children.count])
-                            }.disabled(rule.when.leaves.count >= 8)
-                            Divider()
-                            Button("Add group") {
-                                ref.wrappedValue.when.children.append(WhenTerm(any:[WhenTerm(meter:WhenMeter(lt:70)),WhenTerm(schedule:WhenSchedule(hours:["08:00","20:00"]))]))
-                            }.disabled(rule.when.leaves.count > 6)
-                            Button("Move up") { row.move(rule.id,by:-1) }.disabled(i == 0)
-                            Button("Move down") { row.move(rule.id,by:1) }.disabled(i+1 == row.rules.count)
-                            Button("Remove rule") { row.rules.removeAll { $0.id == rule.id }; warning = nil }
-                        } label: { Image(systemName:"plus.circle") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().footerTip("Add + move + remove")
-                    }.focused($focus,equals:id)
-                    RuleLamp(wins:i == winner,fits:fits,end:end,sleep:on ? asleep : nil)
-                }.frame(minHeight:PT.hit)
-                if let name = rule.name { Text(name).fontWeight(.medium) }
-                pieces(rule,rule.when)
+        return RowKeyActions(primary: { pick(rule.id) }, toggle: { enable(rule, !ref.wrappedValue.enabled || ref.wrappedValue.ended(now) != nil) },
+                             step: { row.move(rule.id, by: $0) })
+    }
+    private func pick(_ id: String) { withAnimation(Motion.slow) { picked = picked == id ? nil : id; editing = nil; warning = nil } }
 
-            }.opacity(on ? 1 : 0.68).padding(.vertical,sc(5))
-        }.background(alignment:.leading) {
-            Canvas { c,size in
-                for x in [sc(6.5),sc(9.5)] {
-                    let y = sc(17)
-                    let run = CGRect(x:x,y:0,width:1,height:size.height)
-                    c.fill(Path(run),with:.color(.secondary.opacity(0.25)))
-                    if let winner, i <= winner {
-                        var route = Path()
-                        route.move(to:CGPoint(x:x,y:0))
-                        route.addLine(to:CGPoint(x:x,y:i == winner ? y : size.height))
-                        if i == winner {
-                            // out of the badge and into the answer beside it
-                            let out = x < sc(8) ? y+sc(1.5) : y-sc(1.5)
-                            route.move(to:CGPoint(x:sc(8),y:out))
-                            route.addLine(to:CGPoint(x:sc(23),y:out))
+    // ── A rule ──
+
+    private func holds(_ term: WhenTerm) -> Bool {
+        let rule = WhenRule(id: "one", enabled: true, value: "x", when: WhenTerm(all: [term]))
+        return WhenPreview(readings: readings, account: engine.account).preview(WhenRow(base: "", rules: [rule]), at: now).first?.answer.winner != nil
+    }
+
+    private func card(_ i: Int, _ rule: WhenRule, _ winner: Int?, _ tally: WhenShelf.Tally) -> some View {
+        let ref = binding(rule), end = rule.ended(now), on = end == nil && rule.enabled, open = picked == rule.id
+        let id = key + "-" + rule.id, ink = look.line(line).color
+        let asleep = [rule.snooze?.until, row.snooze?.until].compactMap { $0 }.filter { $0 > now }.max()
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: sc(6)) {
+                badge(i, rule, wins: i == winner, on: on)
+                if open { answer(ref, id) } else { said(rule.value) }
+                if open { Text(rule.name ?? "").lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                else {
+                    Text(rule.name ?? WhenChain(rule.when).brief).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let asleep, on { Image(systemName: "moon.fill").font(.sbIcon(9)).foregroundStyle(.secondary).footerTip("Asleep until " + whenTime(asleep)) }
+                if let end { Text("Ended " + whenTime(end)).font(.sb(10)).foregroundStyle(.secondary).fixedSize() }
+                if open { tools(rule, ref) }
+                KitToggle(isOn: Binding(get: { on }, set: { enable(rule, $0) })).accessibilityLabel("Rule \(i + 1)").footerTip(on ? "Rule on" : "Rule off")
+            }
+            .frame(minHeight: sc(30)).contentShape(Rectangle()).onTapGesture { pick(rule.id) }
+            if open { conditions(rule, tally).transition(Motion.arrive) }
+        }
+        .opacity(on || open ? 1 : 0.62).padding(.horizontal, sc(4)).padding(.bottom, open ? sc(6) : 0)
+        .background(ink.opacity(weekRule == rule.id ? 0.14 : open ? 0.07 : hoverRule == rule.id ? 0.045 : 0), in: RoundedRectangle(cornerRadius: sc(7)))
+        .onHover { hoverRule = $0 ? rule.id : nil }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(space)) }) { carry.rules[rule.id] = $0 }
+        .keyRow(id, actions(rule), name: "Rule \(i + 1)")
+    }
+
+    /// The number is the order, and the order decides. It is also the grip.
+    private func badge(_ i: Int, _ rule: WhenRule, wins: Bool, on: Bool) -> some View {
+        let ink = look.line(line).color
+        return ZStack {
+            Circle().fill(wins ? ink : on ? look.inkPlate.color : .clear)
+            Circle().strokeBorder(wins ? ink : Color.secondary, style: StrokeStyle(lineWidth: 1, dash: on ? [] : [2, 2]))
+            if hoverRule == rule.id && row.rules.count > 1 { Image(systemName: "line.3.horizontal").font(.sbIcon(8.5, weight: .semibold)) }
+            else { Text("\(i + 1)").font(.sb(10, weight: .semibold)) }
+        }
+        .foregroundStyle(on ? Color.white : Color.secondary).frame(width: sc(17), height: sc(17)).contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named(space))
+            .onChanged { lift(.rule(rule.id), $0.location) }.onEnded { _ in drop() })
+        .footerTip(wins ? "Deciding now" : "First match wins + drag")
+        .accessibilityLabel("Rule \(i + 1). First match wins. Drag to change the order.")
+    }
+
+    @ViewBuilder private func answer(_ ref: Binding<WhenRule>, _ id: String) -> some View {
+        let value = Binding<String>(get: { ref.wrappedValue.value }, set: { ref.wrappedValue.value = $0 })
+        if let number {
+            FormDial(key: id + "-answer", title: "Answer", value: Binding(get: { Double(value.wrappedValue) ?? 0 }, set: { value.wrappedValue = PolicyValue.number($0).cli }),
+                     range: number.range, step: number.step, unit: number.unit, integral: number.step == number.step.rounded(), helpText: "Value when this rule wins")
+        } else if choices == WhenChoice.appetite { KitLean(key: id, title: "Answer", value: value) }
+        else { KitChoice(title: "Answer", options: choices.map { ($0.id, $0.name, $0.icon) }, value: value, menu: choices.count > 3) }
+    }
+    /// The answer of a closed rule: its icon where the choices have one, else the number.
+    private func said(_ value: String) -> some View {
+        Group {
+            if let number { Text(PolicyItem.figure(Double(value) ?? 0, unit: number.unit, key: "")).fontWeight(.semibold).monospacedDigit().fixedSize() }
+            else {
+                let choice = choices.first { $0.id == value }, lean = choices == WhenChoice.appetite
+                HStack(spacing: sc(3)) {
+                    Image(systemName: choice?.icon ?? "circle").font(.sbIcon(10, weight: .bold)).foregroundStyle(lean ? KitLean.tone(value, look, line).color : look.line(line).color)
+                    if !lean { Text(choice?.name ?? value).fontWeight(.semibold).fixedSize() }
+                }.accessibilityElement(children: .ignore).accessibilityLabel(title(value))
+            }
+        }.frame(minWidth: sc(16))
+    }
+
+    /// What can be done to the open rule, each one icon.
+    private func tools(_ rule: WhenRule, _ ref: Binding<WhenRule>) -> some View {
+        HStack(spacing: 0) {
+            pause(ref.snooze, title: "Snooze rule").frame(width: sc(22), height: PT.hit)
+            tool("plus.square.on.square", "Duplicate") {
+                var copy = rule
+                copy.id = UUID().uuidString; copy.preset = nil; copy.enabled = false
+                if let i = row.rules.firstIndex(where: { $0.id == rule.id }) { row.rules.insert(copy, at: i + 1); picked = copy.id }
+            }.disabled(row.rules.count >= 16)
+            if choices == WhenChoice.appetite {
+                tool("books.vertical", "Save to library") {
+                    let store = LeansStore.shared
+                    let item = WhenLibrary.template(rule, id: UUID().uuidString, name: rule.name ?? String(WhenChain(rule.when).brief.prefix(60)))
+                    Drafts.shared.library = (Drafts.shared.library ?? store.library) + [item]
+                }
+            }
+            tool("trash", "Remove rule") { row.rules.removeAll { $0.id == rule.id }; picked = nil; warning = nil }
+        }.foregroundStyle(.secondary)
+    }
+    private func tool(_ icon: String, _ tip: String, _ act: @escaping () -> Void) -> some View {
+        Button { withAnimation(Motion.slow, act) } label: {
+            Image(systemName: icon).font(.sbIcon(11)).frame(width: sc(22), height: PT.hit).contentShape(Rectangle())
+        }.buttonStyle(KitPressStyle()).footerTip(tip).accessibilityLabel(tip)
+    }
+
+    // ── Its conditions ──
+
+    private func conditions(_ rule: WhenRule, _ tally: WhenShelf.Tally) -> some View {
+        let chain = WhenChain(rule.when), all = chain.all
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(all.indices, id: \.self) { i in
+                let term = all[i], id = token(rule.id, i)
+                HStack(spacing: 0) {
+                    bracket(chain, i)
+                    WhenTermRow(term: term, key: id, readings: readings, accounts: engine.accounts, now: now, holds: holds(term),
+                                shared: max(0, (tally.count[term] ?? 0) - 1), linked: linked[id] != nil, open: editing == id,
+                                edit: { set(rule.id, i, $0) },
+                                link: { if linked.removeValue(forKey: id) == nil { linked[id] = WhenShelf.places(of: term, in: WhenShelf.rows) } },
+                                detail: { withAnimation(Motion.slow) { editing = editing == id ? nil : id } },
+                                remove: all.count > 1 ? { withAnimation(Motion.slow) { change(rule.id) { $0.remove(at: i) } } } : nil,
+                                carry: { e, done in if done { drop() } else { lift(.term(rule.id, i, term), e.location) } }, space: space)
+                }
+                // the bracket would take any height it is offered
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(space)) }) { carry.terms[id] = $0 }
+                if editing == id {
+                    WhenField(term: Binding(get: { self.term(rule.id, i) ?? term }, set: { next in set(rule.id, i) { _ in next } }), key: id, readings: readings, accounts: engine.accounts, now: now)
+                        .environment(\.whenBars, false).padding(.leading, sc(26)).transition(Motion.arrive)
+                }
+                if i < chain.ors.count { joiner(rule, chain, i) }
+                else if i == chain.terms.count - 1, !chain.ends.isEmpty { Rectangle().fill(look.rule.color).frame(height: 1).padding(.leading, sc(26)).padding(.vertical, sc(4)) }
+            }
+        }
+    }
+    /// The line down the left of a group, so what belongs together is seen and not worked out.
+    private func bracket(_ chain: WhenChain, _ i: Int) -> some View {
+        let group = chain.groups.first { $0.contains(i) } ?? [i], ink = look.line(line).color.opacity(0.7)
+        let top = group.first == i, bottom = group.last == i
+        return Canvas { c, s in
+            guard group.count > 1 else { return }
+            let x = s.width / 2
+            var p = Path()
+            p.move(to: CGPoint(x: top ? s.width : x, y: top ? s.height / 2 : 0))
+            if top { p.addLine(to: CGPoint(x: x, y: s.height / 2)); p.addLine(to: CGPoint(x: x, y: s.height)) }
+            else if bottom { p.addLine(to: CGPoint(x: x, y: s.height / 2)); p.addLine(to: CGPoint(x: s.width, y: s.height / 2)) }
+            else { p.addLine(to: CGPoint(x: x, y: s.height)) }
+            c.stroke(p, with: .color(ink), lineWidth: 1.5)
+        }.frame(width: sc(26)).accessibilityHidden(true)
+    }
+    /// The word between two conditions. A click turns it; where it parts two groups a line runs across.
+    private func joiner(_ rule: WhenRule, _ chain: WhenChain, _ i: Int) -> some View {
+        let or = chain.ors[i], parts = chain.groups.count > 1 && or != chain.tightOr, ink = look.line(line).color
+        let first = chain.mixed && chain.ors.firstIndex(of: !chain.tightOr) == i
+        return HStack(spacing: sc(6)) {
+            Button { withAnimation(Motion.fast) { change(rule.id) { $0.ors[i].toggle() } } } label: {
+                Text(or ? "or" : "and").font(.sb(9.5, weight: .semibold)).foregroundStyle(or ? Color.primary : Color.secondary)
+                    .frame(width: sc(26), height: sc(14)).background(look.cardFill.color, in: Capsule())
+                    .background(ink.opacity(or ? 0.3 : 0.1), in: Capsule()).overlay(Capsule().strokeBorder(ink.opacity(or ? 0.8 : 0.35), lineWidth: 1)).contentShape(Rectangle())
+            }.buttonStyle(KitPressStyle(radius: 7)).footerTip("Click: " + (or ? "and" : "or")).accessibilityLabel(or ? "or" : "and")
+            if parts { Rectangle().fill(look.rule.color).frame(height: 1) }
+            if first {
+                Button { withAnimation(Motion.fast) { change(rule.id) { $0.tightOr.toggle() } } } label: {
+                    Image(systemName: "parentheses").font(.sbIcon(9.5, weight: .semibold)).foregroundStyle(.secondary).frame(width: sc(22), height: sc(18)).contentShape(Rectangle())
+                }.buttonStyle(KitPressStyle()).footerTip("Move the brackets").accessibilityLabel("Move the brackets")
+            }
+        }
+        .frame(height: sc(parts ? 18 : 12))
+    }
+
+    // ── What can be added ──
+
+    /// Where the next rule goes: the shelf fills it, and a condition dropped here starts it.
+    private var newRule: some View {
+        HStack(spacing: sc(6)) {
+            Button { withAnimation(Motion.slow) { picked = nil; editing = nil } } label: {
+                HStack(spacing: sc(6)) {
+                    Image(systemName: "plus").font(.sbIcon(9, weight: .semibold)).frame(width: sc(17), height: sc(17))
+                        .overlay(Circle().strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                    Text("New rule")
+                }.foregroundStyle(picked == nil ? Color.primary : Color.secondary).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(KitPressStyle()).disabled(row.rules.count >= 16)
+            if choices == WhenChoice.appetite { tool("books.vertical", "Ready-made rules") { libraryOpen = true }.foregroundStyle(.secondary) }
+            pause($row.snooze, title: "Snooze row").foregroundStyle(.secondary)
+        }
+        .frame(minHeight: sc(28)).padding(.horizontal, sc(4))
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(space)) }) { carry.fresh = $0 }
+    }
+
+    private var blanks: [(icon: String, tip: String, term: WhenTerm)] {
+        var out: [(icon: String, tip: String, term: WhenTerm)] = [
+            ("gauge.with.dots.needle.33percent", "Usage", WhenTerm(meter: WhenMeter(id: "claude.week", lt: 70))),
+            ("arrow.clockwise", "Before a reset", WhenTerm(reset: WhenReset(id: "claude.week", offset_s: -86400))),
+            ("clock", "Hours", WhenTerm(schedule: WhenSchedule(hours: ["08:00", "20:00"]))),
+            ("calendar", "Days", WhenTerm(schedule: WhenSchedule(all_day: true, weekdays: Array(PaceWhen.days.prefix(5))))),
+            ("calendar.badge.clock", "Dates", WhenTerm(schedule: WhenSchedule(all_day: true, dates: today))),
+            ("hourglass", "Until a time", WhenTerm(until: now.addingTimeInterval(86400)))]
+        if let a = engine.accounts.first { out.append(("person.crop.circle", "Claude account", WhenTerm(account: WhenAccount(match: a.id, name: a.name)))) }
+        return out
+    }
+    /// Blank conditions as icons, then the ones already in use somewhere, ready to be used again.
+    private func shelf(_ tally: WhenShelf.Tally) -> some View {
+        let open = row.rules.first { $0.id == picked }, ink = look.line(line).color
+        let used = tally.used(besides: open.map { WhenChain($0.when).all } ?? []).prefix(6)
+        return VStack(alignment: .leading, spacing: sc(5)) {
+            HStack(spacing: 0) {
+                // where a click puts it: the open rule's number, or a new one
+                HStack(spacing: 1) {
+                    Image(systemName: "plus").font(.sbIcon(8, weight: .bold))
+                    if let i = row.rules.firstIndex(where: { $0.id == picked }) { Text("\(i + 1)").font(.sb(10.5, weight: .bold)) }
+                }.foregroundStyle(.secondary).frame(width: sc(26)).footerTip(open == nil ? "Starts a new rule" : "Adds to the open rule")
+                ForEach(blanks, id: \.tip) { b in
+                    shelfItem(b.term, tip: b.tip) { Image(systemName: b.icon).font(.sbIcon(12)).foregroundStyle(ink).frame(maxWidth: .infinity, minHeight: sc(26)) }
+                }
+            }.background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: sc(7)))
+            if !used.isEmpty {
+                FlowLayout(spacing: sc(4)) {
+                    ForEach(Array(used.enumerated()), id: \.offset) { _, u in
+                        shelfItem(u.term, tip: u.count == 1 ? "In 1 rule" : "In \(u.count) rules") {
+                            HStack(spacing: sc(4)) {
+                                Image(systemName: u.term.icon).font(.sbIcon(9.5)).foregroundStyle(ink)
+                                Text(u.term.label).lineLimit(1)
+                                if u.count > 1 { Text("\(u.count)").font(.sb(9.5, weight: .semibold)).foregroundStyle(.secondary) }
+                            }.font(.sb(10.5)).padding(.horizontal, sc(7)).frame(height: sc(21)).background(.primary.opacity(0.06), in: Capsule())
                         }
-                        c.stroke(route,with:.color(ink),lineWidth:1)
                     }
                 }
             }
         }
-        .background(ink.opacity(weekRule == rule.id ? 0.12 : dragging == rule.id || selected != nil ? 0.055 : 0),in:RoundedRectangle(cornerRadius:sc(8)))
-        .contentShape(Rectangle()).onHover { hoverRule = $0 ? rule.id : nil }
-        .keyRow(id,actions(rule),name:"Rule \(i+1)")
+        .opacity((open.map(size) ?? 0) >= 8 ? 0.4 : 1)
     }
-    func actions(_ rule:WhenRule) -> RowKeyActions {
-        let ref = binding(rule)
-        return RowKeyActions(primary:{
-                if let first = paths(ref.wrappedValue.when).first {
-                    let k = token(rule.id,first.0)
-                    editing = editing == k ? nil : k
-                }
-            },toggle:{ enable(rule,!ref.wrappedValue.enabled || ref.wrappedValue.ended(now) != nil) },
-                step:{ row.move(rule.id,by:$0) })
+    private func shelfItem(_ term: WhenTerm, tip: String, @ViewBuilder _ label: () -> some View) -> some View {
+        WhenShelfItem(label: label()).footerTip(tip).accessibilityLabel(tip + ": " + term.label).accessibilityAddTraits(.isButton)
+            .onTapGesture { add(term) }
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(space)).onChanged { lift(.fresh(term), $0.location) }.onEnded { _ in drop() })
+            .accessibilityAction { add(term) }
     }
-    @ViewBuilder func fieldEditor(_ rule:WhenRule,_ path:[Int],_ term:WhenTerm) -> some View {
-                let ref = binding(rule)
-                let field = Binding<WhenTerm>(get:{
-                    paths(ref.wrappedValue.when).first { $0.0 == path }?.1 ?? term
-                },set:{ value in
-                    var next = ref.wrappedValue
-                    if next.ended(now) != nil { next.enabled = false }
-                    next.when.change(path) { $0 = value }
-                    ref.wrappedValue = next
-                    warning = nil
-                })
-                WhenField(term:field,key:token(rule.id,path),readings:readings,accounts:engine.accounts,now:now)
-                HStack {
-                    if path.count == 2 {
-                        Menu("Add to group") {
-                            additions { value in ref.wrappedValue.when.change([path[0]]) { $0.children.append(value) } }
-                        }.menuStyle(.borderlessButton).fixedSize().disabled(rule.when.leaves.count >= 8)
-                    }
-                    Spacer()
-                    Button("Remove condition") {
-                        ref.wrappedValue.when.remove(path)
-                        editing = nil
-                    }.disabled(rule.when.leaves.count <= 1)
-                    Button("Close") { editing = nil; warning = nil }
-                }.buttonStyle(.borderless)
+
+    // ── Dragging ──
+
+    private func lift(_ load: WhenCarry.Load, _ p: CGPoint) {
+        if carry.load != load { carry.load = load }
+        carry.at = p
+        let (to, mark) = target(load, p)
+        if carry.drop != to { withAnimation(Motion.fast) { carry.drop = to; carry.mark = mark } }
     }
-    func token(_ id:String,_ path:[Int]) -> String { id+"-"+path.map(String.init).joined(separator:"-") }
-    func paths(_ root:WhenTerm) -> [([Int],WhenTerm)] {
-        var out = [([Int],WhenTerm)]()
-        for (i,t) in root.children.enumerated() {
-            if t.children.isEmpty { out.append(([i],t)) }
-            else { for (j,c) in t.children.enumerated() { out.append(([i,j],c)) } }
+    /// What is under the pointer takes it: a gap between rules, a gap between conditions, or the new rule.
+    private func target(_ load: WhenCarry.Load, _ p: CGPoint) -> (WhenCarry.Drop?, CGRect) {
+        func gap(_ y: CGFloat, _ r: CGRect) -> CGRect { CGRect(x: r.minX, y: y - 1, width: r.width, height: 2) }
+        let frames = row.rules.compactMap { carry.rules[$0.id] }
+        guard frames.count == row.rules.count else { return (nil, .zero) }
+        if case .rule = load {
+            let i = frames.filter { $0.midY < p.y }.count
+            guard let last = frames.last else { return (nil, .zero) }
+            return (.rule(i), gap(i < frames.count ? frames[i].minY - 1 : last.maxY + 1, last))
         }
-        return out
+        var ending = false, home: String?
+        if case .term(let from, _, let term) = load { ending = term.end != nil; home = from }
+        if case .fresh(let term) = load { ending = term.end != nil }
+        guard let at = frames.firstIndex(where: { $0.minY <= p.y && p.y < $0.maxY }) else {
+            // a rule's only condition is already a rule of its own
+            let alone = row.rules.first { $0.id == home }.map { size($0) < 2 } ?? false
+            let over = carry.fresh.minY - 4 <= p.y && p.y <= carry.fresh.maxY + 4
+            return over && !alone && row.rules.count < 16 ? (.newRule, carry.fresh) : (nil, .zero)
+        }
+        let rule = row.rules[at], chain = WhenChain(rule.when), count = chain.terms.count
+        if home != rule.id, chain.all.count >= 8 { return (nil, .zero) }
+        // an end belongs to the whole rule, which has room for one
+        if ending { return chain.ends.isEmpty ? (.term(rule.id, count), frames[at]) : (nil, .zero) }
+        guard picked == rule.id else { return (.term(rule.id, count), frames[at]) }
+        let lines = (0..<count).compactMap { carry.terms[token(rule.id, $0)] }
+        guard lines.count == count, let last = lines.last else { return (.term(rule.id, count), frames[at]) }
+        let i = lines.filter { $0.midY < p.y }.count
+        return (.term(rule.id, i), gap(i < count ? lines[i].minY : last.maxY, last))
     }
-    func pieces(_ rule:WhenRule,_ root:WhenTerm) -> some View {
-        let leaves = paths(root)
-        return ForEach(leaves.indices,id:\.self) { index in
-            let (path,term) = leaves[index]
-            let k = token(rule.id,path)
-            let group = root.children[path[0]]
-            let selected = editing == k
-            let color = look.line("claude").color
-            HStack(spacing:sc(4)) {
-                if path.count == 1 || path[1] == 0 {
-                    if path[0] > 0 { joiner(rule,[],root.join) }
-                    if path.count == 2 { Text("(") }
-                } else { joiner(rule,[path[0]],group.join) }
-                Button { editing = selected ? nil : k } label: {
-                    HStack(spacing:sc(5)) {
-                        TermMark(term:term)
-                        Text(term.label).monospacedDigit().fixedSize(horizontal:false,vertical:true)
-                    }.padding(.horizontal,sc(6)).padding(.vertical,sc(3))
-                        .background(color.opacity(selected ? 0.21 : 0.085),in:RoundedRectangle(cornerRadius:sc(5)))
-                        .overlay(alignment:.bottom) {
-                            if selected { Rectangle().fill(color).frame(width:sc(6),height:sc(6)).rotationEffect(.degrees(45)).offset(y:sc(3)) }
-                        }
-                }.buttonStyle(KitPressStyle())
-                if path.count == 2 && path[1]+1 == group.children.count { Text(")") }
-            }.opacity(editing?.hasPrefix(rule.id+"-") == true && !selected ? 0.72 : 1)
-            if selected { fieldEditor(rule,path,term) }
+    private func drop() {
+        defer { carry.load = nil; carry.drop = nil }
+        guard let load = carry.load, let to = carry.drop else { return }
+        withAnimation(Motion.slow) {
+            editing = nil
+            linked = [:]
+            switch (load, to) {
+            case (.rule(let id), .rule(let i)):
+                guard let from = row.rules.firstIndex(where: { $0.id == id }) else { return }
+                row.move(id, by: (i > from ? i - 1 : i) - from)
+            case (.fresh(let term), .term(let id, let i)): change(id) { $0.insert(term, at: i) }; picked = id
+            case (.fresh(let term), .newRule): insert(term)
+            case (.term(let from, let j, _), .term(let id, let i)) where from == id: change(id) { $0.move(j, to: i > j ? i - 1 : i) }
+            case (.term(let from, let j, let term), .term(let id, let i)):
+                change(id) { $0.insert(term, at: i) }
+                leave(from, j)
+                picked = id
+            case (.term(let from, let j, let term), .newRule): leave(from, j); insert(term)
+            default: break
+            }
         }
     }
-    func joiner(_ rule:WhenRule,_ path:[Int],_ word:String) -> some View {
-        Button(word) { binding(rule).wrappedValue.when.change(path) { $0.flip() } }
-            .buttonStyle(.borderless).footerTip("Switch and + or")
+    /// A condition dragged out. The last one takes its rule with it, since a rule without one would always hold.
+    private func leave(_ id: String, _ i: Int) {
+        guard let rule = row.rules.first(where: { $0.id == id }) else { return }
+        if size(rule) > 1 { change(id) { $0.remove(at: i) } } else { row.rules.removeAll { $0.id == id } }
+    }
+    func showCarry() {
+        guard let rule = row.rules.first(where: { $0.id == picked }), let term = WhenShelf.Tally(WhenShelf.rows.map(\.row)).used(besides: WhenChain(rule.when).all).first?.term,
+              let line = carry.terms[token(rule.id, 1)] ?? carry.terms[token(rule.id, 0)] else { return }
+        lift(.fresh(term), CGPoint(x: line.midX - sc(20), y: line.maxY - sc(8)))
+    }
+    func token(_ id: String, _ i: Int) -> String { "\(id)-\(i)" }
+}
+
+/// A thing on the shelf, lit under the pointer.
+private struct WhenShelfItem<Label: View>: View {
+    let label: Label
+    @State private var over = false
+    @Environment(\.look) private var look
+    var body: some View {
+        label.background(RoundedRectangle(cornerRadius: sc(7)).fill(look.cardHover.color).opacity(over ? 1 : 0)).contentShape(Rectangle()).onHover { over = $0 }
+    }
+}
+
+/// Where a drag would land: a line between two things, or a frame round the one that takes it.
+private struct CarryMark: View {
+    @ObservedObject var carry: WhenCarry
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var line
+    var body: some View {
+        if carry.load != nil, carry.drop != nil {
+            let ink = look.line(line).color, r = carry.mark
+            RoundedRectangle(cornerRadius: r.height > 3 ? sc(7) : 1).fill(ink.opacity(r.height > 3 ? 0.14 : 1))
+                .overlay(RoundedRectangle(cornerRadius: r.height > 3 ? sc(7) : 1).strokeBorder(ink, lineWidth: 1))
+                .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).allowsHitTesting(false)
+        }
+    }
+}
+
+/// What is being dragged, beside the pointer.
+private struct CarryGhost: View {
+    @ObservedObject var carry: WhenCarry
+    @Environment(\.look) private var look
+    @Environment(\.lineSpace) private var line
+    private var said: (String, String)? {
+        switch carry.load {
+        case .rule: return ("line.3.horizontal", "Rule")
+        case .term(_, _, let t), .fresh(let t): return (t.icon, t.label)
+        case nil: return nil
+        }
+    }
+    var body: some View {
+        if let (icon, word) = said {
+            HStack(spacing: sc(4)) { Image(systemName: icon).font(.sbIcon(10)).foregroundStyle(look.line(line).color); Text(word).font(.sb(11, weight: .medium)).lineLimit(1) }
+                .fixedSize().padding(.horizontal, sc(8)).frame(height: sc(24))
+                .background(Color(nsColor: .windowBackgroundColor), in: Capsule()).overlay(Capsule().strokeBorder(look.line(line).color, lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 3).offset(x: carry.at.x + sc(8), y: carry.at.y - sc(12)).allowsHitTesting(false)
+        }
     }
 }
 
@@ -347,21 +576,6 @@ struct FormActions<Content:View>:View {
     var body:some View {
         // a hidden menu costs as much to build as a shown one, and an opened row has two for every rule
         if over || active || spoken || rows.focused == key { HStack(spacing:sc(5),content:content).focused($active) }
-    }
-}
-
-private struct RuleLamp:View {
-    let wins,fits:Bool
-    let end,sleep:Date?
-    @Environment(\.look) var look
-    var body:some View {
-        let word = end != nil ? "Ended" : sleep != nil ? "Asleep" : wins ? "Deciding" : fits ? "Fits" : "Idle"
-        HStack(spacing:sc(3)) {
-            if let end { Text(whenTime(end)).foregroundStyle(.secondary); Circle().fill(.secondary).frame(width:sc(7),height:sc(7)) }
-            else if let sleep { Text(whenTime(sleep,day:false)); Image(systemName:"moon.fill") }
-            else if wins { KitLamp(aspect:.clear) }
-            else { Circle().strokeBorder(fits ? look.line("claude").color : Color.secondary.opacity(0.45),lineWidth:fits ? 2 : 1).frame(width:sc(9),height:sc(9)) }
-        }.font(.sb(10)).fixedSize().frame(minWidth:sc(12),alignment:.trailing).footerTip(word).accessibilityElement(children:.combine).accessibilityLabel(word)
     }
 }
 
@@ -388,7 +602,7 @@ struct TermMark:View {
                 span(0,1,.secondary.opacity(0.25))
                 if term.schedule != nil {
                     if to < f { span(f,1,ink); span(0,to,ink) } else { span(f,to,ink) }
-                } else if term.meter?.lt != nil { span(0,f,ink) }
+                } else if term.meter?.below == true { span(0,f,ink) }
                 else if term.meter != nil { span(f,1,ink) }
                 else { span(0,1,ink.opacity(0.5)) }
                 c.fill(Path(CGRect(x:min(s.width-2,f*s.width),y:0,width:2,height:s.height)),with:.color(ink))

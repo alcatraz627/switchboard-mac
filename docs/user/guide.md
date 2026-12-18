@@ -256,6 +256,10 @@ The board counts the last seven days of sub-agents by model. Under it, set anyth
 
 Open a row to give it rules. A rule has a choice and the conditions it needs: hours and days, a Claude or Codex meter above or below a level, time left before a reset, or an end time. The first rule that fits wins, and with none the row keeps its plain choice. The row then says what applies now and until when, and a strip shows the next seven days as they would go at today's readings. A rule can be switched off, snoozed, copied and put in another order. One that has ended stays in the list, switched off, so you can use it again.
 
+Click a rule to open it. Each condition has a track: drag its edge, or click its value to type one. The small button before the value turns the condition round, and the word between two conditions switches between "and" and "or". Where a rule has both words, the brackets button changes which ones belong together. An end time stops the whole rule.
+
+Drag a condition by its icon to move it, into another rule or onto "New rule", and drag a rule by its number to change the order. The icons under the rules add a new condition, and the chips beside them reuse one you already have. A link with a number means other rules use the same condition: switch it on to change them all together.
+
 Under the rules, a week shows which rule decides when, coloured by its answer. Point at a band and the line below gives its times, and its rule lights up.
 
 The library holds a dozen ready rules, all off. Point at one and the panel's foot says the one thing its name does not. Use one on a row, change it, and save it back or as your own.

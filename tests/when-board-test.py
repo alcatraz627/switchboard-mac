@@ -147,6 +147,12 @@ code, doc = board("settings", at=AT + 240)
 now = setting(doc, "git.push")["preview"][0]["answer"]["value"]
 ok("with no reading for the first rule, the week shows what agents read", now == agent_reads("git.push", AT + 241) == "block", (now, agent_reads("git.push", AT + 241)))
 
+most = {"all": [{"meter": {"id": "codex.week", "lte": 80}}]}
+by_hand("git.push", [{"id": "most", "enabled": True, "value": "block", "when": most}], AT + 245)
+code, doc = board("settings", at=AT + 245)
+ok("a limit that takes in its own number is drawn and saved as it was", code == 0 and not setting(doc, "git.push")["locked"]
+   and setting(doc, "git.push")["rules"][0]["when"] == most
+   and board("settings-apply", saved(doc, "git.push", setting(doc, "git.push")["rules"]), AT + 246)[0] == 0, doc)
 by_hand("git.push", [{"id": "later", "enabled": True, "value": "block", "when": {"all": [{"from": AT}]}}], AT + 250)
 code, doc = board("settings", at=AT + 250)
 ok("a rule the app cannot draw is marked, and every other setting still loads", code == 0 and setting(doc, "git.push")["locked"]

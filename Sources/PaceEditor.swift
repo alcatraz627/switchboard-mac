@@ -344,6 +344,7 @@ struct ScheduleFields: View {
     @Environment(\.look) var look
     var reset:Date?
     @State private var handle:Int?
+    @Environment(\.whenBars) private var bars
     var body: some View {
         VStack(spacing:sc(7)) {
             hours
@@ -381,7 +382,7 @@ struct ScheduleFields: View {
             }
             Spacer(minLength:0)
         }
-        if when.hours != nil {
+        if when.hours != nil, bars {
             let a = minute(0).wrappedValue/1440, b = minute(1).wrappedValue/1440
             FormSpan(start:a,end:b,select:{ first,f in
                 let i = handle ?? (abs(first-a) <= abs(first-b) ? 0 : 1)
