@@ -670,8 +670,7 @@ struct AgentsTabView: View {
             if part == .models {
                 let mac = store.systemGroups.first { $0.title == "Models" }
                 LocalModelsLive(store: store, settings: groups.flatMap(\.items), server: (mac?.rows ?? []).filter { $0.key == "models-ollama" })
-                if let g = mac {
-                    let rows = g.rows.filter { $0.key != "models-ollama" }
+                if let g = mac, case let rows = g.rows.filter({ $0.key != "models-ollama" }), !rows.isEmpty || g.status != nil {
                     KitFoldSection(title: "Memory", icon: "gauge.with.dots.needle.50percent", count: rows.count, lamp: SectionState.lamp(for: rows)) {
                         if let st = g.status { ReadingStatus(state: st, retry: { store.requestSystemRefresh() }).padding(.horizontal, 4) }
                         Card {

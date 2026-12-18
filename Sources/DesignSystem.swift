@@ -445,7 +445,7 @@ struct DesignSystemPage: View {
         HStack(alignment: .top, spacing: PT.gap) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 VStack(spacing: PT.gapXS) {
-                    item.1.frame(minHeight: PT.hit)
+                    item.1.frame(minHeight: PT.hit).fixedSize(horizontal: false, vertical: true)
                     if !item.0.isEmpty { Text(item.0).font(PT.caption).foregroundStyle(look.faint.color) }
                 }
             }

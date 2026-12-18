@@ -129,11 +129,13 @@ enum IpcRecords {
     }
     /// The message and the last few answers to it. Looking marks nothing as read: `show` only asks the broker's log,
     /// and `--operator` is its word for the owner reading mail between two agents.
+    /// Empty when the broker no longer has the message, nil when it could not be asked.
     static func thread(_ id: String) -> [Letter]? {
         guard let exe else { return nil }
-        func ask(_ id: String) -> Letter? { letter(Services.run(exe, ["show", id, "--operator", "--json"], timeout: 8).out) }
-        guard let first = ask(id) else { return nil }
-        return [first] + first.answers.suffix(3).compactMap(ask)
+        func ask(_ id: String) -> ShellResult { Services.run(exe, ["show", id, "--operator", "--json"], timeout: 8) }
+        let r = ask(id)
+        guard let first = letter(r.out) else { return (r.out + r.err).contains("no message") ? [] : nil }
+        return [first] + first.answers.suffix(3).compactMap { letter(ask($0).out) }
     }
 
     static func read() throws -> [CatalogEntry] {

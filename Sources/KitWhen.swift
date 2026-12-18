@@ -38,7 +38,7 @@ final class WhenCarry: ObservableObject {
 }
 
 /// The rules of one setting. A rule is one quiet line until it is picked; the picked one opens into a line for each
-/// condition, each with its own track. The shelf under the rules holds what can be added, by a click or a drag.
+/// condition, each with its own track. Under the rules, a menu adds a condition of any kind; one already in use elsewhere can be clicked or dragged in.
 struct WhenControl: View {
     @Binding var row: WhenRow
     let key: String

@@ -16,7 +16,7 @@ It needs macOS 13 or later. It has no Dock icon and no window of its own, only t
 
 Click the icon to open the panel and click it again to close it. Clicking anywhere else also closes it. The panel opens on the tab you used last (Permissions the first time, or the first visible tab if that one is hidden). A footer carries a hint for the tab and a reload arrow that reads the current tab again.
 
-The tabs are grouped into five spaces along the top: Usage, Agents, Desk, Mac and Devices. Click a space and its tabs appear under it as stations on a line; the one you are on is filled. Scrolling over either row moves along it: the row follows at once, and the tab opens when you stop. A space opens on the tab you last used in it, and a space with only one visible tab shows no second row. Settings (the gear) and Approvals (the raised hand, with its count) sit at the right of the header, beside one line about the current tab, because they are about the panel and about you rather than places among the others.
+The tabs are grouped into five spaces along the top: Usage, Agents, Desk, Mac and Devices. Click a space and its tabs appear under it as stations on a line; the one you are on is filled. Scrolling over either row moves along it: the row follows at once, and the tab opens when you stop. A space opens on the tab you last used in it, and a space with only one visible tab shows no second row. Recent pages (the clock) and Settings (the gear) sit at the right of the header, beside one line about the current tab. Recent pages lists the last eight you opened. Approvals is the last tab under Agents, with its count.
 
 | Space | Tabs |
 |---|---|
@@ -60,7 +60,7 @@ The default order is below. You can change it in Settings (see [Settings in dept
 | Remote | What are my other machines doing? | Hidden when csync is not installed |
 | Tailscale | Which of my devices can open what on this Mac? | Hidden when csync is not installed |
 | Settings | What does the panel show? | Always there |
-| Approvals | What is waiting on me? | Shown only while something waits |
+| Approvals | What is waiting on me? | Always there |
 
 ### The hover card
 
@@ -592,7 +592,7 @@ Settings cannot be hidden, and neither can Approvals.
 
 Answers: what is waiting on me?
 
-The raised-hand button in the header appears only while something waits, and carries a yellow count of items a live Claude session is waiting on you for. An item you have approved no longer counts, and neither does one whose session has ended. When the last item clears, the tab disappears and the panel moves to another tab if it was showing.
+The last tab under Agents. It carries a yellow count of items a live Claude session is waiting on you for. An item you have approved no longer counts, and neither does one whose session has ended.
 
 Items come from files that Claude Code's gates leave in `~/.claude`: a held push (a `.push-nonce-<session>` file) and a policy ask, an action behind an "ask" policy (a file in `~/.claude/.policy-ask`). Four sections may appear.
 
@@ -721,7 +721,7 @@ Only one Switchboard runs at a time. When a copy starts, it looks for other runn
 
 ### A tab is missing
 
-Check Settings first, since it may be hidden. Permissions is absent when the policy tool is not installed, Remote when csync is not, and Approvals whenever nothing waits.
+Check Settings first, since it may be hidden. Permissions is absent when the policy tool is not installed, and Remote when csync is not.
 
 ### The panel shows old values
 

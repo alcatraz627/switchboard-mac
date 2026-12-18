@@ -238,6 +238,17 @@ final class PaceStore: ObservableObject {
     @Published var replayed: PaceOutput?
     @Published var replayError: String?
     private var replayTicket = 0
+    /// What an answer was worked out from, to tell whether it still answers the page.
+    struct Asked: Equatable { let bank: PaceBank, saved: PaceBank?, until: Date?, comparing: Bool; var cursor, trial: Double? }
+    private var replayOf: Asked?, wideOf: Asked?
+    private var asked: Asked { Asked(bank:bank,saved:saved?.bank,until:until,comparing:comparing) }
+    private var askedAt: Asked { var a = asked; a.cursor = cursor; a.trial = trial; return a }
+    func keep(_ out: PaceOutput, for a: Asked? = nil) { wide = out; wideOf = a ?? askedAt }
+    /// The last whole week drawn, while nothing it was worked out from has changed.
+    var known: PaceOutput? { wideOf == askedAt ? wide : nil }
+    /// The past weeks could not be read; the list says so and can be asked again.
+    @Published var streamsFailed = false
+    private var streamsAt = Date.distantPast, readingStreams = false
     /// The last whole week drawn, so a change of range shows at once while the engine works out the finer one.
     private var wide: PaceOutput?
     @Published var cursor: Double?
@@ -349,20 +360,23 @@ final class PaceStore: ObservableObject {
     }
     /// Changes how much of the week is drawn: the part already known now, the finer one when it is worked out.
     func show(_ range: String, days n: Int? = nil) {
-        if zoom == "Week", let output { wide = output }
         zoom = range
         if let n { days = n }
         let q = request()
-        if let wide { output = range == "Week" ? wide : q.from.flatMap { a in q.to.flatMap { Self.cut(wide, a, $0) } } ?? output }
-        preview(after:0)
+        if let wide = known { output = range == "Week" ? wide : q.from.flatMap { a in q.to.flatMap { Self.cut(wide, a, $0) } } ?? output }
+        // a dial turns through several counts, so it waits for the last one
+        preview(after:n == nil ? 0 : 0.09)
     }
+    private var replayOfWeek: Double?
     func play(_ week: PaceStream?) {
         replayTicket += 1
         replay = week; replayError = nil
         guard let week else { replayed = nil; return }
+        if week.reset != replayOfWeek { replayed = nil }
+        replayOfWeek = week.reset; replayOf = asked
         let ticket = replayTicket
         var q = PaceRequest(bank:proposal)
-        if draft { q.saved = saved?.bank }
+        if comparing && draft { q.saved = saved?.bank }
         q.cursor = week.rows.first?.first
         q.rows = week.rows; q.reset = week.reset; q.replay = true
         worker.async {
@@ -395,7 +409,7 @@ final class PaceStore: ObservableObject {
             lastUntil = until
         }
         generation += 1
-        let ticket = generation, q = request()
+        let ticket = generation, q = request(), of = askedAt
         if Drafts.shared.scheduleChanged != draft { Drafts.shared.scheduleChanged = draft }
         if Drafts.shared.temporarySchedule != (until != nil) { Drafts.shared.temporarySchedule = until != nil }
         if Drafts.shared.scheduleReady { Drafts.shared.scheduleReady = false }
@@ -408,7 +422,8 @@ final class PaceStore: ObservableObject {
                     switch result {
                     case .success(let out):
                         self.output = out
-                        if q.from == nil { self.wide = out }
+                        if q.from == nil { self.keep(out,for:of) }
+                        if let w = self.replay, self.fixture == nil, self.replayOf != self.asked { self.play(w) }
                         if self.revealAt == out.current.at, let step = out.current.trace.last(where:{ !$0.id.isEmpty }) {
                             self.open = step.id
                             FoldMemory.shared.reveal("pace::Rules")
@@ -450,13 +465,18 @@ final class PaceStore: ObservableObject {
         }
     }
     func loadStreams() {
-        guard streams == nil, fixture == nil else { return }
-        worker.async {
+        guard fixture == nil, !readingStreams, streams == nil || Date().timeIntervalSince(streamsAt) > 600 else { return }
+        readingStreams = true; streamsFailed = false
+        // off the preview's own queue, so a slow read never holds the chart
+        DispatchQueue.global(qos:.utility).async {
             let r = PolicyCLI.run(["pace-replay"],timeout:60)
             let list = try? JSONDecoder().decode([PaceStream].self,from:Data(r.out.utf8))
             DispatchQueue.main.async {
+                self.readingStreams = false
+                guard let list else { self.streamsFailed = self.streams == nil; return }
+                self.streamsAt = Date()
                 // the week still running is the chart at the top, not a past one
-                self.streams = (list ?? []).filter { $0.reset <= Date().timeIntervalSince1970 }
+                self.streams = list.filter { $0.reset <= Date().timeIntervalSince1970 }
             }
         }
     }

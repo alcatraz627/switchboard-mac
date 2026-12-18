@@ -311,6 +311,9 @@ struct PaceTab: View {
                                     }.padding(.horizontal,sc(9)).frame(height:PT.hit).background(.primary.opacity(over ? 0.1 : 0.06),in:Capsule())
                                 }
                             }
+                        } else if store.streamsFailed {
+                            KitStatus(aspect:.caution,word:"Not read")
+                            KitIconButton(icon:"arrow.clockwise",tip:"Read again") { store.loadStreams() }
                         } else { ProgressView().controlSize(.mini) }
                     }.padding(.horizontal,sc(11)).padding(.vertical,sc(5))
                 }

@@ -152,7 +152,8 @@ def rule_for(source, target, facts, now, previous=None, registry=None):
     old = (previous or {}).get("end", {})
     kept = bool(seen and old.get("anchor") and old["anchor"]["reset_at"] == seen[0] and old.get("reset") == timers[0]["reset"])
     over = None
-    if seen and rule["enabled"] and not kept:
+    # no reset is picked yet on a rule saved while off: switched on, it takes the coming one
+    if seen and seen[0] and rule["enabled"] and not kept:
         spec = timers[0]["reset"]
         if seen[0] + spec["offset_s"] <= now:
             # the reset picked has come and gone, so the rule is over; it must not take the next one instead

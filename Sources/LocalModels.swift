@@ -373,16 +373,18 @@ struct LocalModelsLive: View {
     private static let fewInUse = 4
 
     var body: some View {
-        KitFoldSection(title: "Models", icon: "cpu", lamp: lm.downloadLamp) {
+        KitFoldSection(title: "Models", icon: "cpu", lamp: lm.downloadLamp ?? (settings.contains { !$0.isDefault } ? .changed : nil)) {
             if !settings.isEmpty {
                 Card { KitRows(items: settings) { RuledRow(item: $0, policy: store, mark: Names.policyMark($0.key)) } }
             }
             if let why = lm.failure, !lm.loaded || (lm.downloads.isEmpty && lm.resident.isEmpty && lm.disk.isEmpty) {
                 ReadingStatus(state: .failed(why), retry: { lm.read() }).padding(.horizontal, 4)
+                if !server.isEmpty { part("Loaded", icon: "memorychip", rows: server, words: nil) }
             } else if !lm.loaded {
                 ReadingStatus(state: .loading).padding(.horizontal, 4)
+                if !server.isEmpty { part("Loaded", icon: "memorychip", rows: server, words: nil) }
             } else {
-                part("Loaded", icon: "memorychip", rows: server + lm.warmRows(said: !server.isEmpty),
+                part("Loaded", icon: "memorychip", rows: serverAlone + lm.warmRows(said: !server.isEmpty),
                      words: lm.resident.isEmpty ? nil : LocalModelsStore.size(lm.resident.reduce(0) { $0 + $1.bytes }))
                 let running = lm.downloads.filter(\.running).count
                 part("Downloads", icon: "arrow.down.circle", rows: lm.downloadRows(), words: running > 0 ? "\(running) running" : nil)
@@ -397,6 +399,12 @@ struct LocalModelsLive: View {
         }
         .onAppear { if LM.fixture == nil { lm.start() } }
         .onDisappear { lm.stop() }
+    }
+
+    /// The server's row without the models listed right under it.
+    private var serverAlone: [SystemRow] {
+        guard !lm.resident.isEmpty else { return server }
+        return server.map { s in var r = s; r.children = s.children.filter { !($0.key ?? "").hasPrefix("model-") }; return r }
     }
 
     private func part(_ title: String, icon: String, rows: [SystemRow], words: String?,

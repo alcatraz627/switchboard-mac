@@ -365,6 +365,12 @@ struct LightsTabView: View {
         return .loading
     }
 
+    /// The last scan is recent and none is running.
+    private var settled: Bool {
+        guard case .fresh(let d) = scanState else { return false }
+        return !lights.discovering && Date().timeIntervalSince(d) < 600
+    }
+
     var body: some View {
         KitBoardPage(gap: 5) {
             VStack(alignment: .leading, spacing: 5) {
@@ -380,10 +386,13 @@ struct LightsTabView: View {
                     KitIconButton(icon: "arrow.clockwise", tip: "Look for bulbs again") { lights.discover() }
                 }
                 .padding(.trailing, 4)
-                ReadingStatus(state: scanState, staleAfter: 600,
-                              busySince: lights.discovering && !lights.bulbs.isEmpty ? lights.scanStarted : nil,
-                              retry: lights.error != nil ? { lights.discover() } : nil)
-                    .padding(.horizontal, 4)
+                // the panel's foot already says when a good scan was read
+                if !settled {
+                    ReadingStatus(state: scanState, staleAfter: 600,
+                                  busySince: lights.discovering && !lights.bulbs.isEmpty ? lights.scanStarted : nil,
+                                  retry: lights.error != nil ? { lights.discover() } : nil)
+                        .padding(.horizontal, 4)
+                }
                 if !lights.bulbs.isEmpty { LeadsTab { BulbLine(lights: lights) } }
             }
         } rows: {
@@ -419,10 +428,6 @@ struct LightsTabView: View {
                 .padding(.horizontal, 4)
                 .help(full)
             }
-            Text("WiZ bulbs on your home network, controlled directly over the LAN. No account or cloud involved.")
-                .font(SBStyle.caption).foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
         }
     }
 }
@@ -508,10 +513,8 @@ struct BulbRow: View {
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .disabled(!bulb.reachable)
                 if let since = lights.pendingSince[bulb.mac] { PendingMark(since: since) }
-                Toggle("", isOn: Binding(get: { bulb.on },
-                                         set: { lights.set(bulb, ["state=\($0 ? "on" : "off")"]) }))
-                    .toggleStyle(.switch).sbControlSize(.small).labelsHidden()
-                    .disabled(!bulb.reachable)
+                KitToggle(isOn: Binding(get: { bulb.on }, set: { lights.set(bulb, ["state=\($0 ? "on" : "off")"]) }),
+                          disabled: !bulb.reachable)
                     .allowsHitTesting(!busy)
                     .help(bulb.reachable ? (bulb.on ? "On" : "Off") : "No reply")
             }

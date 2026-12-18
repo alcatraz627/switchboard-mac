@@ -199,6 +199,10 @@ func probePace() -> [String] {
     let store = PaceStore()
     store.replay = PaceStream(reset: 700, rows: [[0, 1]])
     check("replaying a week leaves the main chart's own question alone", store.request().rows == nil && store.request().replay == nil && store.request().reset == nil)
+    store.keep(week)
+    let kept = store.known != nil
+    store.bank.schedules["new"]?.name = "Other"
+    check("the week already drawn is used until the schedule changes", kept && store.known == nil)
     check("a full day takes no more", PaceSpan.free(in: [PaceSpan(from: 0, to: 0, aim: 50)], aim: 50) == nil)
     return lines
 }

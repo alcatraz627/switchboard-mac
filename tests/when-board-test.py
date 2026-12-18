@@ -264,6 +264,12 @@ ok("one whose reset has moved to another window is turned down", board("settings
 code, doc = board("settings-apply", saved(doc, "git.push", [until_reset(AT + 18600)]), AT + 1004)
 ok("a reset that moved a few minutes is followed", code == 0 and setting(doc, "git.push")["rules"][0]["when"]["all"][0]["reset"]["bound"] == AT + 18900
    and agent_reads("git.push", AT + 1005) == "allow", doc)
+by_hand("git.push", None, AT + 1005)
+code, doc = board("settings-apply", saved(board("settings", at=AT + 1005)[1], "git.push", [until_reset(AT + 18900, enabled=False)]), AT + 1005)
+off = setting(doc, "git.push")["rules"] if code == 0 else [{}]
+code, doc = board("settings-apply", saved(doc, "git.push", [dict(off[0], enabled=True)]), AT + 1005)
+ok("a rule saved while off and switched on later holds until the coming reset", code == 0 and setting(doc, "git.push")["rules"][0]["enabled"]
+   and agent_reads("git.push", AT + 1006) == "allow", doc)
 nap = {"until": AT + 18900, "reset": "claude.five_hour"}
 code, doc = board("settings-apply", saved(doc, "git.push", [rule("here", "allow", work) | {"snooze": nap}]), AT + 1006)
 ok("a sleep bound to a limit keeps that limit", code == 0 and setting(doc, "git.push")["rules"][0]["snooze"] == nap, doc)

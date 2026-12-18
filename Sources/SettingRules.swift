@@ -147,7 +147,7 @@ final class SettingRules: ObservableObject {
     /// Replaces the rules of the settings given and no others. `begun` is what each was changed from; one that has been
     /// saved by another hand since is turned down, not written over. `done` gets the complaint, or nil, and the settings
     /// it named as changed, which a second save may then replace.
-    func save(_ rows: [String: WhenRow], begun: [String: WhenRow], again: Bool = true, _ done: @escaping (String?, [String]) -> Void) {
+    func save(_ rows: [String: WhenRow], begun: [String: WhenRow], tries: Int = 2, _ done: @escaping (String?, [String]) -> Void) {
         let moved = rows.keys.sorted().filter { k in
             guard let was = begun[k], let now = settings[k]?.row else { return false }
             return was.rules != now.rules || was.snooze != now.snooze
@@ -157,6 +157,7 @@ final class SettingRules: ObservableObject {
             done(ListFormatter.localizedString(byJoining: names) + " changed elsewhere. Apply again to replace " + (moved.count == 1 ? "it." : "them."), moved)
             return
         }
+        guard tries > 0 else { done("Rules changed elsewhere. Apply again.", []); return }
         guard rows.values.allSatisfy({ $0.rules.count <= 16 && $0.rules.allSatisfy { $0.when.valid } }) else {
             done("Check your hours, reset offsets and rule count.", [])
             return
@@ -169,7 +170,7 @@ final class SettingRules: ObservableObject {
                 case .success(let doc): self.accept(doc); done(nil, [])
                 // some other setting may be all that moved, so it is tried once more on what is saved now
                 case .failure(let e as EngineBoard.Refusal) where e.stale:
-                    self.reload { if again { self.save(rows, begun: begun, again: false, done) } else { done("Rules changed elsewhere. Apply again.", []) } }
+                    self.reload { self.save(rows, begun: begun, tries: tries - 1, done) }
                 case .failure(let e): done((e as? EngineBoard.Refusal)?.message ?? "Could not save rules.", [])
                 }
             }

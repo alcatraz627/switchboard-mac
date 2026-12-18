@@ -13,10 +13,10 @@ struct KitLetters: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let letters {
+            if let letters, !letters.isEmpty {
                 ForEach(Array(letters.enumerated()), id: \.offset) { i, l in KitLetter(letter: l, answer: i > 0) }
-            } else if failed {
-                Text("No longer kept").font(PT.caption).foregroundStyle(.secondary).padding(.vertical, PT.gapS)
+            } else if failed || letters != nil {
+                Text(failed ? "Could not read it" : "No longer kept").font(PT.caption).foregroundStyle(.secondary).padding(.vertical, PT.gapS)
             } else { ProgressView().controlSize(.mini).padding(.vertical, PT.gapS) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
