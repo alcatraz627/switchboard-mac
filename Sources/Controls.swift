@@ -518,31 +518,27 @@ struct ControlCards: View {
 
     private func request(_ change: ControlChange) {
         guard !controls.busy.contains(change.key) else { return }
+        var asks: (title: String, detail: String, verb: String)?
         switch change {
         case .wifi(false):
-            guard confirm("Turn Wi-Fi off?", "This can disconnect remote sessions and other network connections.", "Turn off") else { return }
+            asks = ("Turn Wi-Fi off?", "This can disconnect remote sessions and other network connections.", "Turn off")
         case .bluetooth(false):
-            guard confirm("Turn Bluetooth off?", "Bluetooth keyboards, mice and headphones will disconnect.", "Turn off") else { return }
+            asks = ("Turn Bluetooth off?", "Bluetooth keyboards, mice and headphones will disconnect.", "Turn off")
         case .air(let next):
             guard let old = mac.air, old != next else { return }
-            if next.rawValue > old.rawValue && !confirm("Allow AirDrop from \(next.title.lowercased())?",
-                "Nearby people in this group can offer files to this Mac.", "Allow") { return }
+            if next.rawValue > old.rawValue {
+                asks = ("Allow AirDrop from \(next.title.lowercased())?", "Nearby people in this group can offer files to this Mac.", "Allow")
+            }
         default: break
         }
-        controls.change(change)
-    }
-
-    private func confirm(_ title: String, _ detail: String, _ verb: String) -> Bool {
-        guard !Front.quiet, !controls.simulated else { return false }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = detail
-        alert.alertStyle = .warning
-        // the action is the trailing, default button and Cancel answers Escape, as every other confirm here
-        alert.addButton(withTitle: verb)
-        alert.addButton(withTitle: "Cancel")
-        Front.activate()
-        return alert.runModal() == .alertFirstButtonReturn
+        guard let asks else { controls.change(change); return }
+        // a test or snapshot run has nobody to answer, so it declines
+        guard !Front.quiet, !controls.simulated else { return }
+        // the sheet answers later: the change is made only then, and not if the same one started meanwhile
+        KitConfirm.ask(asks.title, asks.detail, verb: asks.verb) {
+            guard !controls.busy.contains(change.key) else { return }
+            controls.change(change)
+        }
     }
 
     @ViewBuilder private var airDrop: some View {

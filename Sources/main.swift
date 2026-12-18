@@ -129,7 +129,7 @@ if args.contains("--probe-visibility") {
     exit(report.hasSuffix("all passed") ? 0 : 1)
 }
 if args.contains("--probe-board") {
-    let lines = probeActions() + probeKeys() + probeFolds() + probeDayClock() + probeCardTabs() + probeScopeMenu() + probeLook()
+    let lines = probeActions() + probeKeys() + probeFolds() + probeDayClock() + probeCardTabs() + probeScopeMenu() + probeConfirm() + probeLook()
     print(lines.joined(separator: "\n"))
     exit(lines.contains { $0.hasPrefix("FAIL") } ? 1 : 0)
 }
@@ -378,6 +378,37 @@ if let out = argAfter("--snapshot-editor-mock") {
     let which = argAfter("--mock") ?? "a"
     let v = which == "b" ? EditorMock.b() : which == "c" ? EditorMock.c() : EditorMock.a()
     let ok = snapshotPanel(v.background(Color(nsColor: .windowBackgroundColor)), to: out, dark: !args.contains("--light"))
+    print(ok ? "wrote \(out)" : "snapshot failed")
+    exit(ok ? 0 : 1)
+}
+if let out = argAfter("--snapshot-confirm") {
+    // --snapshot-confirm <out.png> [--kind destructive|plain|long|notice|form] [--alone] [--light]: the sheet's content as it draws,
+    // by default hung over the Controls tab; the system's slide-in and window frame are not drawn offscreen
+    let asks: [String: KitConfirm.Ask] = [
+        "destructive": .init(title: "Delete \u{201C}Groceries and the Pi\u{201D}?", detail: "The file and any reminder it set are removed.", verb: "Delete", destructive: true),
+        "plain": .init(title: "Turn Wi-Fi off?", detail: "This can disconnect remote sessions and other network connections.", verb: "Turn off"),
+        "long": .init(title: "Stop csync and keep it off?", detail: "launchd runs it as root, so it would come back after a kill. Enable it again under Services.", verb: "Stop"),
+        "notice": .init(title: "That setting was not changed", detail: "Claude's settings.json could not be written.", verb: "Dismiss", notice: true),
+        "form": .init(title: "Add a device to wake", detail: "Its MAC address, for example 3c:22:fb:12:34:56. The machine must have wake-on-LAN turned on.", verb: "Save",
+                      fields: ["Name (e.g. Desktop PC)", "MAC address"]),
+    ]
+    guard let ask = asks[argAfter("--kind") ?? "destructive"] else { print("no such kind"); exit(2) }
+    let session = KitConfirmSession(ask, action: { _ in })
+    let space = Visibility.space(of: "controls") ?? ""
+    let sheet = KitConfirmView(session: session)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .windowBackgroundColor)))
+        .environment(\.lineSpace, space)
+    let v: AnyView
+    if args.contains("--alone") {
+        v = AnyView(sheet.padding(sc(10)))
+    } else {
+        let controls = ControlsStore(read: { _ in .sample }, write: { _ in false })
+        v = AnyView(ZStack(alignment: .top) {
+            ControlsTabView(controls: controls).frame(width: sw(424)).environment(\.lineSpace, space)
+            sheet.padding(.top, sc(6))
+        })
+    }
+    let ok = snapshotPanel(ScaledRoot { v }, to: out, dark: !args.contains("--light"))
     print(ok ? "wrote \(out)" : "snapshot failed")
     exit(ok ? 0 : 1)
 }

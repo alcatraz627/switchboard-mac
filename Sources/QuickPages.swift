@@ -1206,12 +1206,14 @@ struct QuickNeedRow: View {
                     if case .run(let act) = b.kind {
                         Button {
                             // the same question the tab asks before an action that is easy to regret
-                            if let q = b.confirm, !RowConfirm.ask(q, verb: b.label) { return }
-                            busy = b.label; failed = nil
-                            DispatchQueue.global(qos: .userInitiated).async {
-                                let err = act()
-                                DispatchQueue.main.async { busy = nil; failed = err }
+                            let go = {
+                                busy = b.label; failed = nil
+                                DispatchQueue.global(qos: .userInitiated).async {
+                                    let err = act()
+                                    DispatchQueue.main.async { busy = nil; failed = err }
+                                }
                             }
+                            if let q = b.confirm { RowConfirm.ask(q, verb: b.label, then: go) } else { go() }
                         } label: {
                             Label(b.label, systemImage: b.icon ?? Self.icon(for: b.label)).labelStyle(.titleAndIcon)
                         }

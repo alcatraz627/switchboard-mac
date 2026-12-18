@@ -772,25 +772,15 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
             refreshSnapshot()
             return
         }
-        let a = NSAlert()
-        a.messageText = "Suppress the \(flag.label.lowercased())?"
-        a.informativeText = "This removes a confirmation step for every session on this machine, not just this one."
-        a.alertStyle = .warning
-        a.addButton(withTitle: "Suppress")
-        a.addButton(withTitle: "Cancel")
-        Front.activate()
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        if !Settings.write(key: flag.rawValue, value: true) { warnSettingsRefused() }
-        refreshSnapshot()
+        KitConfirm.ask("Suppress the \(flag.label.lowercased())?",
+                       "This removes a confirmation step for every session on this machine, not just this one.", verb: "Suppress") { [weak self] in
+            if !Settings.write(key: flag.rawValue, value: true) { self?.warnSettingsRefused() }
+            self?.refreshSnapshot()
+        }
     }
 
     private func warnSettingsRefused() {
-        let a = NSAlert()
-        a.messageText = "That setting was not changed"
-        a.informativeText = Settings.lastError ?? "Claude's settings.json could not be written."
-        a.alertStyle = .informational
-        Front.activate()
-        a.runModal()
+        KitConfirm.tell("That setting was not changed", Settings.lastError ?? "Claude's settings.json could not be written.")
     }
 
     /// Runs a small file change off the main thread in the running app. A headless `--act` presses the
@@ -1686,31 +1676,18 @@ final class SwitchboardApp: NSObject, NSApplicationDelegate {
     }
 
     private func addWakeTarget(_ wol: String) {
-        let a = NSAlert()
-        a.messageText = "Add a device to wake"
-        a.informativeText = "Its MAC address, for example 3c:22:fb:12:34:56. The machine must have wake-on-LAN turned on."
-        let name = NSTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 24))
-        name.placeholderString = "Name (e.g. Desktop PC)"
-        let mac = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        mac.placeholderString = "MAC address"
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 54))
-        box.addSubview(name); box.addSubview(mac)
-        a.accessoryView = box
-        a.addButton(withTitle: "Save")
-        a.addButton(withTitle: "Cancel")
-        Front.activate()
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let (n, m) = (name.stringValue, mac.stringValue)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // A timeout or crash is a failure too, not a quiet save.
-            let err = Self.helperError(Services.run("/usr/bin/env", ["python3", wol, "add", n, m], timeout: 8))
-            DispatchQueue.main.async {
-                if let err = err {
-                    let e = NSAlert(); e.messageText = "\(n.isEmpty ? "The device" : n) was not saved"; e.informativeText = err
-                    Front.activate()
-                    e.runModal()
+        let ask = KitConfirm.Ask(title: "Add a device to wake",
+                                 detail: "Its MAC address, for example 3c:22:fb:12:34:56. The machine must have wake-on-LAN turned on.",
+                                 verb: "Save", fields: ["Name (e.g. Desktop PC)", "MAC address"])
+        KitConfirm.ask(ask) { [weak self] words in
+            let (n, m) = (words[0], words[1])
+            DispatchQueue.global(qos: .userInitiated).async {
+                // A timeout or crash is a failure too, not a quiet save.
+                let err = Self.helperError(Services.run("/usr/bin/env", ["python3", wol, "add", n, m], timeout: 8))
+                DispatchQueue.main.async {
+                    if let err = err { KitConfirm.tell("\(n.isEmpty ? "The device" : n) was not saved", err) }
+                    self?.refreshSnapshot()
                 }
-                self?.refreshSnapshot()
             }
         }
     }

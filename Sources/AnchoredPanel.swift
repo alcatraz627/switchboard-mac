@@ -26,6 +26,9 @@ final class AnchoredPanel: NSObject {
 
     var isShown: Bool { window.isVisible }
 
+    /// The panel's window, which a confirm hangs its sheet from.
+    var hostWindow: NSWindow { window }
+
     var contentViewController: NSViewController? {
         get { window.contentViewController }
         set { window.contentViewController = newValue }
@@ -38,12 +41,15 @@ final class AnchoredPanel: NSObject {
         let fade = animates && !Motion.reduced
         window.alphaValue = fade ? 0 : 1
         window.makeKeyAndOrderFront(nil)
-        if fade { NSAnimationContext.runAnimationGroup { $0.duration = Motion.fastTime; window.animator().alphaValue = 1 } }
+        // a test run opens it too, see-through, so nobody sees it
+        if Front.quiet { window.alphaValue = 0; window.ignoresMouseEvents = true }
+        else if fade { NSAnimationContext.runAnimationGroup { $0.duration = Motion.fastTime; window.animator().alphaValue = 1 } }
         (view as? NSButton)?.highlight(true)
         highlighted = view as? NSButton
         // a click in another app closes a transient panel
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            guard let self, self.behavior == .transient else { return }
+            // a question on the panel stays until it is answered, so a click elsewhere leaves both
+            guard let self, self.behavior == .transient, self.window.attachedSheet == nil else { return }
             self.performClose(nil)
         }
         // a click in another of this app's windows closes it too; the panel's own small
@@ -59,9 +65,9 @@ final class AnchoredPanel: NSObject {
     private weak var highlighted: NSButton?
 
     /// A window that is part of the panel: a popover or menu opened from inside it, or a
-    /// question it asked (a confirm, a file chooser), so answering one keeps the panel open.
+    /// question it asked (a confirm sheet, a file chooser), so answering one keeps the panel open.
     static func belongsToPanel(_ w: NSWindow, panel: NSWindow) -> Bool {
-        if w.parent === panel || w === NSApp.modalWindow { return true }
+        if w.parent === panel || w.sheetParent === panel || w is KitConfirmWindow || w === NSApp.modalWindow { return true }
         let kind = String(describing: type(of: w))
         return kind.contains("Popover") || kind.contains("Menu") || kind.contains("Alert")
     }
@@ -71,6 +77,8 @@ final class AnchoredPanel: NSObject {
         outsideClick = nil
         localClick = nil
         guard isShown else { return }
+        // closing the panel takes its question with it, and a cancelled question runs nothing
+        KitConfirm.cancelSheet(on: window)
         window.orderOut(nil)
         highlighted?.highlight(false)
         highlighted = nil
