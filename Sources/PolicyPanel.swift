@@ -2612,8 +2612,12 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     // "settings-window" draws the Settings window on the page --settings-section names
     if tab == "settings-window" { SettingsWindowView.pageOverride = SettingsTabView.sectionOverride ?? "general" }
     let listed = concerns.filter { $0.id != "approvals" && $0.id != "settings" }.map { (id: $0.id, title: $0.title, icon: $0.icon) }
+    // --window-height is a number of points, or "fit": draw tall, then cut the blank rows under the last thing drawn
+    let heightArg = argAfter("--window-height")
+    let fitHeight = tab == "settings-window" && heightArg == "fit"
+    let windowHeight: CGFloat = fitHeight ? 24000 : (heightArg.flatMap { Double($0) }.map { CGFloat($0) } ?? 900)
     let root: AnyView = tab == "settings-window"
-        ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: argAfter("--window-height").flatMap { Double($0) }.map { CGFloat($0) } ?? 900))
+        ? AnyView(SettingsWindowView(store: store, tabs: listed).frame(width: 760, height: windowHeight))
         : tab == "scopes"
         ? AnyView(VStack(alignment: .leading, spacing: 0) {
               ForEach(store.scopes, id: \.self) { s in ScopeRow(scope: s, selected: s == store.scope) {} }
@@ -2632,7 +2636,16 @@ func snapshotPolicyPanel(to path: String, dark: Bool, scopeDir: String?,
     host.displayIfNeeded()
     guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
     host.cacheDisplay(in: host.bounds, to: rep)
-    guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+    var shown = rep
+    if fitHeight, let data = rep.bitmapData {
+        // the last row that differs from the bottom row, plus a margin
+        let rowBytes = rep.bytesPerRow, last = rep.pixelsHigh - 1
+        var end = last
+        while end > 0 && memcmp(data + end * rowBytes, data + last * rowBytes, min(rowBytes, rep.pixelsWide * 4)) == 0 { end -= 1 }
+        let keep = min(rep.pixelsHigh, end + 1 + 24)
+        if let cut = rep.cgImage?.cropping(to: CGRect(x: 0, y: 0, width: rep.pixelsWide, height: keep)) { shown = NSBitmapImageRep(cgImage: cut) }
+    }
+    guard let png = shown.representation(using: .png, properties: [:]) else { return false }
     return (try? png.write(to: URL(fileURLWithPath: path))) != nil
 }
 

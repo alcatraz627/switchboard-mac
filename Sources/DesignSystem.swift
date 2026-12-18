@@ -131,21 +131,21 @@ struct DesignSystemPage: View {
                     }
                 }
             }
-            block("Outside the look", "paintpalette") {
+            block("Outside the look, light only", "paintpalette") {
                 Card {
                     ForEach(Array(PaletteToken.allCases.enumerated()), id: \.element) { i, t in
                         if i > 0 { KitRule() }
-                        KitRow(name: t.rawValue, detail: describe(PaletteStore.shared.color(for: t)) + "  ·  light only", control: {
+                        KitRow(name: t.rawValue, detail: describe(PaletteStore.shared.color(for: t)), control: {
                             chip(PaletteStore.shared.color(for: t), dark: false)
                         })
                     }
                 }
             }
-            block("Settings page icons", "gearshape") {
+            block("Settings page icons, system colours", "gearshape") {
                 Card {
                     ForEach(Array(SettingsPageInfo.all.enumerated()), id: \.element.id) { i, p in
                         if i > 0 { KitRule() }
-                        KitRow(mark: .symbol(p.icon), name: p.title, detail: "system colour", control: {
+                        KitRow(mark: .symbol(p.icon), name: p.title, control: {
                             RoundedRectangle(cornerRadius: look.radius.keycap).fill(p.tint).frame(width: sc(30), height: sc(18))
                         })
                     }
@@ -279,18 +279,19 @@ struct DesignSystemPage: View {
     /// Drawn at its true length where it fits the choice column; the panel's own width is a number only.
     private func width(_ name: String, _ what: String, _ v: CGFloat) -> some View {
         KitRow(name: name, detail: what, state: KitState(String(format: "%g", v)), control: {
+            // every bar starts at the column's left edge, so lengths compare by eye
             HStack(spacing: 0) {
                 if v <= PT.control { Capsule().fill(look.line(line).color).frame(width: v, height: sc(4)) }
-                Spacer(minLength: 0)
-            }
+            }.frame(width: PT.control, alignment: .leading)
         })
+        .controlWidth(PT.control)
     }
 
     private func corner(_ name: String, _ r: CGFloat, dim: Bool = false) -> some View {
         KitRow(name: name, state: KitState(String(format: "%g", r), dim: dim), control: {
             RoundedRectangle(cornerRadius: r).fill(look.cardHover.color)
                 .overlay(RoundedRectangle(cornerRadius: r).strokeBorder(look.line(line).color))
-                .frame(width: sc(44), height: sc(22))
+                .frame(width: sc(44), height: sc(28))
         })
     }
 
@@ -343,7 +344,7 @@ struct DesignSystemPage: View {
                     held("Filled") { FormTitle(prompt: "Name", value: $filled) }
                 }
                 primitive("FormLine") {
-                    FormLine("bell", "Notify") { KitToggle(isOn: $on) }.padding(PT.gap)
+                    FormLine("bell", "Notify") { KitToggle(isOn: $on) }.padding(.horizontal, KitCol.lead).padding(.vertical, PT.gap)
                 }
             }
             Group {
@@ -400,7 +401,7 @@ struct DesignSystemPage: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(PT.gap)
+        .padding(.horizontal, KitCol.lead).padding(.vertical, PT.gap)
     }
 
     /// One state on its own row: the state's word as the name, the part in the control column.
@@ -438,14 +439,14 @@ struct DesignSystemPage: View {
             }
             block("Opened block", "rectangle.expand.vertical") {
                 Card {
-                    KitSwitchRow(name: "Stay awake", isOn: $on)
+                    KitSwitchRow(mark: .symbol("moon"), name: "Stay awake", isOn: $on)
                     KitFold(on) {
                         KitRule()
-                        KitRow(name: "Until", indent: true, control: {
+                        KitRow(mark: .symbol("clock"), name: "Until", indent: true, control: {
                             FormDial(key: "ds-open-clock", title: "Time", value: $clock, range: 0...1439, step: 30, clock: true)
-                        })
+                        }).controlWidth(PT.control)
                         KitRule()
-                        KitRow(name: "Then", indent: true, control: {
+                        KitRow(mark: .symbol("arrow.uturn.forward"), name: "Then", indent: true, control: {
                             KitChoice(title: "Rule", words: ["off", "nudge", "block"], value: $policy, width: PT.control)
                         }).controlWidth(PT.control)
                     }
@@ -477,7 +478,7 @@ struct DesignSystemPage: View {
             block("Section plate", "rectangle.topthird.inset.filled") {
                 KitSection(title: "In flow", icon: "square.stack")
                 KitPinnedPlate(title: "Pinned", icon: "square.stack", count: 3, lamp: .caution)
-                    .frame(width: PT.width, height: sc(22)).clipShape(Rectangle())
+                    .frame(maxWidth: .infinity).frame(height: PT.band).clipShape(Rectangle())
             }
             block("Meter", "gauge.with.dots.needle.50percent") {
                 Card {
