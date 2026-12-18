@@ -4,15 +4,17 @@ reader: developer
 
 # Switchboard design system
 
-Settings › Design system draws every token, primitive and composite listed here, from the real code in `Sources/DesignSystem.swift`.
+Settings › Design system draws every token, primitive and composite listed here except the parts under Not on the page, from the real code in `Sources/DesignSystem.swift`.
 
 Each sample on that page is the Kit part itself, so the page and this file describe the same set. Tokens live in code. This file names each one with its `file:line`.
 
 ```
 scripts/build.sh
-Switchboard --snapshot out.png --tab settings-window --settings-section design --window-height 9000 [--light]
+Switchboard --snapshot out.png --tab settings-window --settings-section design --window-height fit [--light]
 Switchboard --snapshot-kit out.png [--light]
 ```
+
+`--window-height` takes points or `fit`. `fit` draws the page tall and cuts the blank rows under the last part, so a picture is never cut short as a fixed number was.
 
 ## Tokens
 
@@ -62,9 +64,9 @@ Scaled by `sc` (control scale), so every value follows the size chosen in Settin
 | `PT.width` | 424 | `PolicyPanel.swift:43` | the panel |
 | `PT.control` | 160 | `PolicyPanel.swift:49` | a choice's column |
 | `PT.segment`, `PT.slider` | 52, 108 | `PolicyPanel.swift:50`, `:51` | a choice's least width; a slider |
-| `KitCol` | mark 18, control 112, state 48, slot 34, gap 8, lead 8, trail 8 | `Kit.swift:431` | row columns |
+| `KitCol` | mark 18, control 112, state 48, slot 34, gap 8, lead 8, trail 8, indent 26 | `Kit.swift:432` | row columns; `indent` is mark plus gap, so an opened row starts at the parent name's x |
 
-`KitChoice` draws its track at `PT.hit` high: options are `hit - 2` inside a 1 point track inset (`KitForms.swift:57`).
+`KitChoice` draws its track at `PT.hit` high: options are `hit - 2` inside a 1 point track inset (`KitForms.swift:68`).
 
 ### Radii
 
@@ -81,22 +83,22 @@ A primitive is one control or mark, with no row around it. States named are the 
 | Part | Where | States |
 |---|---|---|
 | `KitLamp` | `Kit.swift:79` | clear, caution, stop, idle, changed, held |
-| `KitSignalHead` | `Kit.swift:1016` | clear, caution, stop |
-| `KitToggle` (`RailSwitch`) | `Kit.swift:759`, `KitForms.swift:3` | on, off, disabled, locked; one per line colour |
-| `KitChoice` | `KitForms.swift:65` | row form, disabled, narrow (icons only), editor form, menu form; selected and unselected |
-| `KitSlider` | `Kit.swift:853` | default, ruler, disabled |
-| `FormDial` | `KitForms.swift:154` | number, clock, span, empty |
-| `FormDate` | `KitForms.swift:369` | default |
-| `FormTitle` | `KitForms.swift:42` | empty, filled |
-| `FormLine` | `KitForms.swift:21` | default |
-| `FormDays` | `KitForms.swift:273` | all, some, reset day |
-| `FormSpan` | `KitForms.swift:329` | range, wrapped, limit |
+| `KitSignalHead` | `Kit.swift:1025` | clear, caution, stop |
+| `KitToggle` (`RailSwitch`) | `Kit.swift:768`, `KitForms.swift:12` | on, off, disabled, locked (a lock on the knob); one per line colour |
+| `KitChoice` | `KitForms.swift:101` | row form, disabled, narrow (icons only), editor form, menu form; selected and unselected |
+| `KitSlider` | `Kit.swift:862` | default, ruler, disabled |
+| `FormDial` | `KitForms.swift:200` | number, clock, span, empty |
+| `FormDate` | `KitForms.swift:415` | default |
+| `FormTitle` | `KitForms.swift:53` | empty, filled |
+| `FormLine` | `KitForms.swift:32` | default |
+| `FormDays` | `KitForms.swift:319` | all, some, reset day |
+| `FormSpan` | `KitForms.swift:375` | range, wrapped, limit |
 | `KitWeekBar` | `KitBar.swift:134` | clear, caution, stop |
 | `KitFlap`, `KitFigure`, `KitRingMark` | `KitBar.swift:346`, `:333`, `:322` | figure sizes; ring hues |
 | `KeyPill` | `Actions.swift:274` | default |
-| `KitCopyLine` | `Kit.swift:658` | default; copied |
-| `PendingMark` | `States.swift:11` | busy |
-| `RowFailure` | `States.swift:34` | failed, with Retry |
+| `KitCopyLine` | `Kit.swift:667` | default; copied |
+| `PendingMark` | `States.swift:11` | busy; not on the page |
+| `RowFailure` | `States.swift:34` | failed, with Retry; dismiss target 24 by 24 |
 | `KitRule`, `KitPressStyle` | `Kit.swift:291`, `:109` | line between rows; press dim |
 
 ## Composites
@@ -105,23 +107,27 @@ A composite is a row, card or group made of primitives.
 
 | Part | Where | Forms |
 |---|---|---|
-| `KitRow` | `Kit.swift:447` | mark, name, detail beside or under, one control, state word, slot, below band, indent, copy line, struck, dimmed |
-| `KitSettingRow` | `Kit.swift:720` | one line, two line (subtitle), changed dot, pending, failed, disabled |
-| `KitSwitchRow` | `Kit.swift:776` | on, off, permission (Allowed, Blocked) |
-| `KitBoardRow` | `Kit.swift:889` | lamp, small word, state word in an aspect colour |
-| `KitCard` (`Card`) | `Kit.swift:298`, `PolicyPanel.swift:973` | plain, with head and count, board |
+| `KitRow` | `Kit.swift:450` | mark, name, detail beside or under, one control, state word, slot, below band, indent, copy line, struck, dimmed |
+| `KitSettingRow` | `Kit.swift:729` | one line, two line (subtitle), changed dot, pending, failed, disabled |
+| `KitSwitchRow` | `Kit.swift:785` | on, off, permission (Allowed, Blocked) |
+| `KitBoardRow` | `Kit.swift:898` | lamp, small word, state word in an aspect colour |
+| `KitCard` (`Card`) | `Kit.swift:298`, `PolicyPanel.swift:973` | plain, with head and count, board; shares one choice track width across its rows |
 | `KitSection` (`GroupHeader`) | `Kit.swift:225`, `PolicyPanel.swift:967` | plate in flow |
 | `KitPinnedPlate` | `BoardStack.swift:390` | plate pinned at the top of a list |
 | `KitFoldSection`, `KitFold` | `KitFold.swift:158`, `:15` | open, folded, folded with words; rows under a switch |
 | `KitAside` | `KitDraft.swift:352` | closed, open |
-| `KitFocal`, `KitSummaryLine` | `Kit.swift:1046`, `:1113` | focal strip; up to four bits |
+| `KitFocal`, `KitSummaryLine` | `Kit.swift:1055`, `:1122` | focal strip; up to four bits |
 | `KitMeter`, `KitGauge`, `KitMeterChip` | `KitMeter.swift:57`, `KitBar.swift:251`, `KitMeter.swift:23` | rings with chips |
 | `KitLevelBar` | `KitLevelBar.swift:8` | on, off |
-| `DraftBar`, `DraftRow` | `KitDraft.swift:239`, `:265` | changes not applied yet |
-| `HintLine` | `Kit.swift:1249` | keys for the focused row |
-| `RowNote` | `Kit.swift:376` | snoozed, everywhere, follows, default (retired by the timing slot, below) |
-| `KitGallery` | `Kit.swift:1150` | every row kind together; also `--snapshot-kit` |
-| `KitTiles` | `KitTiles.swift:24` | tiles of equal width |
+| `DraftBar`, `DraftRow` | `KitDraft.swift:239`, `:265` | changes not applied yet; not on the page |
+| `HintLine` | `Kit.swift:1258` | keys for the focused row; not on the page |
+| `RowNote` | `Kit.swift:377` | snoozed, everywhere, follows, default (retired by the timing slot, below); drawn under Retiring in the gallery |
+| `KitGallery` | `Kit.swift:1159` | every row kind together; also `--snapshot-kit` |
+| `KitTiles` | `KitTiles.swift:24` | tiles of equal width; not on the page |
+
+## Not on the page
+
+`DraftBar`, `DraftRow`, `HintLine`, `KitTiles`, `PendingMark` and the pending form of `KitSettingRow` are in the tables above and are not drawn. `PendingMark` draws a `ProgressView`, blank in a snapshot; the others need a live store or key table.
 
 ## Rules
 
@@ -131,7 +137,9 @@ Weight order, heaviest first:
 2. The opened block's actions.
 3. Presets and hints: plain text or one menu.
 
-An opened block has one filled control at most. A card holds rows; an opened block gets a rule, not a second well. Anything opened under a row starts at the row name's x.
+An opened block has one filled control at most. A card holds rows; an opened block gets a rule, not a second well. Anything opened under a row starts at the row name's x: `KitCol.indent` moves the child's mark column to it, and the mark sits on that column's left edge. The rail runs under the parent's mark. This holds for a parent that has a mark; a parent without one has its name at `KitCol.lead` and its children start there too.
+
+Choices in one card draw alike. The widest row-form `KitChoice` reports the width its words need (`ChoiceNeed`), and the card hands the larger of that and `PT.control` back to every choice in it (`SharedChoiceWidth`, `KitForms.swift:87`). All show words, or none do. A choice drawn narrower than `PT.control` is the narrow form and sits out. A row with a wide control gives its name the room that is left, on up to two lines.
 
 A picture fails when:
 
@@ -148,20 +156,22 @@ The never list. The N numbers are the control spec's own, kept so a finding can 
 | N1 | A native macOS segmented control | `rg "pickerStyle\(\.segmented\)" Sources` | 0 hits |
 | N2 | A choice option with no icon | picture; `--probe-options` | passes |
 | N3 | Off and block share an icon | `--probe-options` | passes |
-| N4 | "Default is", "Everywhere is", "Follows Everywhere" under a name | `rg "Default is\|Follows Everywhere" Sources` | open: `PolicyPanel.swift:1710`, `:1716`, `Kit.swift:407` |
+| N4 | "Default is", "Everywhere is", "Follows Everywhere" under a name | `rg "Default is\|Follows Everywhere" Sources` | open: `PolicyPanel.swift:1710`, `:1716`, `Kit.swift:408` |
+| N5 | A clock anywhere but the slot | picture | open: the clock rides the second line (`PolicyPanel.swift:1723`) |
+| N7 | A setting row whose slot is invisible until hover | picture at rest | open on every House rules row: `slot` draws at opacity 0 until hover (`Kit.swift:600`), and the column is always reserved |
 | N13 | System blue on any part | `rg "accentColor" Sources` | open: 17 sites in 11 files |
-| N17 | Choices in one card with ragged option edges | picture | open: Usage › Other limits |
+| N17 | Choices in one card with ragged option edges | picture | passes: Usage › 5 hours and Other limits draw words in every choice |
 | N18 | A target under 24 by 24 | frame of each part | Kit parts pass; screens open |
 | N19 | A literal radius | `rg "cornerRadius: ?[0-9]" Sources` | open: 66 sites in 28 files |
 
-N5 to N12 and N14 to N16 belong to the timing slot, scope menu, card tabs and confirm work (spec steps 5 to 8). Those are not built.
+N6, N8 to N12 and N14 to N16 belong to the timing slot, scope menu, card tabs and confirm work (spec steps 5 to 8). Those are not built.
 
 ## Inconsistencies still open
 
 | # | What | Evidence | Proposed standard |
 |---|---|---|---|
 | 1 | Two colour systems for one meaning | `Palette.swift` `warn.high` #CE4B43, `warn.mid` #C98A12, `success.high` #2E9E58 against the look's `stop`, `caution`, `clear` | The menu reads the look's aspects; `Palette.swift` keeps only model hues and metric tints |
-| 2 | Palette has no dark values | every swatch reads "light only" on the page | A dark and light pair, as `Tone` |
+| 2 | Palette has no dark values | the page names the block "Outside the look, light only" | A dark and light pair, as `Tone` |
 | 3 | Parts fall back to the system accent outside a space | `Look.line` returns the accent for an unknown space (`Look.swift:59`) | Settings gets its own line, or reads `records` |
 | 4 | Settings page icons use system colours | `SettingsPageInfo.all` (`SettingsWindow.swift:64`) | Tint each from the look |
 | 5 | Eleven text sizes | 9 sizes used under 6 times each | Five roles, every `.sb(n)` mapped to one |
@@ -169,18 +179,16 @@ N5 to N12 and N14 to N16 belong to the timing slot, scope menu, card tabs and co
 | 7 | Literal corner radii | 11 distinct values, 66 sites | Every radius reads a token; add `small` (3) if bars need it |
 | 8 | Section headers change case | panel plates are capitals; Settings page names are sentence case | One case; capitals are the look's signature |
 | 9 | Slider thumb nearly invisible in light | KitSlider rows, light | A `cardLine` ring on the thumb in light |
-| 10 | Disabled toggles read as faint accent in light | KitToggle disabled, light | Disabled uses `idle` |
+| 10 | Disabled toggles read as faint accent in light | KitToggle disabled, light; locked now differs by a lock on the knob | Disabled uses `idle` |
 | 11 | Copy line text is faint | KitCopyLine, both themes | `label` size, `faint` only for the icon |
 | 12 | Ring and aspect greens are near twins | `rings.week.to` dark equals `aspect.clear` dark | One token, or clearly different hues |
 | 13 | `idle` changes hue between themes | #6D7888 dark, #8B8270 light | Confirm it is intended |
 | 14 | An on toggle reads as off in records | records line is grey in both themes | On-state in `clear`, or a records line with more chroma |
 | 15 | Control height set by hand outside the Kit | about 48 literal `height: sc(1x..3x)` in screens (Appetite, Keepwarm, PanelNav, BoardStack, PaceTab, WhenField, others) | Read `PT.hit` or `PT.band` |
 | 16 | Two control columns | `KitCol.control` 112 for a row's control, `PT.control` 160 for a choice | One column width, or a named wide form |
-| 17 | Choice widths differ in one card | Usage › Other limits: Sub-agent effort draws icons only beside Off, Nudge, Block | One width per card (spec 3.2) |
 | 18 | Native controls keep their own height | `Stepper` (`KitDraft.swift:296`), `Slider` (`KitDraft.swift:310`), `.borderedProminent` Apply (`KitDraft.swift:229`), `Menu` labels in `KitWhen.swift` | Wrap each in a Kit control at `PT.hit`; there is no Kit button part |
 | 19 | Gaps off the 4, 8, 12, 16 set in Kit parts | 21 `spacing:` literals of 1, 2, 3, 5, 6, 7, 9, 10, 11 in `KitTiles`, `KitWhen`, `KitMeter`, `KitBar`, `KitDraft`, `Kit` | Read `PT.gapXS`, `gapS`, `gap` or `gapL` |
-| 20 | Indent is a literal | `sc(13)` indent and `sc(14)` rail in `KitRow` (`Kit.swift:562`, `:579`) | Derive from the name's x so an opened block lines up |
 | 21 | Level bar sets its own height | 30, 36, 38 at its call sites (`QuickPages.swift:1352`, `Controls.swift:579`) | `PT.hit + 2 * PT.rowPad`, or a named form |
-| 22 | Timing slot, opened block, scope menu, card tabs, confirm not built | spec steps 5 to 8; `RowNote` and `KitTiles` remain; 8 `runModal()` alert sites | Build per the control spec |
-| 23 | Hover, busy and the menu face cannot be drawn in a snapshot | `KitChoiceOption` and `KitCopyLine` hold hover in `@State`; `PendingMark` draws a `ProgressView`, blank in a snapshot; `Menu` labels draw without their capsule | Drive hover through a preview flag; treat the rest as read in the app |
+| 22 | Timing slot, opened block, scope menu, card tabs, confirm not built | spec steps 5 to 8; `RowNote` and `KitTiles` remain; 8 `runModal()` alert sites; the Agents permission board (`PermissionBoard.swift:76`) takes its gaps, radius and heights from no token | Build per the control spec |
+| 23 | Hover, busy and the menu face cannot be drawn in a snapshot | `KitChoiceOption` and `KitCopyLine` hold hover in `@State`; `PendingMark` draws a `ProgressView`, blank in a snapshot; `Menu` labels draw without their capsule, so the menu form on the page shows an icon and a word only | Drive hover through a preview flag; treat the rest as read in the app |
 | 24 | A row is taller | a row with a control is 36, up from 26 to 28: House rules grew from 860 to 1000 px at 18 rows | Confirm the density, or lower `PT.rowPad` |
