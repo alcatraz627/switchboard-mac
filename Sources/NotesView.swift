@@ -1481,11 +1481,9 @@ struct NoteRow: View {
     }
 
     private func confirmDelete() {
-        let a = NSAlert(); a.messageText = "Delete \u{201C}\(note.heading)\u{201D}?"
-        a.informativeText = "The file and any reminder it set are removed."
-        a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
-        Front.activate()
-        if a.runModal() == .alertFirstButtonReturn { notes.delete(note) }
+        let doomed = note
+        KitConfirm.ask("Delete \u{201C}\(doomed.heading)\u{201D}?", "The file and any reminder it set are removed.",
+                       verb: "Delete", destructive: true) { notes.delete(doomed) }
     }
 
     /// Opens the note with one of its pickers up, for the right-click menu.

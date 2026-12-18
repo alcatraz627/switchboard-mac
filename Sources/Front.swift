@@ -32,20 +32,15 @@ enum Front {
 
 /// The question a row button asks before an action that is easy to regret.
 enum RowConfirm {
-    /// The word on the button that goes ahead. A button already named Cancel would put two
-    /// Cancels side by side, so it reads Continue.
-    static func verb(_ label: String) -> String {
-        label.caseInsensitiveCompare("Cancel") == .orderedSame ? "Continue" : label
-    }
+    /// The word on the button that goes ahead. A button already named Cancel, OK or Close would put
+    /// two of the same side by side or say nothing, so it reads Continue.
+    static func verb(_ label: String) -> String { KitConfirm.safeVerb(label) }
 
-    /// True when the owner chose to go ahead.
-    static func ask(_ question: String, verb label: String) -> Bool {
-        let a = NSAlert()
-        a.messageText = question
-        a.alertStyle = .warning
-        a.addButton(withTitle: verb(label))
-        a.addButton(withTitle: "Cancel")
-        Front.activate()
-        return a.runModal() == .alertFirstButtonReturn
+    /// Asks, and runs `then` once only if the owner chose to go ahead. The sheet answers later, so
+    /// nothing after the call may assume an answer.
+    static func ask(_ question: String, verb label: String, then: @escaping () -> Void) {
+        let words = KitConfirm.split(question)
+        let go = verb(label)
+        KitConfirm.ask(words.title, words.detail, verb: go, destructive: KitConfirm.deletes(verb: go, question: question), then: then)
     }
 }

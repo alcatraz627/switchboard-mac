@@ -725,11 +725,9 @@ enum KeyRouter {
                 n.color = i == 0 ? nil : noteColors[i - 1].0; store.update(n)
             case .delete(let id):
                 guard let n = store.notes.first(where: { $0.id == id }) else { break }
-                let a = NSAlert(); a.messageText = "Delete \u{201C}\(n.heading)\u{201D}?"
-                a.informativeText = "The file and any reminder it set are removed."
-                a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
-                if a.runModal() == .alertFirstButtonReturn {
-                    let ids = ctx.ids
+                let ids = ctx.ids
+                KitConfirm.ask("Delete \u{201C}\(n.heading)\u{201D}?", "The file and any reminder it set are removed.",
+                               verb: "Delete", destructive: true) {
                     let next = ids.firstIndex(of: id).flatMap { i in ids.indices.contains(i + 1) ? ids[i + 1] : (i > 0 ? ids[i - 1] : nil) }
                     store.delete(n)
                     nav.focus = next.map(NoteFocus.row) ?? .filter(0)

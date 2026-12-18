@@ -525,6 +525,12 @@ struct DesignSystemPage: View {
                 KitScopeLine(mode: .filter, projects: projects, choice: $scopeFilter, id: "ds-filter")
                     .padding(.horizontal, -PT.gap)
             }
+            block("Confirm", "questionmark.bubble") {
+                KitConfirmView(session: KitConfirmSession(.init(title: "Delete \u{201C}Groceries\u{201D}?", detail: "The file and any reminder it set are removed.",
+                                                                verb: "Delete", destructive: true), action: { _ in }))
+                KitConfirmView(session: KitConfirmSession(.init(title: "Turn Wi-Fi off?", detail: "This can disconnect remote sessions and other network connections.",
+                                                                verb: "Turn off"), action: { _ in }))
+            }
             block("Meter", "gauge.with.dots.needle.50percent") {
                 Card {
                     KitMeter(main: meterPart("week", "Week", 62, look.rings.week),

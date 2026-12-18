@@ -126,6 +126,7 @@ A composite is a row, card or group made of primitives.
 | `KitGallery` | `Kit.swift:1159` | every row kind together; also `--snapshot-kit` |
 | `KitCardTabs` | `KitCardTabs.swift:26` | `.go` (one ringed) and `.jump` (none ringed); a card with a lamp; an empty card with no action; subtitle of one or two parts |
 | `KitScopeMenu`, `KitScopeLine`, `KitMenuRow` | `KitScopeMenu.swift:53`, `:264`, `:220` | `.target` (a click writes: Everywhere, projects) and `.filter` (narrows: All, Everywhere, projects); the open list is drawn by `--tab scopes` and `--tab scopes-filter`, the closed face on the page |
+| `KitConfirm`, `KitConfirmView` | `KitConfirm.swift:9`, `:197` | destructive (stop fill, white verb), plain (line colour verb), notice (one button), form (text boxes); the sheet's content is drawn by `--snapshot-confirm --kind destructive\|plain\|long\|notice\|form`, the page shows two |
 
 ## Not on the page
 
@@ -174,7 +175,7 @@ Six more come from Apple's macOS guidelines and agree with rulings already made 
 | State told by colour alone | a greyscale picture: every lamp, ring and toggle still reads by a word, glyph or shape | not checked yet |
 | A hover response on a visual that does nothing on click | hover each meter, ring and lamp | not checked yet |
 | Motion or translucency that ignores Reduce Motion and Reduce Transparency | `rg "accessibilityReduceMotion" Sources` | open: no part reads either setting |
-| A confirm whose default button is Cancel, or whose action is not a verb | each alert adds its action first, in one or two words, and Cancel second | passes at all 6 alerts |
+| A confirm whose verb is Cancel, OK, Close or empty, or that has two buttons of one title | `KitConfirm.accepts(verb:)`; `--probe-board` fails on a refused verb; `rg "runModal\(\)" Sources` hits only the two open/save panels | holds at every confirm |
 | Text under 4.5 to 1 contrast on its ground in either theme, or 3 to 1 at 18 pt or bold | measure the dark and light pictures | open: the slider thumb and copy line in light |
 
 A confirm is for an uncommon action that cannot be undone. A common or undoable action gets none, and so does one whose loss is the point. The title says what will happen. A second line appears only when it adds a fact.
@@ -194,7 +195,9 @@ Which control a setting gets is decided by what it is, not by taste. The table i
 | Deletes, reaches another service or device, or widens access | `KitConfirm` |
 | Only reports | `KitRow` with a state word |
 
-N6, N8, N9, N12 and N14 to N16 belong to the timing slot, card tabs and confirm work (spec steps 5, 7, 8). Those are not built. N10 and N11 hold: `--probe-board` fails when a click that writes offers All.
+N6, N8, N9 and N14 to N16 belong to the timing slot and card tabs (spec steps 5, 7). Those are not built. N10 and N11 hold: `--probe-board` fails when a click that writes offers All. N12 holds: a confirm sheet has Cancel on the left and a verb on the right, and the part refuses a verb named Cancel, OK or Close.
+
+A confirm is `KitConfirm.ask(title, detail, verb:, destructive:) { action }`. It is a sheet on the panel's own window, so the panel stays open while it is up (`AnchoredPanel.belongsToPanel` counts the sheet as the panel's, and a click elsewhere or in another app leaves both). It answers later, so the action goes in the closure and runs once on the verb; Cancel, Escape and a closing panel run nothing. A second ask while one is up is dropped. With no window to hang from (the hover card, a menu item) it opens in a window of its own. Return confirms a plain verb; a destructive one (a delete) needs a click or ⌘Return. `KitConfirm.tell` is the one-button notice.
 
 ## Inconsistencies still open
 
@@ -219,6 +222,6 @@ N6, N8, N9, N12 and N14 to N16 belong to the timing slot, card tabs and confirm 
 | 18 | Native controls keep their own height | `Stepper` (`KitDraft.swift:296`), `Slider` (`KitDraft.swift:310`), `.borderedProminent` Apply (`KitDraft.swift:229`), `Menu` labels in `KitWhen.swift` | Wrap each in a Kit control at `PT.hit`; there is no Kit button part |
 | 19 | Gaps off the 4, 8, 12, 16 set in Kit parts | 21 `spacing:` literals of 1, 2, 3, 5, 6, 7, 9, 10, 11 in `KitWhen`, `KitMeter`, `KitBar`, `KitDraft`, `Kit` | Read `PT.gapXS`, `gapS`, `gap` or `gapL` |
 | 21 | Level bar sets its own height | 30, 36, 38 at its call sites (`QuickPages.swift:1352`, `Controls.swift:579`) | `PT.hit + 2 * PT.rowPad`, or a named form |
-| 22 | Timing slot, opened block, confirm not built | spec steps 5, 7, 8; `RowNote` remains; 8 `runModal()` alert sites; the Agents permission board (`PermissionBoard.swift:76`) takes its gaps, radius and heights from no token | Build per the control spec |
+| 22 | Timing slot and opened block not built | spec steps 5, 7; `RowNote` remains; the Agents permission board (`PermissionBoard.swift:76`) takes its gaps, radius and heights from no token | Build per the control spec |
 | 23 | Hover, busy and the menu face cannot be drawn in a snapshot | `KitChoiceOption` and `KitCopyLine` hold hover in `@State`; `PendingMark` draws a `ProgressView`, blank in a snapshot; `Menu` labels draw without their capsule, so the menu form on the page shows an icon and a word only | Drive hover through a preview flag; treat the rest as read in the app |
 | 24 | A row is taller | a row with a control is 36, up from 26 to 28: House rules grew from 860 to 1000 px at 18 rows | Confirm the density, or lower `PT.rowPad` |

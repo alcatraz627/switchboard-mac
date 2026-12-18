@@ -1399,8 +1399,8 @@ struct SystemRowView: View, Equatable {
         case .menu:
             break
         case .run(let work):
-            if let question = b.confirm, !RowConfirm.ask(question, verb: b.label) { return }
-            runWork(b, b.doing ?? "\(b.label.lowercased()) \(row.label)", work)
+            let go = { runWork(b, b.doing ?? "\(b.label.lowercased()) \(row.label)", work) }
+            if let question = b.confirm { RowConfirm.ask(question, verb: b.label, then: go) } else { go() }
         }
     }
 
