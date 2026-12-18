@@ -48,6 +48,8 @@ struct Look {
     /// A static tint over the panel's material in light; none in dark.
     let panelTint: Tone
     let inkPlate, inkFlap, inkFlapText: Tone
+    /// The band a section heading stands on once it is pinned at the top of a list: the panel's own dark, a step lighter.
+    let pinPlate: Tone
     let keycapFill, keycapLine, keycapText: Tone
     let trackFill, trackRail, trackSleeper: Tone
     let rings: Rings
@@ -79,6 +81,7 @@ struct Look {
         inkPlate: Tone("#1B2736", "#1D1A14"),
         inkFlap: Tone("#05080D", "#1D1A14"),
         inkFlapText: Tone("#F3F6FB", "#FDFAF1"),
+        pinPlate: Tone(white(0.10), ink(0.12)),
         keycapFill: Tone(white(0.09), .white),
         keycapLine: Tone(white(0.18), ink(0.30)),
         keycapText: Tone("#DFE5EE", "#2B261C"),

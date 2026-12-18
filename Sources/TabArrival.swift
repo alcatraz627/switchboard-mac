@@ -706,6 +706,36 @@ func probeArrival() -> [String] {
     } else {
         check("the kept page mounts a native scroll view", false)
     }
+    // A tab opened again after another keeps its section headings pinned: leaving takes the headings out of
+    // the window, and returning has to put each one back on the stack.
+    kept.set("pins-a", 880)
+    let sections = AnyView(VStack(spacing: 0) {
+        ForEach(0..<4) { i in
+            KitFoldSection(title: "Section \(i)", count: 5) {
+                VStack(spacing: 0) { ForEach(0..<5) { r in Text("Row \(r)").frame(height: 30) } }
+            }
+        }
+    })
+    func pinned() -> Int {
+        scrollView(in: stage).map { $0.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }.count } ?? -1
+    }
+    func pinnedAt(_ y: CGFloat) -> Int {
+        guard let list = scrollView(in: stage) else { return -1 }
+        list.contentView.scroll(to: NSPoint(x: 0, y: y))
+        list.reflectScrolledClipView(list.contentView)
+        wait(0.15)
+        return pinned()
+    }
+    stage.show("pins-a", sections, kept)
+    wait(0.6)
+    check("a list pinned its section heading while scrolled", pinnedAt(300) >= 1, "\(pinnedAt(300))")
+    _ = pinnedAt(0)
+    stage.show("scroll-b", AnyView(Text("Short page")), kept)
+    wait(0.1)
+    stage.show("pins-a", sections, kept)
+    wait(0.3)
+    check("a list opened again after another tab still pins its section heading", pinnedAt(300) >= 1, "\(pinnedAt(300))")
+
     // Exercise the same clip notifications and buttons used by a mounted list.
     final class TestDocument: NSView { override var isFlipped: Bool { true } }
     let plates = BoardStack()
@@ -741,10 +771,16 @@ func probeArrival() -> [String] {
     place(5, 780)
     wait(0.05)
     check("a native fold receives its group and keeps the anchor after collapse", folded == "Group 3" && abs(clip.bounds.minY - 670) < 1)
+    let from = clip.bounds.minY
     plate(3)?.performClick(nil)
-    wait(0.05)
+    wait(0.04)
+    let mid = clip.bounds.minY
+    check("clicking a pinned plate eases back instead of jumping",
+          Motion.reduced || (mid != from && abs(mid - (480 - sc(44))) > 1), "from \(from), after 40 ms \(mid)")
+    wait(0.5)
     check("the earlier of two visible plates goes back to its stop", abs(clip.bounds.minY - (480 - sc(44))) < 1)
     plates.jump("test::Group 0")
+    wait(0.5)
     check("returning to the beginning clears the earlier menu", clip.bounds.minY == 0 && buttons().count == 1 && plate(0) != nil)
     return lines
 }
