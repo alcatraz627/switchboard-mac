@@ -13,7 +13,7 @@ struct RailSwitch: ToggleStyle {
                         .frame(width:sc(9),height:sc(9)).padding(sc(2))
                 }
                 .frame(width:sc(24),height:sc(13))
-                .frame(width:sc(34),height:sc(24)).contentShape(Rectangle())
+                .frame(width:sc(34),height:PT.hit).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(.isToggle).accessibilityValue(c.isOn ? "On" : "Off")
     }
 }
@@ -29,13 +29,13 @@ struct FormLine<Content:View>: View {
         self.content = content
     }
     var body: some View {
-        HStack(spacing:sc(5)) {
+        HStack(spacing:PT.gapS) {
             Image(systemName:icon).font(.sbIcon(12)).foregroundStyle(look.line(space).color)
                 .frame(width:si(17)).accessibilityHidden(true)
             Text(label).font(PT.caption).fixedSize(horizontal:false,vertical:true)
                 .frame(width:sw(81),alignment:.leading)
             content().frame(maxWidth:.infinity,alignment:.leading)
-        }.frame(minHeight:sc(24))
+        }.frame(minHeight:PT.hit)
     }
 }
 
@@ -46,12 +46,15 @@ struct FormTitle: View {
     @FocusState private var focus:Bool
     var body: some View {
         TextField(prompt,text:$value).textFieldStyle(.plain).font(PT.label.bold())
-            .focused($focus).padding(.horizontal,sc(5)).frame(height:sc(24))
+            .focused($focus).padding(.horizontal,PT.gapXS).frame(height:PT.hit)
             .background(.primary.opacity(focus ? 0.09 : over ? 0.05 : 0),in:RoundedRectangle(cornerRadius:sc(6)))
             .overlay(alignment:.bottom) { Rectangle().fill(.secondary.opacity(focus ? 1 : over ? 0.4 : 0)).frame(height:1) }
             .onHover { over = $0 }
     }
 }
+
+/// The gap between a choice's track and its options; the track as a whole is one control high.
+private let kitTrackInset: CGFloat = 1
 
 /// A choice of two or three named values, each with its icon; four or more go in a menu.
 /// The chosen one takes the space's line colour and no other tone, so the control reads the
@@ -84,14 +87,14 @@ struct KitChoice<ID:Hashable>: View {
     }
 
     private func track(spread:Bool,collapsed:Bool) -> some View {
-        HStack(spacing:1) {
+        HStack(spacing:kitTrackInset) {
             ForEach(options,id:\.0) { item in
                 KitChoiceOption(title:title,word:item.1,icon:item.2,selected:value == item.0,
                                 spread:spread,roomy:!spread,wordShown:!collapsed || value == item.0) {
                     if value != item.0 { value = item.0 }
                 }
             }
-        }.padding(1).background(.primary.opacity(0.045),in:Capsule()).fixedSize(horizontal:!spread,vertical:true)
+        }.padding(kitTrackInset).background(.primary.opacity(0.045),in:Capsule()).fixedSize(horizontal:!spread,vertical:true)
     }
 
     private var menuForm: some View {
@@ -101,11 +104,11 @@ struct KitChoice<ID:Hashable>: View {
                 Button { value = item.0 } label: { Label(item.1,systemImage:item.0 == value ? "checkmark" : item.2) }
             }
         } label: {
-            HStack(spacing:sc(5)) {
+            HStack(spacing:PT.gapXS) {
                 Image(systemName:chosen?.2 ?? "list.bullet").font(.sbIcon(10)).foregroundStyle(look.line(space).color)
                 Text(chosen?.1 ?? title).font(.sb(11.5,weight:.medium))
                 Image(systemName:"chevron.up.chevron.down").font(.sbIcon(8,weight:.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal,sc(8)).frame(height:sc(24)).background(.primary.opacity(0.06),in:Capsule())
+            }.padding(.horizontal,PT.gapS).frame(height:PT.hit).background(.primary.opacity(0.06),in:Capsule())
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel(title)
     }
@@ -123,14 +126,14 @@ private struct KitChoiceOption: View {
     var body: some View {
         let ink = look.line(space).color
         Button(action:pick) {
-            HStack(spacing:sc(roomy ? 4 : 3)) {
+            HStack(spacing:PT.gapXS) {
                 Image(systemName:icon).font(.sbIcon(roomy ? 11 : 10)).foregroundStyle(selected ? ink : Color.secondary)
                 if wordShown {
                     Text(word).font(.sb(roomy ? 11.5 : 11,weight:.medium)).fixedSize()
                         .foregroundStyle(selected ? Color.primary : Color.secondary)
                 }
             }
-            .padding(.horizontal,sc(roomy ? 5 : 3)).frame(minWidth:roomy ? sc(56) : nil,minHeight:sc(24))
+            .padding(.horizontal,spread ? PT.gapXS / 2 : PT.gapXS).frame(minWidth:roomy ? sc(56) : nil,minHeight:PT.hit - 2 * kitTrackInset)
             .frame(maxWidth:spread ? .infinity : nil)
             .background(selected ? ink.opacity(0.17) : over ? look.cardHover.color : Color.clear,in:Capsule())
             .contentShape(Capsule())
@@ -222,7 +225,7 @@ struct FormDial: View {
         let stop = !clock && !empty && (delta < 0 ? value <= range.lowerBound : value >= range.upperBound)
         return Button { turn(delta) } label: {
             Image(systemName:delta < 0 ? "minus" : "plus").font(.sbIcon(10,weight:.semibold))
-                .frame(width:sc(20),height:sc(24)).contentShape(Rectangle())
+                .frame(width:sc(20),height:PT.hit).contentShape(Rectangle())
         }.buttonStyle(.plain).buttonRepeatBehavior(.enabled).disabled(stop)
             .opacity(stop ? 0.22 : over ? 1 : 0.52).help((delta < 0 ? "Decrease " : "Increase ")+title)
     }
@@ -235,7 +238,7 @@ struct FormDial: View {
         let ink = look.line(space).color
         HStack(spacing:0) {
             sign(-1)
-            HStack(spacing:sc(2)) {
+            HStack(spacing:PT.gapXS) {
                 if input != nil {
                     TextField(title,text:Binding(get:{input ?? ""},set:{input = $0}))
                         .textFieldStyle(.plain).multilineTextAlignment(.center).focused($focused)
@@ -247,7 +250,7 @@ struct FormDial: View {
                         .foregroundStyle(empty ? Color.secondary : Color.primary)
                 }
                 if !unit.isEmpty { Text(unit).foregroundStyle(.secondary).fixedSize() }
-            }.font(PT.caption).monospacedDigit().frame(maxWidth:.infinity,minHeight:sc(22))
+            }.font(PT.caption).monospacedDigit().frame(maxWidth:.infinity,minHeight:PT.hit)
                 .contentShape(Rectangle()).onTapGesture { if input == nil { input = display } }
                 .accessibilityAction { input = display }
             sign(1)
@@ -294,7 +297,7 @@ struct FormDays: View {
         let help = Self.names[i]+" · Use "+PaceWhen.days[i].capitalized+" as a start day."+(i == index ? " Weekly reset." : "")
         let circle = Text(String(Self.names[i].prefix(1))).font(.sb(11,weight:.semibold))
             .foregroundStyle(active ? Color.primary : Color.secondary)
-            .frame(width:sc(24),height:sc(24))
+            .frame(width:PT.hit,height:PT.hit)
             .background(color.opacity(active ? 0.36 : 0),in:Circle())
             .overlay(Circle().strokeBorder(color.opacity(active || over == i ? 1 : 0.52),lineWidth:over == i ? 2 : 1))
             .overlay(alignment:.bottom) {
@@ -309,14 +312,14 @@ struct FormDays: View {
     var body:some View {
         let current = days ?? PaceWhen.days
         let index = Self.resetIndex(reset,zone)
-        HStack(spacing:sc(6)) {
+        HStack(spacing:PT.gapS) {
             ForEach(0..<7,id:\.self) { i in
                 badge(i,index)
             }
         }.overlay(alignment:.bottomTrailing) {
             Rectangle().fill(look.line("records").color).frame(width:sc(54),height:1).offset(y:sc(3))
         }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged { event in
-            let i = min(6,max(0,Int((event.location.x+sc(3))/sc(30))))
+            let i = min(6,max(0,Int((event.location.x+PT.gapS/2)/(PT.hit+PT.gapS))))
             let (prior,on) = stroke ?? (i,!current.contains(PaceWhen.days[i]))
             if stroke?.0 != i { paint(prior,i,on); stroke = (i,on) }
         }.onEnded { _ in stroke = nil })
@@ -375,10 +378,10 @@ struct FormDate: View {
     }
     func move(_ by:Int) { if let d = calendar.date(byAdding:.day,value:by,to:date) { date = d } }
     var body:some View {
-        HStack(spacing:sc(3)) {
+        HStack(spacing:PT.gapXS) {
             Button { move(-1) } label: { Image(systemName:"minus") }.buttonRepeatBehavior(.enabled).help("Previous day")
             Button { open = true } label: {
-                HStack(spacing:sc(4)) {
+                HStack(spacing:PT.gapXS) {
                     Image(systemName:"calendar")
                     Text(date.formatted(Date.FormatStyle(date:.abbreviated,time:.omitted,timeZone:zone)))
                     Image(systemName:"chevron.down").font(.sbIcon(8))
@@ -389,7 +392,7 @@ struct FormDate: View {
                     .onChange(of:date) { _,_ in open = false }
             }
             Button { move(1) } label: { Image(systemName:"plus") }.buttonRepeatBehavior(.enabled).help("Next day")
-        }.buttonStyle(.plain).padding(.horizontal,sc(6)).frame(height:sc(24))
+        }.buttonStyle(.plain).padding(.horizontal,PT.gapS).frame(height:PT.hit)
             .background(.primary.opacity(0.055),in:Capsule())
             .keyRow(key,RowKeyActions(step:move),name:"Date")
             .scrollSteps(key,inContent:true,stepper:.slider()) { move(-$0) }

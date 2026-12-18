@@ -22,9 +22,23 @@ enum PT {
     static var caption: Font { .sb(11) }
     static var section: Font { .sb(11, weight: .semibold) }   // sentence case, so a point larger than caps needed
     static var mono: Font    { .sb(11.5, weight: .medium).monospacedDigit() }
-    static var rowV: CGFloat { sc(5.5) }
-    static var rowH: CGFloat { sc(12) }
+    // Metrics: one control height, one row padding, four gaps (docs/design-system.md, Metrics).
+    /// The height of every interactive control, so two controls on one line never differ.
+    static var hit: CGFloat { sc(24) }
+    /// A row's top and bottom padding: a row holding one control is `hit + 2 * rowPad` high.
+    static var rowPad: CGFloat { sc(6) }
+    /// Between controls on a line, and inside a control between its icon and word.
+    static var gapXS: CGFloat { sc(4) }
+    static var gapS: CGFloat { sc(8) }
+    /// Between groups, and a card's inset.
     static var gap: CGFloat  { sc(12) }
+    /// Between sections.
+    static var gapL: CGFloat { sc(16) }
+    /// A heading band (a section plate, a card head, a summary line): text, never a control.
+    static var band: CGFloat { sc(22) }
+    /// Older screens still read these two; they are the row padding and the group gap under their first names.
+    static var rowV: CGFloat { rowPad }
+    static var rowH: CGFloat { gap }
     /// Wide enough for the longest label with a legacy (mouse) scrollbar showing.
     static var width: CGFloat { sw(424) }
     /// As tall as the screen allows, so the whole list usually fits unscrolled.

@@ -222,7 +222,7 @@ struct WhenControl: View {
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Add condition, move or remove")
                     }.focused($focus,equals:id)
                     RuleLamp(wins:i == winner,fits:fits,end:end,sleep:on ? asleep : nil)
-                }.frame(minHeight:sc(24))
+                }.frame(minHeight:PT.hit)
                 if let name = rule.name { Text(name).fontWeight(.medium) }
                 pieces(rule,rule.when)
 
